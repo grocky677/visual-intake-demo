@@ -1,0 +1,78 @@
+export type Mode = 'hvac' | 'auto-body';
+export type Urgency = 'emergency' | 'urgent' | 'standard';
+export type BriefStatus = 'new' | 'reviewed' | 'quoted' | 'booked';
+export type BriefSource = 'practice' | 'live' | 'sample';
+export type StructuredBy = 'local' | 'gemini' | 'sample';
+
+export type TranscriptLine = {
+  role: 'assistant' | 'user';
+  text: string;
+  at: number;
+};
+
+export type SnapshotMeta = {
+  index: number;
+  label: string;
+  url: string;
+};
+
+export type VisualBrief = {
+  id: string;
+  mode: Mode;
+  createdAt: number;
+  customerName: string;
+  customerPhone: string;
+  urgency: Urgency;
+  status: BriefStatus;
+  headline: string;
+  summary: string;
+  fields: Record<string, string>;
+  prepNotes: string;
+  transcript: TranscriptLine[];
+  source: BriefSource;
+  structuredBy: StructuredBy;
+  snapshots: SnapshotMeta[];
+};
+
+export type CreateBriefInput = {
+  mode: Mode;
+  customerName?: string;
+  customerPhone?: string;
+  transcript?: TranscriptLine[];
+  snapshots?: { label?: string; dataUrl?: string }[];
+  practice?: boolean;
+  apiKey?: string;
+};
+
+export type AppConfig = {
+  geminiConfigured: boolean;
+  businessName: string;
+  liveModel: string;
+};
+
+export const URGENCY_LABEL: Record<Urgency, string> = {
+  emergency: 'Emergency',
+  urgent: 'Urgent',
+  standard: 'Standard',
+};
+
+export const STATUS_LABEL: Record<BriefStatus, string> = {
+  new: 'New',
+  reviewed: 'Reviewed',
+  quoted: 'Quoted',
+  booked: 'Booked',
+};
+
+export const STATUSES: BriefStatus[] = ['new', 'reviewed', 'quoted', 'booked'];
+
+export function isMode(value: unknown): value is Mode {
+  return value === 'hvac' || value === 'auto-body';
+}
+
+export function isUrgency(value: unknown): value is Urgency {
+  return value === 'emergency' || value === 'urgent' || value === 'standard';
+}
+
+export function isStatus(value: unknown): value is BriefStatus {
+  return value === 'new' || value === 'reviewed' || value === 'quoted' || value === 'booked';
+}

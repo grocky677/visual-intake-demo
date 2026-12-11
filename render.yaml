@@ -1,0 +1,28 @@
+# Live AI Visual Intake
+# A persistent disk keeps SQLite briefs and camera stills across deploys.
+# Disks require a paid web service, run as a single instance, and replace
+# zero-downtime deploys with a short swap. /var/data is the only durable path.
+services:
+  - type: web
+    name: visual-intake
+    runtime: node
+    plan: starter
+    region: oregon
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22.21.0"
+      - key: DATA_DIR
+        value: /var/data
+      - key: GEMINI_LIVE_MODEL
+        value: gemini-4-live
+      - key: GEMINI_TEXT_MODEL
+        value: gemini-2.5-flash
+      - key: GEMINI_API_KEY
+        sync: false
+    disk:
+      name: visual-intake-data
+      mountPath: /var/data
+      sizeGB: 1

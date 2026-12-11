@@ -1,0 +1,12 @@
+{
+  "name": "Visual Intake",
+  "short_name": "Intake",
+  "description": "Live AI visual intake for HVAC and auto body shops.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#efe8dc",
+  "theme_color": "#1c3329",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

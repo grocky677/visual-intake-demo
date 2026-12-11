@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Fixture scenes</title>
+  <style>
+    body { margin: 0; background: #222; font-family: Inter, "Liberation Sans", sans-serif; }
+    .scene { width: 720px; height: 960px; position: relative; overflow: hidden; }
+    .scene::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background-image: radial-gradient(rgba(0,0,0,0.45) 0.6px, transparent 0.7px);
+      background-size: 3px 3px;
+      opacity: 0.18;
+      mix-blend-mode: multiply;
+    }
+    #hvac-thermostat { background: linear-gradient(180deg, #d9d0c2, #c9bdae 70%, #b7a894); }
+    .glow { position: absolute; width: 420px; height: 520px; left: -80px; top: -40px; background: radial-gradient(circle, rgba(255,244,220,0.85), transparent 68%); }
+    .base { position: absolute; left: 0; right: 0; bottom: 0; height: 150px; background: linear-gradient(#c4a27a, #a98462); }
+    .board { position: absolute; left: 0; right: 0; bottom: 150px; height: 18px; background: #f3efe6; box-shadow: 0 8px 16px rgba(0,0,0,0.08); }
+    .stat {
+      position: absolute; left: 210px; top: 250px; width: 250px; height: 340px;
+      background: linear-gradient(180deg, #f7f4ee, #e7e1d6);
+      border-radius: 28px;
+      box-shadow: 0 30px 50px rgba(60, 40, 20, 0.28), inset 0 1px 0 #fff;
+      transform: rotate(-2deg);
+      padding: 22px;
+    }
+    .screen {
+      height: 230px; border-radius: 18px; background: linear-gradient(180deg, #1b2428, #10161a);
+      color: #d7efe4; padding: 16px 18px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08);
+    }
+    .screen-top, .screen-bottom { display: flex; justify-content: space-between; font-size: 14px; letter-spacing: 0.14em; color: #8fb9a4; }
+    .temp { font-family: "Liberation Serif", Georgia, serif; font-size: 92px; line-height: 1; margin-top: 18px; }
+    .err { color: #f0b429; font-weight: 700; letter-spacing: 0.18em; font-size: 28px; }
+    .brand { text-align: center; margin-top: 18px; letter-spacing: 0.22em; font-size: 13px; color: #6d6458; }
+    .leaf { position: absolute; right: 36px; bottom: 180px; width: 120px; height: 180px; background: #3e6b45; border-radius: 80px 80px 20px 20px; transform: rotate(12deg); opacity: 0.9; }
+
+    #hvac-condenser { background: linear-gradient(#c9d7e4, #d5e0c8 55%, #8d9a78); }
+    .siding { position: absolute; inset: 0 0 280px 0; background: repeating-linear-gradient(#e7e1d4, #e7e1d4 28px, #d9d2c3 30px); }
+    .pad { position: absolute; left: 70px; right: 70px; bottom: 70px; height: 36px; background: #cfc8be; border-radius: 4px; }
+    .unit { position: absolute; left: 150px; bottom: 100px; width: 400px; height: 360px; background: linear-gradient(90deg, #d9dde2, #f4f6f8 40%, #c5ccd3); border-radius: 8px; box-shadow: 20px 24px 40px rgba(0,0,0,0.18); }
+    .fan { position: absolute; left: 170px; bottom: 430px; width: 360px; height: 46px; background: #9aa3ad; border-radius: 8px 8px 0 0; }
+    .grille { position: absolute; left: 190px; top: 18px; right: 30px; bottom: 30px; background: repeating-linear-gradient(90deg, transparent, transparent 14px, rgba(40,50,60,0.18) 15px); }
+    .shrub { position: absolute; left: 40px; bottom: 90px; width: 140px; height: 90px; background: #3f6a43; border-radius: 70px; }
+
+    #hvac-plate { background: #8d9298; }
+    .plate {
+      position: absolute; left: 70px; top: 180px; width: 580px; height: 560px;
+      background: linear-gradient(160deg, #f3f1ec, #d7d2c8 40%, #eeeae2);
+      border-radius: 6px;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.25);
+      transform: rotate(1.5deg);
+      padding: 36px 40px;
+      color: #1c1c1c;
+    }
+    .plate h2 { font-family: "Liberation Sans", sans-serif; letter-spacing: 0.2em; font-size: 22px; margin: 0 0 28px; }
+    .plate p { font-family: "Liberation Mono", monospace; font-size: 28px; margin: 0 0 18px; }
+    .screw { position: absolute; width: 18px; height: 18px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #eee, #888); }
+    .screw.a { left: 24px; top: 24px; } .screw.b { right: 24px; top: 24px; }
+    .screw.c { left: 24px; bottom: 24px; } .screw.d { right: 24px; bottom: 24px; }
+
+    #auto-door { background: linear-gradient(#d5dbe3, #b7c0cc 40%, #9aa3ad); }
+    .panel {
+      position: absolute; left: -40px; top: 80px; width: 820px; height: 760px;
+      background: linear-gradient(115deg, #f7f8fa 0%, #d5dbe2 35%, #f3f5f7 48%, #c5ced6 70%, #eef1f4);
+      border-radius: 40px;
+      box-shadow: inset 0 0 0 2px rgba(255,255,255,0.6);
+    }
+    .line { position: absolute; left: 0; right: 0; top: 390px; height: 14px; background: linear-gradient(#9aa6b2, #eef2f5); }
+    .dent {
+      position: absolute; left: 250px; top: 460px; width: 180px; height: 120px; border-radius: 50%;
+      background: radial-gradient(circle at 40% 40%, rgba(255,255,255,0.2), rgba(70,80,90,0.35) 55%, transparent 70%);
+      box-shadow: inset 12px 10px 20px rgba(40,50,60,0.25);
+    }
+    .handle { position: absolute; left: 470px; top: 500px; width: 90px; height: 28px; border-radius: 20px; background: linear-gradient(#f7f7f7, #b9c0c8); box-shadow: 0 8px 10px rgba(0,0,0,0.15); }
+
+    #auto-vin { background: #1a1d20; }
+    .rubber { position: absolute; left: 0; top: 0; bottom: 0; width: 80px; background: #111; }
+    .sticker {
+      position: absolute; left: 130px; top: 180px; width: 480px; background: #f4f1e8;
+      color: #111; padding: 28px 26px 36px; transform: rotate(-1deg);
+      box-shadow: 0 16px 30px rgba(0,0,0,0.35);
+    }
+    .sticker small { letter-spacing: 0.16em; font-size: 12px; }
+    .vin { font-family: "Liberation Mono", monospace; font-size: 30px; letter-spacing: 0.08em; margin: 18px 0; }
+    .bars { display: flex; gap: 3px; height: 70px; align-items: end; }
+    .bars i { display: block; width: 4px; background: #111; }
+  </style>
+</head>
+<body>
+  <section class="scene" id="hvac-thermostat">
+    <div class="glow"></div>
+    <div class="base"></div>
+    <div class="board"></div>
+    <div class="leaf"></div>
+    <div class="stat">
+      <div class="screen">
+        <div class="screen-top"><span>HEAT</span><span>AUTO</span></div>
+        <div class="temp">68°</div>
+        <div class="err">E5</div>
+        <div class="screen-bottom"><span>HOLD</span><span>FAN AUTO</span></div>
+      </div>
+      <div class="brand">FIELDSTAT</div>
+    </div>
+  </section>
+  <section class="scene" id="hvac-condenser">
+    <div class="siding"></div>
+    <div class="shrub"></div>
+    <div class="pad"></div>
+    <div class="fan"></div>
+    <div class="unit"><div class="grille"></div></div>
+  </section>
+  <section class="scene" id="hvac-plate">
+    <div class="plate">
+      <span class="screw a"></span><span class="screw b"></span><span class="screw c"></span><span class="screw d"></span>
+      <h2>FIELDLINE</h2>
+      <p>MODEL FL-36ACC-003</p>
+      <p>SERIAL 3421E18920</p>
+      <p>VOLTS 208/230</p>
+      <p>HZ 60 &nbsp; PH 1</p>
+    </div>
+  </section>
+  <section class="scene" id="auto-door">
+    <div class="panel"></div>
+    <div class="line"></div>
+    <div class="dent"></div>
+    <div class="handle"></div>
+  </section>
+  <section class="scene" id="auto-vin">
+    <div class="rubber"></div>
+    <div class="sticker">
+      <small>MFD 03/21 &nbsp; PAS. &nbsp; USA</small>
+      <div class="vin">1HGCM82633A004352</div>
+      <div class="bars" id="bars"></div>
+      <small>GVWR 4250 LB</small>
+    </div>
+  </section>
+  <script>
+    const bars = document.getElementById('bars');
+    for (let i = 0; i < 42; i++) {
+      const el = document.createElement('i');
+      el.style.height = (30 + ((i * 17) % 40)) + 'px';
+      bars.appendChild(el);
+    }
+  </script>
+</body>
+</html>
