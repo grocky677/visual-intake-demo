@@ -40,6 +40,26 @@ export function saveRecording(id: string, body: Buffer, mime: string): { mime: s
   return { mime: ext === 'mp4' ? 'video/mp4' : 'video/webm' };
 }
 
+/** Stores one slice of a chunked upload; when every slice has arrived they are joined into the recording. */
+export function saveRecordingPart(id: string, index: number, total: number, body: Buffer, mime: string): 'partial' | { mime: string } | null {
+  if (!safeId(id) || !Number.isInteger(index) || !Number.isInteger(total) || total < 1 || total > 400 || index < 0 || index >= total || body.length < 1) return null;
+  const dir = path.join(recordingsDir(), 'parts', id);
+  if (index === 0) fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, String(index).padStart(4, '0') + '.part'), body);
+  const have = fs.readdirSync(dir).filter((name) => name.endsWith('.part')).length;
+  if (have < total) return 'partial';
+  const parts: Buffer[] = [];
+  for (let i = 0; i < total; i += 1) {
+    const file = path.join(dir, String(i).padStart(4, '0') + '.part');
+    if (!fs.existsSync(file)) return 'partial';
+    parts.push(fs.readFileSync(file));
+  }
+  const saved = saveRecording(id, Buffer.concat(parts), mime);
+  fs.rmSync(dir, { recursive: true, force: true });
+  return saved;
+}
+
 export function removeRecording(id: string): void {
   const found = findRecording(id);
   if (found) fs.rmSync(found.file, { force: true });

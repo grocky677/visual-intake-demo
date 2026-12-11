@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
@@ -12,7 +15,7 @@ import {
 import { resolveCedarProvider, resolveLiveProvider } from '../shared/provider';
 import { cleanIntake, intakeFields, missingIntake } from '../shared/intake';
 import { realtimeSession } from '../shared/prompts';
-import { sniffContainer } from './recording';
+import { findRecording, saveRecordingPart, sniffContainer } from './recording';
 import { floatToPcm16Base64, pcm16Base64ToFloat } from '../shared/pcm';
 import { parseByteRange } from './recording';
 
@@ -161,4 +164,19 @@ test('prompts: burnt fuse safety script, one-time gas question, never swap the f
   assert.match(text, /not to touch, test, or replace the fuse/);
   assert.match(text, /Never tell them to pull, swap, or bypass a fuse/);
   assert.match(text, /at most once per call/);
+});
+
+test('a recording uploaded in slices is joined once every slice arrives, and a re-sent slice is harmless', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vi-rec-'));
+  process.env.DATA_DIR = dir;
+  const webm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(200, 7)]);
+  const a = webm.subarray(0, 90);
+  const b = webm.subarray(90);
+  assert.equal(saveRecordingPart('abc-1', 0, 2, a, 'video/webm'), 'partial');
+  assert.equal(saveRecordingPart('abc-1', 0, 2, a, 'video/webm'), 'partial');
+  assert.equal(saveRecordingPart('abc-1', 9, 2, b, 'video/webm'), null);
+  const done = saveRecordingPart('abc-1', 1, 2, b, 'video/webm');
+  assert.deepEqual(done, { mime: 'video/webm' });
+  assert.equal(fs.readFileSync(findRecording('abc-1')!.file).length, webm.length);
+  assert.equal(saveRecordingPart('../x', 0, 1, a, ''), null);
 });

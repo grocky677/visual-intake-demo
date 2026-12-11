@@ -47,20 +47,45 @@ export function deleteBrief(id: string): Promise<void> {
   return request<void>(`/api/briefs/${id}`, { method: 'DELETE' });
 }
 
+const PART_BYTES = 1_500_000;
+
+/** Sends the walkthrough in small slices so a weak connection only has to resend one slice, not the whole video. */
 export async function uploadRecording(id: string, blob: Blob): Promise<void> {
-  const response = await fetch(`/api/briefs/${id}/recording`, {
-    method: 'POST',
-    headers: { 'Content-Type': blob.type || 'video/webm' },
-    body: blob,
-  });
-  if (!response.ok) {
-    let message = 'The walkthrough video did not upload.';
-    try {
-      const body = (await response.json()) as { error?: string };
-      if (body.error) message = body.error;
-    } catch {
-      /* keep the fallback */
+  const total = Math.max(1, Math.ceil(blob.size / PART_BYTES));
+  const mime = blob.type || 'video/webm';
+  for (let index = 0; index < total; index += 1) {
+    const part = blob.slice(index * PART_BYTES, Math.min(blob.size, (index + 1) * PART_BYTES));
+    let sent = false;
+    let lastError = 'The walkthrough video did not upload.';
+    for (let attempt = 0; attempt < 5 && !sent; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30_000);
+      try {
+        const response = await fetch(`/api/briefs/${id}/recording/part?index=${index}&total=${total}&mime=${encodeURIComponent(mime)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: part,
+          signal: controller.signal,
+        });
+        if (response.ok) {
+          sent = true;
+        } else {
+          try {
+            const body = (await response.json()) as { error?: string };
+            if (body.error) lastError = body.error;
+          } catch {
+            /* keep the fallback */
+          }
+          if (response.status >= 400 && response.status < 500) throw new Error(lastError);
+        }
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : lastError;
+        if (/not valid|not found/i.test(lastError)) throw new Error(lastError);
+      } finally {
+        clearTimeout(timer);
+      }
     }
-    throw new Error(message);
+    if (!sent) throw new Error(lastError);
   }
 }

@@ -7,7 +7,7 @@ import { WebSocketServer } from 'ws';
 import { cleanPersonName, cleanPhone } from '../shared/clean';
 import type { TranscriptLine } from '../shared/types';
 import { isMode, isStatus, isUrgency } from '../shared/types';
-import { findRecording, saveRecording, sendRecording } from './recording';
+import { findRecording, saveRecording, saveRecordingPart, sendRecording } from './recording';
 import { originAllowed, attachRelay } from './relay';
 import { attachRealtimeRelay } from './realtimeRelay';
 import { cleanIntake, intakeFields, intakeSummaryText } from '../shared/intake';
@@ -209,6 +209,25 @@ app.post(
     res.status(201).json({ ok: true, mime: saved.mime, url: `/api/briefs/${req.params.id}/recording` });
   },
 );
+
+app.post('/api/briefs/:id/recording/part', express.raw({ type: () => true, limit: '8mb' }), (req, res) => {
+  if (!getBrief(req.params.id)) {
+    res.status(404).json({ error: 'Brief not found.' });
+    return;
+  }
+  const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  const mime = typeof req.query.mime === 'string' ? req.query.mime : 'video/webm';
+  const saved = saveRecordingPart(req.params.id, Number(req.query.index), Number(req.query.total), body, mime);
+  if (!saved) {
+    res.status(400).json({ error: 'That part of the recording was not valid.' });
+    return;
+  }
+  if (saved === 'partial') {
+    res.status(202).json({ ok: true, complete: false });
+    return;
+  }
+  res.status(201).json({ ok: true, complete: true, mime: saved.mime, url: `/api/briefs/${req.params.id}/recording` });
+});
 
 app.get('/api/briefs/:id/recording', (req, res) => {
   const found = findRecording(req.params.id);
