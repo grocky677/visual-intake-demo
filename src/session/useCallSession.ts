@@ -649,9 +649,15 @@ export function useCallSession() {
           onSoundBlocked: (blocked) => setSoundBlocked(blocked),
           onCaption: (role, text, finished) => {
             if (role === 'assistant') {
-              assistantBuf.current = mergeChunk(assistantBuf.current, text);
-              setAssistantCaption(assistantBuf.current);
-              if (finished) commitAssistant();
+              // Realtime deltas carry their own spacing; the final transcript replaces them so a line is never doubled.
+              if (finished) {
+                if (text.trim()) assistantBuf.current = text.trim();
+                setAssistantCaption(assistantBuf.current);
+                commitAssistant();
+              } else {
+                assistantBuf.current += text;
+                setAssistantCaption(assistantBuf.current);
+              }
             } else if (finished) {
               userBuf.current = mergeChunk(userBuf.current, text);
               commitUser();

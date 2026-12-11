@@ -263,7 +263,7 @@ app.post('/api/briefs', async (req, res) => {
       mode: req.body.mode,
       customerName,
       // The pre-call form counts as the customer's own words when structuring the brief.
-      transcript: intakeText ? [{ role: 'user', text: 'Pre-call form. ' + intakeText.replace(/\n/g, '. '), at: Date.now() }, ...transcript] : transcript,
+      transcript: intake && intakeText ? [{ role: 'user', text: intake.problem.replace(/[.\s]+$/, '') + ' (' + intake.duration.toLowerCase() + ').', at: Date.now() }, ...transcript] : transcript,
       snapshotLabels: snapshots.map((shot) => shot.label),
       images: snapshots,
       apiKey: secret,
