@@ -271,7 +271,7 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
     if (closed) return;
     log('recover: ' + reason);
     dropLink();
-    setStatus(offlineNow() ? 'offline' : 'reconnecting');
+    setStatus(offlineNow() ? 'offline' : greeted ? 'reconnecting' : 'connecting');
     // The online event also reconnects right away; the backoff retry covers browsers that never fire it.
     scheduleRetry();
   }
@@ -344,7 +344,7 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
         }
         if (state === 'disconnected' || ice === 'disconnected') {
           // Wi-Fi to cellular hand-offs often heal on their own. Give it a moment, then rebuild.
-          setStatus('reconnecting');
+          setStatus(greeted ? 'reconnecting' : 'connecting');
           window.clearTimeout(graceTimer);
           graceTimer = window.setTimeout(() => {
             if (current !== link) return;
