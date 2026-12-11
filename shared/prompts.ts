@@ -63,6 +63,26 @@ export function buildRealtimeClientSecret(mode: Mode, businessName: string, voic
   };
 }
 
+export const REALTIME_VOICES = ['cedar', 'marin', 'ash', 'verse', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'alloy'] as const;
+export const DEFAULT_REALTIME_VOICE = 'cedar';
+
+export function resolveRealtimeVoice(requested: unknown, envVoice?: string): string {
+  const wanted = typeof requested === 'string' ? requested.trim() : '';
+  if ((REALTIME_VOICES as readonly string[]).includes(wanted)) return wanted;
+  const fallback = (envVoice || '').trim();
+  if ((REALTIME_VOICES as readonly string[]).includes(fallback)) return fallback;
+  return DEFAULT_REALTIME_VOICE;
+}
+
+export function greetingInstructions(mode: Mode, businessName: string): string {
+  const name = cleanBusinessName(businessName);
+  const first =
+    mode === 'hvac'
+      ? 'point the camera at the thermostat screen'
+      : 'start a slow walkaround from the front driver-side corner of the car';
+  return `Greet the customer warmly right away in one short, natural sentence: say hi, introduce yourself as the visual intake assistant for ${name}, let them know you can see their camera and you're ready to help, and tell them the very first thing to do, which is to ${first}. Speak out loud now. Do not wait for them to talk first.`;
+}
+
 export function kickoffText(mode: Mode): string {
   if (mode === 'hvac') {
     return 'The homeowner just joined the live visual call. Greet them in one or two short sentences and ask them to show the thermostat screen. Do not quote a price.';

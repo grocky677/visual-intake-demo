@@ -36,7 +36,7 @@ The first launch includes two sample briefs, marked Sample, so the desk is not e
 
 The browser never receives a server key.
 
-- `OPENAI_API_KEY` mints a short-lived Realtime token at `POST /api/realtime/session`. The phone then opens a WebRTC call (voice `marin` by default) with server VAD and instant barge-in. Camera frames go in about every two seconds, and the model can call `capture_clear_shot` when the view is clear.
+- `OPENAI_API_KEY` mints a short-lived Realtime token at `POST /api/realtime/session`. The phone then opens a WebRTC call (voice `cedar` by default, and the assistant greets first) with server VAD and instant barge-in. Camera frames go in about every two seconds, and the model can call `capture_clear_shot` when the view is clear.
 - `GEMINI_API_KEY` uses the WebSocket relay at `/api/live` (voice Aoede). Playback stops the moment the caller speaks.
 - If both keys are set, OpenAI is used. Settings can pin one provider or paste a key for that browser tab only. A key that starts with `sk-` is OpenAI. Anything else is Gemini. Pasted keys are not stored on the brief.
 - With no key, Practice uses the best on-device voice it can find and shows a Demo voice pill. Captions stay off unless CC is tapped.

@@ -78,7 +78,7 @@ export function SettingsModal({
             />
           </label>
           <p className="fine">
-            A key starting with sk- opens OpenAI Realtime ({realtimeModel}, voice marin). Any other key opens Gemini Live ({liveModel}, voice Aoede). It stays in this tab and is not saved on the brief.
+            A key starting with sk- opens OpenAI Realtime ({realtimeModel}, voice cedar). Any other key opens Gemini Live ({liveModel}, voice Aoede). It stays in this tab and is not saved on the brief.
           </p>
           <div className="row">
             <button type="submit" className="btn btn-primary">Save in this tab</button>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildRealtimeClientSecret } from '../shared/prompts';
+import { buildRealtimeClientSecret, greetingInstructions, resolveRealtimeVoice } from '../shared/prompts';
 import { resolveLiveProvider } from '../shared/provider';
 import { parseByteRange } from './recording';
 
@@ -14,9 +14,9 @@ test('byte ranges support a full file, a slice, and a suffix', () => {
 });
 
 test('OpenAI realtime session interrupts on speech and can capture a shot', () => {
-  const body = buildRealtimeClientSecret('hvac', 'Northline Service Co.', 'marin', 'gpt-realtime-2.1');
+  const body = buildRealtimeClientSecret('hvac', 'Northline Service Co.', 'cedar', 'gpt-realtime-2.1');
   assert.equal(body.session.model, 'gpt-realtime-2.1');
-  assert.equal(body.session.audio.output.voice, 'marin');
+  assert.equal(body.session.audio.output.voice, 'cedar');
   assert.equal(body.session.audio.input.turn_detection.interrupt_response, true);
   assert.equal(body.session.tools[0].name, 'capture_clear_shot');
   assert.match(body.session.instructions, /Never quote a price/);
@@ -47,4 +47,20 @@ test('live provider prefers a pasted key, then OpenAI, then Gemini', () => {
     resolveLiveProvider({ preference: 'auto', pastedKey: '', openaiConfigured: false, geminiConfigured: false }).provider,
     null,
   );
+});
+
+test('voice defaults to cedar and only accepts supported Realtime voices', () => {
+  assert.equal(resolveRealtimeVoice(undefined, undefined), 'cedar');
+  assert.equal(resolveRealtimeVoice('', ''), 'cedar');
+  assert.equal(resolveRealtimeVoice('verse', 'marin'), 'verse');
+  assert.equal(resolveRealtimeVoice('nonsense', 'marin'), 'marin');
+  assert.equal(resolveRealtimeVoice('nonsense', 'also-bad'), 'cedar');
+});
+
+test('greeting tells the model to speak first and names the business and first target', () => {
+  const hvac = greetingInstructions('hvac', 'Northline Service Co.');
+  assert.match(hvac, /Greet the customer warmly/);
+  assert.match(hvac, /Northline Service Co\./);
+  assert.match(hvac, /thermostat/);
+  assert.match(greetingInstructions('auto-body', 'Shine Works'), /driver-side corner/);
 });

@@ -5,6 +5,7 @@ import { SettingsModal } from '../components/SettingsModal';
 import { Shell } from '../components/Shell';
 import { formatElapsed } from '../format';
 import { unlockAudio } from '../lib/audio';
+import { createCallAudio } from '../lib/openaiRealtime';
 import { readLiveKey, readProviderChoice } from '../lib/key';
 import { useCallSession } from '../session/useCallSession';
 import { DEFAULT_BUSINESS_NAME } from '../../shared/clean';
@@ -48,7 +49,9 @@ export function CallPage() {
   const activeMode = mode;
 
   function onStart() {
+    // Everything that unlocks sound has to happen here, inside the tap and before any await.
     unlockAudio();
+    const audioEl = engine === 'practice' ? undefined : createCallAudio();
     if (engine === 'practice') {
       setEntryError('');
       void session.start({
@@ -80,6 +83,7 @@ export function CallPage() {
       businessName,
       customerName,
       customerPhone,
+      audioEl,
     });
   }
 
@@ -115,6 +119,11 @@ export function CallPage() {
             CC
           </button>
         </header>
+        {session.soundBlocked && (
+          <button type="button" className="sound-pill" data-testid="enable-sound" onClick={session.enableSound}>
+            Tap to enable sound
+          </button>
+        )}
         <p className="sr-only" aria-live="polite">{session.assistantCaption}</p>
         {session.safety && <p className="safety-banner">{session.safety}</p>}
         {session.micBlocked && <p className="safety-banner calm">Microphone is blocked. The camera still records the walkthrough.</p>}

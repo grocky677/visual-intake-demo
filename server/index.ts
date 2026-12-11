@@ -10,7 +10,7 @@ import { isMode, isStatus, isUrgency } from '../shared/types';
 import { findRecording, saveRecording, sendRecording } from './recording';
 import { originAllowed, attachRelay } from './relay';
 import { redact } from './redact';
-import { buildRealtimeClientSecret } from '../shared/prompts';
+import { buildRealtimeClientSecret, resolveRealtimeVoice } from '../shared/prompts';
 import { structureBrief } from './structure';
 import {
   closeDb,
@@ -45,7 +45,7 @@ function configPayload() {
     businessName: getBusinessName(),
     liveModel: process.env.GEMINI_LIVE_MODEL || 'gemini-4-live',
     realtimeModel: process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1',
-    realtimeVoice: process.env.OPENAI_REALTIME_VOICE || 'marin',
+    realtimeVoice: resolveRealtimeVoice(undefined, process.env.OPENAI_REALTIME_VOICE),
   };
 }
 
@@ -110,8 +110,7 @@ app.post('/api/realtime/session', async (req, res) => {
     res.status(400).json({ error: 'Choose HVAC or auto body.' });
     return;
   }
-  const requested = typeof req.body?.voice === 'string' ? req.body.voice : '';
-  const voice = ['ash', 'verse', 'marin'].includes(requested) ? requested : process.env.OPENAI_REALTIME_VOICE || 'marin';
+  const voice = resolveRealtimeVoice(req.body?.voice, process.env.OPENAI_REALTIME_VOICE);
   const model = process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1';
   const businessName = typeof req.body?.businessName === 'string' ? req.body.businessName : getBusinessName();
   try {

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { createBrief, uploadRecording } from '../api';
-import { getAudioContext, getPlaybackEnd, playPcmBase64, stopPlayback } from '../lib/audio';
+import { getAudioContext, getPlaybackEnd, playPcmBase64, stopPlayback, unlockAudio } from '../lib/audio';
 import { grabFrame } from '../lib/capture';
 import { startMic } from '../lib/mic';
-import { connectOpenAI, type OpenAICall } from '../lib/openaiRealtime';
+import { connectOpenAI, createCallAudio, type OpenAICall } from '../lib/openaiRealtime';
 import { startWalkthrough, type RecorderHandle } from '../lib/recorder';
 import type { RelayServerMessage } from '../../shared/live';
 import { practiceSteps, type PracticeStep } from '../../shared/practice';
@@ -39,6 +39,8 @@ export type StartArgs = {
   businessName: string;
   customerName: string;
   customerPhone: string;
+  /** Audio element created and unlocked synchronously inside the Start tap. */
+  audioEl?: HTMLAudioElement;
 };
 
 function mediaError(error: unknown): string {
@@ -166,6 +168,7 @@ export function useCallSession() {
   const [stepIndex, setStepIndex] = useState(0);
   const [error, setError] = useState('');
   const [liveWarning, setLiveWarning] = useState('');
+  const [soundBlocked, setSoundBlocked] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [brief, setBrief] = useState<VisualBrief | null>(null);
   const [flash, setFlash] = useState(false);
@@ -537,6 +540,7 @@ export function useCallSession() {
     if (phaseRef.current === 'starting' || phaseRef.current === 'live' || phaseRef.current === 'ending') return;
     setError('');
     setLiveWarning('');
+    setSoundBlocked(false);
     setSaveError('');
     setBrief(null);
     phaseRef.current = 'starting';
@@ -595,8 +599,10 @@ export function useCallSession() {
           mode: args.mode,
           businessName: args.businessName,
           apiKey: args.apiKey,
-          voice: 'marin',
+          voice: 'cedar',
           stream,
+          audio: args.audioEl ?? createCallAudio(),
+          onSoundBlocked: (blocked) => setSoundBlocked(blocked),
           grabImage: () => grabFrame(videoRef.current, 640, 0.62),
           onCaption: (role, text, finished) => {
             if (role === 'assistant') {
@@ -824,6 +830,11 @@ export function useCallSession() {
     step,
     error,
     liveWarning,
+    soundBlocked,
+    enableSound: () => {
+      unlockAudio();
+      openaiRef.current?.enableSound();
+    },
     saveError,
     brief,
     flash,

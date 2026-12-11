@@ -1,10 +1,34 @@
+import { greetingInstructions } from '../../shared/prompts';
 import type { Mode } from '../../shared/types';
+
+// 0.1s of silence. Playing it inside the tap unlocks the element for later remote audio on iOS Safari.
+const SILENT_WAV =
+  'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+
+/** Call this synchronously inside the Start tap, before any await, and pass the result to connectOpenAI. */
+export function createCallAudio(): HTMLAudioElement {
+  const audio = document.createElement('audio');
+  audio.setAttribute('playsinline', 'true');
+  audio.setAttribute('webkit-playsinline', 'true');
+  (audio as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+  audio.autoplay = true;
+  audio.muted = false;
+  audio.volume = 1;
+  audio.setAttribute('aria-hidden', 'true');
+  audio.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+  audio.src = SILENT_WAV;
+  document.body.appendChild(audio);
+  void audio.play().catch(() => undefined);
+  return audio;
+}
 
 type CaptionHandler = (role: 'assistant' | 'user', text: string, finished: boolean) => void;
 
 export type OpenAICall = {
   close: () => void;
   setMuted: (muted: boolean) => void;
+  /** Retry playback from a user tap when the browser blocked remote audio. */
+  enableSound: () => void;
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -17,6 +41,8 @@ export async function connectOpenAI(options: {
   apiKey: string;
   voice: string;
   stream: MediaStream;
+  audio: HTMLAudioElement;
+  onSoundBlocked: (blocked: boolean) => void;
   grabImage: () => string | null;
   onCaption: CaptionHandler;
   onTool: (label: string, note: string) => void;
@@ -30,27 +56,48 @@ export async function connectOpenAI(options: {
       mode: options.mode,
       businessName: options.businessName,
       apiKey: options.apiKey || undefined,
-      voice: options.voice || 'marin',
+      voice: options.voice || 'cedar',
     }),
   });
   const tokenText = await tokenResponse.text();
-  const tokenBody = tokenText ? (JSON.parse(tokenText) as { value?: string; error?: string }) : {};
+  let tokenBody: { value?: string; error?: string } = {};
+  try {
+    tokenBody = tokenText ? (JSON.parse(tokenText) as { value?: string; error?: string }) : {};
+  } catch {
+    tokenBody = { error: 'The server sent an unreadable session reply.' };
+  }
   if (!tokenResponse.ok || !tokenBody.value) {
     throw new Error(tokenBody.error || 'OpenAI did not open a live session.');
   }
 
   const pc = new RTCPeerConnection();
-  const audio = document.createElement('audio');
-  audio.autoplay = true;
-  audio.setAttribute('playsinline', 'true');
-  audio.style.display = 'none';
-  document.body.appendChild(audio);
+  const audio = options.audio;
+  audio.muted = false;
+  audio.volume = 1;
+  const tryPlay = () => {
+    audio
+      .play()
+      .then(() => options.onSoundBlocked(false))
+      .catch(() => options.onSoundBlocked(true));
+  };
+  audio.addEventListener('playing', () => options.onSoundBlocked(false));
   pc.ontrack = (event) => {
     audio.srcObject = event.streams[0] ?? new MediaStream([event.track]);
-    void audio.play().catch(() => undefined);
+    tryPlay();
+    // iOS can accept play() and still stay paused. Check again and show the tap pill if so.
+    window.setTimeout(() => {
+      if (!closed && audio.paused) options.onSoundBlocked(true);
+    }, 1200);
+  };
+  pc.onconnectionstatechange = () => {
+    if (closed) return;
+    if (pc.connectionState === 'failed') {
+      options.onFailure('The live audio connection dropped. Tap Continue in Practice or end the call and try again.');
+    }
   };
   const mic = options.stream.getAudioTracks()[0];
   if (mic) pc.addTrack(mic, options.stream);
+  else pc.addTransceiver('audio', { direction: 'sendrecv' });
 
   const channel = pc.createDataChannel('oai-events');
   const seenCalls = new Set<string>();
@@ -59,6 +106,9 @@ export async function connectOpenAI(options: {
   let lastNudge = 0;
   let closed = false;
   let imageTimer = 0;
+  let greeted = false;
+  let sessionReady = false;
+  let channelOpen = false;
 
   function send(event: unknown) {
     if (channel.readyState === 'open') channel.send(JSON.stringify(event));
@@ -95,6 +145,11 @@ export async function connectOpenAI(options: {
     if (type === 'error') {
       const detail = asRecord(payload.error);
       options.onFailure(typeof detail?.message === 'string' ? detail.message : 'The live assistant hit an error.');
+      return;
+    }
+    if (type === 'session.created' || type === 'session.updated') {
+      sessionReady = true;
+      maybeGreet();
       return;
     }
     if (type === 'input_audio_buffer.speech_started') {
@@ -135,19 +190,47 @@ export async function connectOpenAI(options: {
     }
   });
 
-  channel.addEventListener('open', () => {
+  function validImage(value: string | null): value is string {
+    return typeof value === 'string' && value.startsWith('data:image/') && value.length > 200;
+  }
+
+  function maybeGreet() {
+    if (greeted || closed || !channelOpen || !sessionReady || channel.readyState !== 'open') return;
+    greeted = true;
+    lastNudge = Date.now();
     const image = options.grabImage();
-    if (image) {
+    if (validImage(image)) {
       send({
         type: 'conversation.item.create',
         item: { type: 'message', role: 'user', content: [{ type: 'input_image', image_url: image }] },
       });
     }
-    send({ type: 'response.create' });
+    send({
+      type: 'response.create',
+      response: { instructions: greetingInstructions(options.mode, options.businessName) },
+    });
+  }
+
+  channel.addEventListener('error', () => {
+    if (!closed) options.onFailure('The live assistant connection had an error. Try ending the call and starting again.');
+  });
+  channel.addEventListener('close', () => {
+    if (!closed) options.onFailure('The live assistant disconnected. Tap Continue in Practice or start the call again.');
+  });
+
+  channel.addEventListener('open', () => {
+    channelOpen = true;
+    // session.created normally arrives right away. If it does not, greet after a short wait anyway.
+    window.setTimeout(() => {
+      sessionReady = true;
+      maybeGreet();
+    }, 300);
+    maybeGreet();
     imageTimer = window.setInterval(() => {
       if (closed || channel.readyState !== 'open') return;
       const frame = options.grabImage();
-      if (!frame) return;
+      if (!validImage(frame)) return;
+      if (!greeted) return;
       send({
         type: 'conversation.item.create',
         item: { type: 'message', role: 'user', content: [{ type: 'input_image', image_url: frame }] },
@@ -168,24 +251,39 @@ export async function connectOpenAI(options: {
 
   const offer = await pc.createOffer();
   await pc.setLocalDescription(offer);
-  const sdpResponse = await fetch('https://api.openai.com/v1/realtime/calls', {
-    method: 'POST',
-    body: offer.sdp,
-    headers: {
-      Authorization: `Bearer ${tokenBody.value}`,
-      'Content-Type': 'application/sdp',
-    },
-  });
+  let sdpResponse: Response;
+  try {
+    sdpResponse = await fetch('https://api.openai.com/v1/realtime/calls', {
+      method: 'POST',
+      body: offer.sdp,
+      headers: {
+        Authorization: `Bearer ${tokenBody.value}`,
+        'Content-Type': 'application/sdp',
+      },
+    });
+  } catch {
+    pc.close();
+    throw new Error('Could not reach OpenAI to start the live audio. Check your connection and try again.');
+  }
   const answer = await sdpResponse.text();
   if (!sdpResponse.ok || !answer.includes('v=0')) {
     pc.close();
-    audio.remove();
-    throw new Error('OpenAI rejected the live audio connection.');
+    let detail = '';
+    try {
+      const parsed = JSON.parse(answer) as { error?: { message?: string } };
+      detail = parsed.error?.message ? `: ${parsed.error.message.slice(0, 140)}` : '';
+    } catch {
+      /* body was not JSON */
+    }
+    throw new Error(`OpenAI rejected the live audio connection (${sdpResponse.status})${detail}`);
   }
   await pc.setRemoteDescription({ type: 'answer', sdp: answer });
   options.onState('listening');
 
   return {
+    enableSound: () => {
+      void audio.play().then(() => options.onSoundBlocked(false)).catch(() => options.onSoundBlocked(true));
+    },
     setMuted: (muted) => {
       pc.getSenders().forEach((sender) => {
         if (sender.track?.kind === 'audio') sender.track.enabled = !muted;
@@ -202,6 +300,7 @@ export async function connectOpenAI(options: {
       }
       pc.close();
       audio.srcObject = null;
+      audio.pause();
       audio.remove();
     },
   };
