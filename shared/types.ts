@@ -1,3 +1,4 @@
+import type { ActivityEvent, CrmStage, JobQuote } from './crm';
 import type { Intake } from './intake';
 export type Mode = 'hvac' | 'auto-body';
 export type Urgency = 'emergency' | 'urgent' | 'standard';
@@ -37,6 +38,14 @@ export type VisualBrief = {
   snapshots: SnapshotMeta[];
   hasRecording: boolean;
   recordingUrl: string;
+  stage: CrmStage;
+  address: string;
+  assignedTech: string;
+  scheduledAt: number | null;
+  internalNotes: string;
+  activity: ActivityEvent[];
+  quote: JobQuote | null;
+  safetyAlerts: string[];
 };
 
 export type CreateBriefInput = {

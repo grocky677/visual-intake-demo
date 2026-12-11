@@ -20,7 +20,7 @@ export function HomePage() {
       <main className="page">
         <section className="hero">
           <p className="kicker">Live AI visual intake</p>
-          <h1 className="serif">See the job before the truck rolls.</h1>
+          <h1 className="serif">See the job <em>before the truck rolls.</em></h1>
           <p className="business-line serif" data-testid="business-name">{businessName}</p>
           <p className="lede">
             Customers open a FaceTime-style camera call in the phone browser. No app to install.

@@ -198,7 +198,7 @@ export function CallPage() {
             )}
             <p data-testid="done-summary">{session.saveError || brief?.summary}</p>
             <p className="fine">
-              {businessName} will review the frames. A technician confirms the job on site. Nothing on this call was a binding price.
+              {businessName} will review the frames. A lead tech approves any estimate before it is final. Nothing on this call was a binding price.
             </p>
             {session.safety && <p className="note">{session.safety}</p>}
             <div className="row">

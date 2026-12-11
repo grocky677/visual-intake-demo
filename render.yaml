@@ -24,6 +24,10 @@ services:
         value: gemini-4-live
       - key: GEMINI_TEXT_MODEL
         value: gemini-2.5-flash
+      - key: OPENAI_QUOTE_MODEL
+        value: gpt-4.1-mini
+      - key: DAILY_OPENAI_CAP_USD
+        value: "5.00"
       - key: OPENAI_API_KEY
         sync: false
       - key: GEMINI_API_KEY

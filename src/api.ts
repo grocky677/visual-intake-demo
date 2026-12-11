@@ -1,4 +1,26 @@
+import type { CrmStage } from '../shared/crm';
+import type { QuoteLineInput } from '../shared/pricing';
 import type { AppConfig, BriefStatus, CreateBriefInput, Mode, Urgency, VisualBrief } from '../shared/types';
+
+export type CrmSummary = {
+  total: number;
+  pendingApprovals: number;
+  pipelineLowCents: number;
+  pipelineHighCents: number;
+  wonLowCents: number;
+  wonHighCents: number;
+  wonCount: number;
+  conversionRate: number;
+  spend: {
+    capNanos: number;
+    spentNanos: number;
+    remainingNanos: number;
+    warn: boolean;
+    spentCents: number;
+    capCents: number;
+    day: string;
+  };
+};
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -26,13 +48,54 @@ export function saveBusinessName(businessName: string): Promise<AppConfig> {
   });
 }
 
-export function listBriefs(filters: { mode?: Mode | ''; urgency?: Urgency | ''; status?: BriefStatus | '' }): Promise<VisualBrief[]> {
+export function listBriefs(filters: {
+  mode?: Mode | '';
+  urgency?: Urgency | '';
+  status?: BriefStatus | '';
+  stage?: CrmStage | '';
+  q?: string;
+}): Promise<VisualBrief[]> {
   const params = new URLSearchParams();
   if (filters.mode) params.set('mode', filters.mode);
   if (filters.urgency) params.set('urgency', filters.urgency);
   if (filters.status) params.set('status', filters.status);
+  if (filters.stage) params.set('stage', filters.stage);
+  if (filters.q) params.set('q', filters.q);
   const query = params.toString();
   return request<VisualBrief[]>(`/api/briefs${query ? `?${query}` : ''}`);
+}
+
+export function getCrmSummary(): Promise<CrmSummary> {
+  return request<CrmSummary>('/api/crm/summary');
+}
+
+export function generateQuote(id: string): Promise<VisualBrief> {
+  return request<VisualBrief>(`/api/briefs/${id}/quote`, { method: 'POST', body: '{}' });
+}
+
+export function saveEstimate(
+  id: string,
+  body: { lineItems: QuoteLineInput[]; taxRateBps: number; creditDiagnosticFee: boolean },
+): Promise<VisualBrief> {
+  return request<VisualBrief>(`/api/briefs/${id}/estimate`, { method: 'PATCH', body: JSON.stringify(body) });
+}
+
+export function decideApproval(
+  id: string,
+  body: { action: 'approve' | 'reject'; approverName: string; reason?: string },
+): Promise<VisualBrief> {
+  return request<VisualBrief>(`/api/briefs/${id}/approval`, { method: 'POST', body: JSON.stringify(body) });
+}
+
+export function updateCrm(
+  id: string,
+  body: { stage?: CrmStage; address?: string; assignedTech?: string; scheduledAt?: number | null; internalNotes?: string },
+): Promise<VisualBrief> {
+  return request<VisualBrief>(`/api/briefs/${id}/crm`, { method: 'PATCH', body: JSON.stringify(body) });
+}
+
+export function addJobNote(id: string, text: string, actor: string): Promise<VisualBrief> {
+  return request<VisualBrief>(`/api/briefs/${id}/notes`, { method: 'POST', body: JSON.stringify({ text, actor }) });
 }
 
 export function createBrief(input: CreateBriefInput): Promise<VisualBrief> {

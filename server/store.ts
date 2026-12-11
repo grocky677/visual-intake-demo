@@ -3,9 +3,12 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { cleanBusinessName, cleanPersonName, cleanPhone, DEFAULT_BUSINESS_NAME } from '../shared/clean';
+import { collectSafetyAlerts, isStage, type ActivityEvent, type CrmStage, type JobQuote } from '../shared/crm';
+import { priceQuote, rateCardFor } from '../shared/pricing';
 import type { BriefStatus, Mode, Urgency, VisualBrief } from '../shared/types';
+import { demoSeeds } from './demos';
 import { findRecording, removeRecording } from './recording';
-import { sampleSeeds } from './samples';
+import { closeSpendDb } from './spend';
 
 type BriefRow = {
   id: string;
@@ -22,6 +25,13 @@ type BriefRow = {
   transcript_json: string;
   source: VisualBrief['source'];
   structured_by: VisualBrief['structuredBy'];
+  stage: string;
+  address: string;
+  assigned_tech: string;
+  scheduled_at: number | null;
+  internal_notes: string;
+  activity_json: string;
+  quote_json: string;
 };
 
 let db: DatabaseSync | null = null;
@@ -65,7 +75,18 @@ export function openDb(): DatabaseSync {
       prep_notes TEXT NOT NULL,
       transcript_json TEXT NOT NULL,
       source TEXT NOT NULL,
-      structured_by TEXT NOT NULL
+      structured_by TEXT NOT NULL,
+      stage TEXT NOT NULL DEFAULT 'new_call',
+      address TEXT NOT NULL DEFAULT '',
+      assigned_tech TEXT NOT NULL DEFAULT '',
+      scheduled_at INTEGER,
+      internal_notes TEXT NOT NULL DEFAULT '',
+      activity_json TEXT NOT NULL DEFAULT '[]',
+      quote_json TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS openai_spend (
+      day TEXT PRIMARY KEY,
+      nanos INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS snapshots (
       brief_id TEXT NOT NULL,
@@ -81,22 +102,37 @@ export function openDb(): DatabaseSync {
   if (!existing) {
     database.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run('businessName', DEFAULT_BUSINESS_NAME);
   }
+  ensureBriefColumns(database);
   db = database;
   seedSamples(database);
   return database;
 }
 
+function ensureBriefColumns(database: DatabaseSync): void {
+  const cols = database.prepare('PRAGMA table_info(briefs)').all() as { name: string }[];
+  const have = new Set(cols.map((col) => col.name));
+  const add: [string, string][] = [
+    ['stage', `TEXT NOT NULL DEFAULT 'new_call'`],
+    ['address', `TEXT NOT NULL DEFAULT ''`],
+    ['assigned_tech', `TEXT NOT NULL DEFAULT ''`],
+    ['scheduled_at', 'INTEGER'],
+    ['internal_notes', `TEXT NOT NULL DEFAULT ''`],
+    ['activity_json', `TEXT NOT NULL DEFAULT '[]'`],
+    ['quote_json', `TEXT NOT NULL DEFAULT ''`],
+  ];
+  for (const [name, ddl] of add) {
+    if (!have.has(name)) database.exec(`ALTER TABLE briefs ADD COLUMN ${name} ${ddl}`);
+  }
+}
+
 function seedSamples(database: DatabaseSync): void {
   const count = database.prepare('SELECT COUNT(*) AS n FROM briefs').get() as { n: number };
   if (count.n > 0) return;
-  for (const sample of sampleSeeds()) {
-    const frames: { label: string; base64: string }[] = [];
-    for (const frame of sample.frames) {
-      const file = path.join(fixturesDir(), frame.file);
-      if (!fs.existsSync(file)) continue;
-      frames.push({ label: frame.label, base64: fs.readFileSync(file).toString('base64') });
-    }
-    insertBrief(database, { ...sample.brief, snapshots: frames });
+  for (const sample of demoSeeds(Date.now(), cleanBusinessName(
+    (database.prepare('SELECT value FROM settings WHERE key = ?').get('businessName') as { value: string } | undefined)?.value ||
+      DEFAULT_BUSINESS_NAME,
+  ))) {
+    insertBrief(database, sample);
   }
 }
 
@@ -122,8 +158,25 @@ function parseJson<T>(value: string, fallback: T): T {
   }
 }
 
-function rowToBrief(row: BriefRow, snapshots: VisualBrief['snapshots']): VisualBrief {
+function hydrateQuote(mode: Mode, raw: unknown): JobQuote | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const quote = raw as JobQuote;
+  if (!Array.isArray(quote.lines)) return null;
+  const card = rateCardFor(mode);
   return {
+    ...quote,
+    priced: priceQuote(quote.lines, card, {
+      taxRateBps: quote.taxRateBps,
+      creditDiagnosticFee: quote.creditDiagnosticFee,
+    }),
+  };
+}
+
+function rowToBrief(row: BriefRow, snapshots: VisualBrief['snapshots']): VisualBrief {
+  const fields = parseJson(row.fields_json, {} as Record<string, string>);
+  const transcript = parseJson(row.transcript_json, [] as VisualBrief['transcript']);
+  const stage = isStage(row.stage) ? row.stage : 'new_call';
+  const brief: VisualBrief = {
     id: row.id,
     mode: row.mode,
     createdAt: row.created_at,
@@ -133,15 +186,25 @@ function rowToBrief(row: BriefRow, snapshots: VisualBrief['snapshots']): VisualB
     status: row.status,
     headline: row.headline,
     summary: row.summary,
-    fields: parseJson(row.fields_json, {}),
+    fields,
     prepNotes: row.prep_notes,
-    transcript: parseJson(row.transcript_json, []),
+    transcript,
     source: row.source,
     structuredBy: row.structured_by,
     snapshots,
     hasRecording: Boolean(findRecording(row.id)),
     recordingUrl: findRecording(row.id) ? `/api/briefs/${row.id}/recording` : '',
+    stage,
+    address: row.address || '',
+    assignedTech: row.assigned_tech || '',
+    scheduledAt: row.scheduled_at ?? null,
+    internalNotes: row.internal_notes || '',
+    activity: parseJson(row.activity_json, [] as ActivityEvent[]),
+    quote: hydrateQuote(row.mode, row.quote_json ? parseJson(row.quote_json, null) : null),
+    safetyAlerts: [],
   };
+  brief.safetyAlerts = collectSafetyAlerts(brief);
+  return brief;
 }
 
 function snapshotsFor(database: DatabaseSync, ids: string[]): Map<string, VisualBrief['snapshots']> {
@@ -163,7 +226,7 @@ function snapshotsFor(database: DatabaseSync, ids: string[]): Map<string, Visual
   return grouped;
 }
 
-export function listBriefs(filters: { mode?: string; urgency?: string; status?: string }): VisualBrief[] {
+export function listBriefs(filters: { mode?: string; urgency?: string; status?: string; stage?: string; q?: string }): VisualBrief[] {
   const database = openDb();
   const where: string[] = [];
   const params: string[] = [];
@@ -178,6 +241,15 @@ export function listBriefs(filters: { mode?: string; urgency?: string; status?: 
   if (filters.status) {
     where.push('status = ?');
     params.push(filters.status);
+  }
+  if (filters.stage) {
+    where.push('stage = ?');
+    params.push(filters.stage);
+  }
+  if (filters.q) {
+    const like = `%${filters.q.replace(/[%_]/g, '')}%`;
+    where.push('(customer_name LIKE ? OR customer_phone LIKE ? OR address LIKE ? OR headline LIKE ? OR summary LIKE ? OR fields_json LIKE ?)');
+    params.push(like, like, like, like, like, like);
   }
   const sql = `SELECT * FROM briefs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT 200`;
   const rows = database.prepare(sql).all(...params) as BriefRow[];
@@ -205,8 +277,9 @@ function insertBrief(database: DatabaseSync, brief: NewBrief): VisualBrief {
       .prepare(
         `INSERT INTO briefs (
           id, mode, created_at, customer_name, customer_phone, urgency, status, headline,
-          summary, fields_json, prep_notes, transcript_json, source, structured_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          summary, fields_json, prep_notes, transcript_json, source, structured_by,
+          stage, address, assigned_tech, scheduled_at, internal_notes, activity_json, quote_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         brief.id,
@@ -223,6 +296,13 @@ function insertBrief(database: DatabaseSync, brief: NewBrief): VisualBrief {
         JSON.stringify(brief.transcript),
         brief.source,
         brief.structuredBy,
+        brief.stage || 'new_call',
+        brief.address || '',
+        brief.assignedTech || '',
+        brief.scheduledAt ?? null,
+        brief.internalNotes || '',
+        JSON.stringify(brief.activity || []),
+        brief.quote ? JSON.stringify(brief.quote) : '',
       );
     const insertShot = database.prepare('INSERT INTO snapshots (brief_id, idx, label) VALUES (?, ?, ?)');
     const dir = snapshotDir(brief.id);
@@ -281,9 +361,65 @@ export function snapshotFile(id: string, index: number): string | null {
   return fs.existsSync(file) ? file : null;
 }
 
+export type JobWrite = {
+  stage?: CrmStage;
+  status?: BriefStatus;
+  address?: string;
+  assignedTech?: string;
+  scheduledAt?: number | null;
+  internalNotes?: string;
+  activity?: ActivityEvent[];
+  quote?: JobQuote | null;
+};
+
+export function writeJob(id: string, patch: JobWrite): VisualBrief | null {
+  if (!isSafeId(id)) return null;
+  const database = openDb();
+  const sets: string[] = [];
+  const params: (string | number | null)[] = [];
+  if (patch.stage) {
+    sets.push('stage = ?');
+    params.push(patch.stage);
+  }
+  if (patch.status) {
+    sets.push('status = ?');
+    params.push(patch.status);
+  }
+  if (patch.address !== undefined) {
+    sets.push('address = ?');
+    params.push(patch.address);
+  }
+  if (patch.assignedTech !== undefined) {
+    sets.push('assigned_tech = ?');
+    params.push(patch.assignedTech);
+  }
+  if (patch.scheduledAt !== undefined) {
+    sets.push('scheduled_at = ?');
+    params.push(patch.scheduledAt);
+  }
+  if (patch.internalNotes !== undefined) {
+    sets.push('internal_notes = ?');
+    params.push(patch.internalNotes);
+  }
+  if (patch.activity) {
+    sets.push('activity_json = ?');
+    params.push(JSON.stringify(patch.activity));
+  }
+  if (patch.quote !== undefined) {
+    sets.push('quote_json = ?');
+    params.push(patch.quote ? JSON.stringify(patch.quote) : '');
+  }
+  if (!sets.length) return getBrief(id);
+  params.push(id);
+  const result = database.prepare(`UPDATE briefs SET ${sets.join(', ')} WHERE id = ?`).run(...params);
+  if (result.changes === 0) return null;
+  return getBrief(id);
+}
+
 export function closeDb(): void {
   db?.close();
   db = null;
+  closeSpendDb();
 }
 
 function isSafeId(id: string): boolean {
