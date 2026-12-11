@@ -61,6 +61,8 @@ export type RealtimeOptions = {
   forceWebSocket?: boolean;
 };
 
+/** Mic level that counts as the caller speaking while the assistant is audible. */
+const HELD_SPEECH_RMS = 0.03;
 const FRAME_EVERY_MS = 2800;
 const FRAME_MIN_GAP_MS = 1200;
 const MAX_BUFFERED = 256 * 1024;
@@ -289,14 +291,40 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
     silent.gain.value = 0;
     let pending: Float32Array[] = [];
     let pendingLength = 0;
+    let held: Float32Array[] = [];
+    let heldLength = 0;
+    let lastLoud = 0;
     const flushAt = Math.round(ctx.sampleRate * 0.1);
     const handle = (floats: Float32Array) => {
       const target = link;
       if (!target || target.kind !== 'websocket' || !target.started) return;
-      if (muted || assistantAudible()) {
+      if (muted) {
         pending = [];
         pendingLength = 0;
+        held = [];
+        heldLength = 0;
         return;
+      }
+      if (assistantAudible()) {
+        // Never send the speaker back as the caller, but keep clearly spoken words so a caller who talks over the assistant is not lost.
+        let sum = 0;
+        for (let i = 0; i < floats.length; i += 1) sum += floats[i] * floats[i];
+        const now = performance.now();
+        if (Math.sqrt(sum / Math.max(1, floats.length)) > HELD_SPEECH_RMS) lastLoud = now;
+        pending = [];
+        pendingLength = 0;
+        if (now - lastLoud < 450) {
+          held.push(floats);
+          heldLength += floats.length;
+          while (heldLength > ctx.sampleRate * 8 && held.length > 1) heldLength -= held.shift()!.length;
+        }
+        return;
+      }
+      if (held.length) {
+        pending = held;
+        pendingLength = heldLength;
+        held = [];
+        heldLength = 0;
       }
       pending.push(floats);
       pendingLength += floats.length;

@@ -879,7 +879,7 @@ export function useCallSession() {
   const step = runningEngine === 'practice' && phase === 'live' && steps[stepIndex]
     ? { index: stepIndex, count: steps.length, label: steps[stepIndex].label }
     : null;
-  const spoken = [...transcript.filter((line) => line.role === 'user').map((line) => line.text), userCaption]
+  const spoken = [intakeRef.current?.problem ?? '', ...transcript.filter((line) => line.role === 'user').map((line) => line.text), userCaption]
     .filter(Boolean)
     .join('\n');
 

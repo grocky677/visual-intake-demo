@@ -138,3 +138,31 @@ test('price and DIY repair sentences are removed from the assessment', () => {
   assert.match(cleaned, /not a binding quote/i);
   assert.match(cleaned, /technician can confirm/i);
 });
+
+test('no heat plus a burnt fuse is an urgent, safety-flagged electrical visit, not a plain no-heat call', () => {
+  const brief = buildLocalBrief({
+    mode: 'hvac',
+    customerName: 'Pat',
+    snapshotLabels: ['Thermostat'],
+    transcript: [
+      line('user', 'No heat, heater completely stopped working and I see a burnt fuse inside the furnace (just started today).'),
+      line('user', 'I smelled a faint burnt plastic smell earlier today, but there is no smoke and no sparks. The breaker did not trip.'),
+    ],
+  });
+  assert.equal(brief.urgency, 'urgent');
+  assert.match(brief.fields.issueType, /burnt fuse/i);
+  assert.match(brief.headline, /burnt fuse/i);
+  assert.match(brief.summary, /Safety flag/);
+  assert.match(brief.prepNotes, /Electrical safety visit/);
+  assert.doesNotMatch(brief.prepNotes, /replace the fuse yourself|swap/i);
+  assert.match(safetyBanner('hvac', 'there is a burnt fuse on the board') ?? '', /Do not touch or replace the fuse/);
+});
+
+test('smoke or sparks that are present are an emergency, but "no smoke and no sparks" is not', () => {
+  const absent = buildLocalBrief({ mode: 'hvac', customerName: '', snapshotLabels: [], transcript: [line('user', 'The furnace is not heating. There is no smoke and no sparks, no flames either.')] });
+  assert.equal(absent.urgency, 'urgent');
+  assert.equal(safetyBanner('hvac', 'there is no smoke or sparks'), null);
+  const present = buildLocalBrief({ mode: 'hvac', customerName: '', snapshotLabels: [], transcript: [line('user', 'I see sparks coming from the furnace and some smoke.')] });
+  assert.equal(present.urgency, 'emergency');
+  assert.match(safetyBanner('hvac', 'I see smoke') ?? '', /emergency services/);
+});

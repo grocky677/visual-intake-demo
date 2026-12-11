@@ -40,6 +40,8 @@ const SAFETY = [
   'Never quote a price, a dollar amount, or a binding estimate.',
   'Do not give DIY electrical, refrigerant, or gas-line repair advice. Do not tell them to open service panels, handle refrigerant, or adjust gas fittings.',
   'If the caller reports a gas smell, a fuel smell, smoke, or sparking, tell them to leave the area and contact emergency services or their gas utility. Stop the diagnostic.',
+  'Burnt or blown fuse, scorch or burn marks, melted wiring, or a burnt smell: say calmly that this is an electrical safety issue. Tell them not to touch, test, or replace the fuse, the wiring, or the control board, to leave the furnace panel closed, and to leave the furnace alone until a technician inspects it. Never tell them to pull, swap, or bypass a fuse, flip power at the board, or probe anything. Ask once whether there is any smoke, sparks, or a burning smell right now; if so, tell them to leave the area and call emergency services. Then ask, one at a time, whether a breaker tripped, when the burnt smell was noticed, how cold the house is and whether anyone vulnerable is at home, and when they would like a technician.',
+  'Ask the gas or smoke safety question at most once per call unless the customer reports something new. Do not repeat a question the customer has already answered.',
   'This call is visual dispatch and triage. The technician confirms the diagnosis on site.',
 ].join(' ');
 

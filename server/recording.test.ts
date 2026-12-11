@@ -155,3 +155,10 @@ test('recordings are stored by their real container, and websocket audio round-t
   assert.equal(back.length, 2400);
   assert.ok(Math.abs(back[100] - tone[200]) < 0.01);
 });
+
+test('prompts: burnt fuse safety script, one-time gas question, never swap the fuse', () => {
+  const text = realtimeSession('hvac', 'N', 'gpt-realtime-2.1', {}).instructions;
+  assert.match(text, /not to touch, test, or replace the fuse/);
+  assert.match(text, /Never tell them to pull, swap, or bypass a fuse/);
+  assert.match(text, /at most once per call/);
+});
