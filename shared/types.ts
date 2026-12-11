@@ -1,3 +1,4 @@
+import type { Intake } from './intake';
 export type Mode = 'hvac' | 'auto-body';
 export type Urgency = 'emergency' | 'urgent' | 'standard';
 export type BriefStatus = 'new' | 'reviewed' | 'quoted' | 'booked';
@@ -46,6 +47,7 @@ export type CreateBriefInput = {
   snapshots?: { label?: string; dataUrl?: string }[];
   practice?: boolean;
   apiKey?: string;
+  intake?: Intake;
 };
 
 export type AppConfig = {

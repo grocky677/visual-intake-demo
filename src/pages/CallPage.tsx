@@ -12,6 +12,7 @@ import { useCallSession } from '../session/useCallSession';
 import { DEFAULT_BUSINESS_NAME } from '../../shared/clean';
 import { MODES } from '../../shared/modes';
 import { resolveCedarProvider } from '../../shared/provider';
+import { INTAKE, missingIntake, type Intake } from '../../shared/intake';
 import { URGENCY_LABEL, isMode } from '../../shared/types';
 
 export function CallPage() {
@@ -27,6 +28,10 @@ export function CallPage() {
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [configLoaded, setConfigLoaded] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [duration, setDuration] = useState('');
+  const [extras, setExtras] = useState<Record<string, string>>({});
+  const [formTried, setFormTried] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [entryError, setEntryError] = useState('');
   const [captions, setCaptions] = useState(false);
@@ -50,6 +55,13 @@ export function CallPage() {
   const activeMode = mode;
 
   function onStart() {
+    const intake: Intake = { problem: problem.trim(), duration, extras };
+    const missing = missingIntake(activeMode, intake);
+    if (missing.length) {
+      setFormTried(true);
+      setEntryError('Please fill in ' + missing.join(', ') + ' before starting the call.');
+      return;
+    }
     // Everything that unlocks sound has to happen here, inside the tap and before any await.
     const ctx = unlockAudio();
     const audioEl = createCallAudio();
@@ -72,6 +84,7 @@ export function CallPage() {
       customerPhone,
       audioEl,
       mixer,
+      intake,
     });
   }
 
@@ -145,8 +158,9 @@ export function CallPage() {
           >
             {session.muted ? <MicOffIcon /> : <MicIcon />}
           </button>
-          <button type="button" className="ft capture" data-testid="capture" aria-label="Capture snapshot" onClick={session.capture}>
+          <button type="button" className="ft capture" data-testid="capture" aria-label="Take a photo" onClick={session.capture}>
             <ShutterIcon />
+            <span className="capture-label">Photo</span>
           </button>
           <button
             type="button"
@@ -159,6 +173,11 @@ export function CallPage() {
             <EndIcon />
           </button>
         </div>
+        {session.photoNote && (
+          <p className="photo-toast" data-testid="photo-toast" role="status">
+            {session.photoNote}
+          </p>
+        )}
         {session.phase === 'ending' && <div className="ending-mask">Saving the brief…</div>}
       </section>
     );
@@ -234,6 +253,65 @@ export function CallPage() {
               <span>Phone <em>optional</em></span>
               <input data-testid="customer-phone" value={customerPhone} inputMode="tel" autoComplete="tel" onChange={(event) => setCustomerPhone(event.target.value)} />
             </label>
+            <div className="intake" data-testid="intake-form">
+              <p className="intake-title">Quick questions before the call</p>
+              <label className={`field${formTried && !problem.trim() ? ' invalid' : ''}`}>
+                <span>{INTAKE[activeMode].problemLabel}</span>
+                <textarea
+                  data-testid="intake-problem"
+                  rows={2}
+                  maxLength={500}
+                  value={problem}
+                  placeholder={INTAKE[activeMode].problemPlaceholder}
+                  onChange={(event) => setProblem(event.target.value)}
+                />
+              </label>
+              <div className={`field${formTried && !duration ? ' invalid' : ''}`}>
+                <span>How long has it been like this?</span>
+                <div className="chips" role="group" aria-label="How long" data-testid="intake-duration">
+                  {INTAKE[activeMode].durationOptions.map((option) => (
+                    <button key={option} type="button" className="chip" aria-pressed={duration === option} onClick={() => setDuration(option)}>
+                      {option}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {INTAKE[activeMode].fields.map((field) =>
+                field.kind === 'choice' ? (
+                  <div key={field.id} className={`field${formTried && field.required && !extras[field.id] ? ' invalid' : ''}`}>
+                    <span>
+                      {field.label} {!field.required && <em>optional</em>}
+                    </span>
+                    <div className="chips" role="group" aria-label={field.label} data-testid={`intake-${field.id}`}>
+                      {field.options?.map((option) => (
+                        <button
+                          key={option}
+                          type="button"
+                          className="chip"
+                          aria-pressed={extras[field.id] === option}
+                          onClick={() => setExtras((prev) => ({ ...prev, [field.id]: option }))}
+                        >
+                          {option}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <label key={field.id} className={`field${formTried && field.required && !extras[field.id]?.trim() ? ' invalid' : ''}`}>
+                    <span>
+                      {field.label} {!field.required && <em>optional</em>}
+                    </span>
+                    <input
+                      data-testid={`intake-${field.id}`}
+                      maxLength={120}
+                      value={extras[field.id] || ''}
+                      placeholder={field.placeholder}
+                      onChange={(event) => setExtras((prev) => ({ ...prev, [field.id]: event.target.value }))}
+                    />
+                  </label>
+                ),
+              )}
+            </div>
             <p className="fine">Live voice assistant (calm male voice). The server key stays off the page.</p>
             {(entryError || session.error) && <p className="error-banner">{entryError || session.error}</p>}
             <button type="submit" className="btn btn-primary big" data-testid="start-call" disabled={session.phase === 'starting'}>

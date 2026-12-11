@@ -10,6 +10,10 @@ import {
   systemInstruction,
 } from '../shared/prompts';
 import { resolveCedarProvider, resolveLiveProvider } from '../shared/provider';
+import { cleanIntake, intakeFields, missingIntake } from '../shared/intake';
+import { realtimeSession } from '../shared/prompts';
+import { sniffContainer } from './recording';
+import { floatToPcm16Base64, pcm16Base64ToFloat } from '../shared/pcm';
 import { parseByteRange } from './recording';
 
 test('byte ranges support a full file, a slice, and a suffix', () => {
@@ -25,7 +29,7 @@ test('OpenAI realtime session interrupts on speech and can capture a shot', () =
   const body = buildRealtimeClientSecret('hvac', 'Northline Service Co.', 'cedar', 'gpt-realtime-2.1');
   assert.equal(body.session.model, 'gpt-realtime-2.1');
   assert.equal(body.session.audio.output.voice, 'cedar');
-  assert.equal((body.session.audio.input.turn_detection as { interrupt_response: boolean }).interrupt_response, true);
+  assert.equal((body.session.audio.input.turn_detection as { interrupt_response: boolean }).interrupt_response, false);
   assert.equal(body.session.tools[0].name, 'capture_clear_shot');
   assert.match(body.session.instructions, /Never quote a price/);
   assert.match(body.session.instructions, /refrigerant/);
@@ -115,4 +119,39 @@ test('prompts cover niche questions, patience, vision, and a warm closing', () =
   }
   assert.match(greetingInstructions('hvac', 'Northline Service Co.'), /thermostat/);
   assert.match(greetingInstructions('auto-body', 'Shine Works'), /driver-side corner/);
+});
+
+test('the assistant is never interrupted: interrupt_response is false everywhere, and it finishes sentences', () => {
+  for (const shape of TURN_DETECTION_LADDER) assert.equal(shape.interrupt_response, false);
+  const ws = realtimeSession('hvac', 'N', 'gpt-realtime-2.1', {}, true);
+  assert.equal((ws.audio.input.turn_detection as { interrupt_response: boolean }).interrupt_response, false);
+  assert.deepEqual(ws.audio.input.format, { type: 'audio/pcm', rate: 24000 });
+  assert.equal(ws.audio.output.voice, 'cedar');
+  assert.match(ws.instructions, /Always finish your full sentence/);
+  assert.match(ws.instructions, /repeat it clearly and completely/);
+  assert.match(ws.instructions, /tap the white Photo button/);
+});
+
+test('pre-call form is cleaned, validated per niche, fed to the model, and saved on the brief', () => {
+  const intake = cleanIntake('hvac', { problem: 'Furnace blows cold air', duration: 'A few days', extras: { systemType: 'Furnace', equipment: 'Carrier, 10 years', bogus: 'x' } });
+  assert.ok(intake);
+  assert.deepEqual(missingIntake('hvac', intake!), []);
+  assert.deepEqual(missingIntake('auto-body', { problem: '', duration: '', extras: {} }).length, 4);
+  assert.equal(cleanIntake('hvac', { extras: { systemType: 'Spaceship' } }), null);
+  const session = realtimeSession('hvac', 'N', 'm', { intake });
+  assert.match(session.instructions, /Furnace blows cold air/);
+  assert.match(session.instructions, /Do not re-ask/);
+  const fields = intakeFields('hvac', intake);
+  assert.equal(fields['Pre-call: How long'], 'A few days');
+  assert.equal(fields['Pre-call: System type'], 'Furnace');
+});
+
+test('recordings are stored by their real container, and websocket audio round-trips as 24 kHz PCM16', () => {
+  const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom'), Buffer.alloc(40)]);
+  assert.equal(sniffContainer(mp4, ''), 'mp4');
+  assert.equal(sniffContainer(Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(40)]), 'video/mp4'), 'webm');
+  const tone = new Float32Array(4800).map((_, i) => Math.sin(i / 10) * 0.5);
+  const back = pcm16Base64ToFloat(floatToPcm16Base64(tone, 48000, 24000));
+  assert.equal(back.length, 2400);
+  assert.ok(Math.abs(back[100] - tone[200]) < 0.01);
 });

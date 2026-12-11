@@ -1,4 +1,6 @@
 import { greetingInstructions, resumeGreetingInstructions } from '../../shared/prompts';
+import type { Intake } from '../../shared/intake';
+import { floatToPcm16Base64, pcm16Base64ToFloat } from '../../shared/pcm';
 import type { Mode } from '../../shared/types';
 
 // 0.1s of silence. Playing it inside the tap unlocks the element for later remote audio on iOS Safari.
@@ -22,14 +24,13 @@ export function createCallAudio(): HTMLAudioElement {
 }
 
 export type LiveStatus = 'connecting' | 'live' | 'reconnecting' | 'offline';
+export type Transport = 'webrtc' | 'websocket';
 type CaptionHandler = (role: 'assistant' | 'user', text: string, finished: boolean) => void;
 
 export type RealtimeCall = {
   close: () => void;
   setMuted: (muted: boolean) => void;
-  /** Retry playback from a user tap when the browser blocked remote audio. */
   enableSound: () => void;
-  /** Send the current camera frame right away (throttled), for example after a capture. */
   sendFrameNow: () => void;
 };
 
@@ -37,9 +38,14 @@ export type RealtimeOptions = {
   mode: Mode;
   businessName: string;
   apiKey: string;
+  intake?: Intake | null;
   stream: MediaStream;
   audio: HTMLAudioElement;
-  /** Feeds the assistant voice into the walkthrough recording. */
+  /** Shared, unlocked AudioContext (needed for the WebSocket transport). */
+  audioContext?: AudioContext | null;
+  /** Web Audio node that feeds the walkthrough recording. */
+  mixInput?: AudioNode | null;
+  /** Feeds the assistant voice (WebRTC) into the walkthrough recording. */
   onRemoteStream?: (stream: MediaStream) => void;
   grabImage: () => string | null;
   getResumeContext: () => string;
@@ -47,18 +53,23 @@ export type RealtimeOptions = {
   onTool: (label: string, note: string) => void;
   onState: (state: 'speaking' | 'listening') => void;
   onStatus: (status: LiveStatus) => void;
+  onTransport?: (transport: Transport) => void;
   onSoundBlocked: (blocked: boolean) => void;
-  /** A problem retrying cannot fix, such as a missing key. */
   onFatal: (message: string) => void;
   log?: (message: string) => void;
+  /** Skip WebRTC and use the WebSocket transport from the start. */
+  forceWebSocket?: boolean;
 };
 
 const FRAME_EVERY_MS = 2800;
 const FRAME_MIN_GAP_MS = 1200;
 const MAX_BUFFERED = 256 * 1024;
-const BACKOFF_MS = [400, 1000, 2000, 3500, 5000, 8000];
-const CONNECT_TIMEOUT_MS = 15000;
+const BACKOFF_MS = [300, 800, 1500, 3000, 5000, 8000];
+const FETCH_TIMEOUT_MS = 8000;
+const RTC_CONNECT_TIMEOUT_MS = 7000;
+const WS_CONNECT_TIMEOUT_MS = 10000;
 const DISCONNECT_GRACE_MS = 3500;
+const ICE_SERVERS: RTCIceServer[] = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
 
 export function backoffDelay(failures: number): number {
   return BACKOFF_MS[Math.min(Math.max(failures, 0), BACKOFF_MS.length - 1)];
@@ -78,17 +89,30 @@ function validImage(value: string | null): value is string {
 
 type Link = {
   id: number;
-  pc: RTCPeerConnection;
-  channel: RTCDataChannel;
+  kind: Transport;
+  pc: RTCPeerConnection | null;
+  channel: RTCDataChannel | null;
+  ws: WebSocket | null;
   ready: boolean;
   opened: boolean;
   started: boolean;
+  cleanup: (() => void)[];
 };
 
+function linkOpen(link: Link): boolean {
+  if (link.kind === 'websocket') return link.ws?.readyState === WebSocket.OPEN;
+  return link.channel?.readyState === 'open';
+}
+
+function linkBuffered(link: Link): number {
+  return link.kind === 'websocket' ? link.ws?.bufferedAmount ?? 0 : link.channel?.bufferedAmount ?? 0;
+}
+
 /**
- * One live call that survives network changes. It never falls back to a browser voice: when the
- * connection drops it reports reconnecting or offline, keeps the camera and recording running,
- * and opens a fresh OpenAI session (with notes from the call so far) until the caller hangs up.
+ * One live call that survives network changes. It tries WebRTC first and switches to a WebSocket relay
+ * over HTTPS (port 443) whenever WebRTC cannot connect, which is common on cellular data. It never falls
+ * back to a browser voice: while reconnecting the camera and recording keep running and a fresh cedar
+ * session resumes with notes from the call so far.
  */
 export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
   const audio = options.audio;
@@ -101,23 +125,41 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
   let link: Link | null = null;
   let connecting = false;
   let status: LiveStatus | '' = '';
+  let transport: Transport = options.forceWebSocket || typeof RTCPeerConnection === 'undefined' ? 'websocket' : 'webrtc';
   let retryTimer = 0;
   let graceTimer = 0;
   let connectTimer = 0;
   let frameTimer = 0;
+  let offlineTimer = 0;
   let lastFrameAt = 0;
   let assistantSpeaking = false;
+  const aborts = new Set<AbortController>();
   const seenCalls = new Set<string>();
   const isClosed = () => closed;
 
+  // WebSocket audio state
+  const ctx = options.audioContext ?? null;
+  let playGain: GainNode | null = null;
+  let playEnd = 0;
+  let playing: AudioBufferSourceNode[] = [];
+  let micStop: (() => void) | null = null;
+
   audio.muted = false;
   audio.volume = 1;
+  options.onTransport?.(transport);
 
   function setStatus(next: LiveStatus) {
     if (status === next) return;
     status = next;
-    log('status ' + next);
+    log('status ' + next + ' via ' + transport);
     options.onStatus(next);
+  }
+
+  function useWebSocket(reason: string) {
+    if (transport === 'websocket') return;
+    transport = 'websocket';
+    log('switching to websocket: ' + reason);
+    options.onTransport?.(transport);
   }
 
   function tryPlay() {
@@ -129,10 +171,24 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
   const onPlaying = () => options.onSoundBlocked(false);
   audio.addEventListener('playing', onPlaying);
 
-  function send(target: Link | null, event: unknown): boolean {
-    if (!target || target !== link || target.channel.readyState !== 'open') return false;
+  async function timedFetch(url: string, init: RequestInit): Promise<Response> {
+    const controller = new AbortController();
+    aborts.add(controller);
+    const timer = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-      target.channel.send(JSON.stringify(event));
+      return await fetch(url, { ...init, signal: controller.signal });
+    } finally {
+      window.clearTimeout(timer);
+      aborts.delete(controller);
+    }
+  }
+
+  function send(target: Link | null, event: unknown): boolean {
+    if (!target || target !== link || !linkOpen(target)) return false;
+    try {
+      const data = JSON.stringify(event);
+      if (target.kind === 'websocket') target.ws?.send(data);
+      else target.channel?.send(data);
       return true;
     } catch {
       return false;
@@ -141,10 +197,10 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
 
   function sendFrame(force: boolean) {
     const current = link;
-    if (!current || !current.started || current.channel.readyState !== 'open') return;
+    if (!current || !current.started || !linkOpen(current)) return;
     const now = Date.now();
     if (!force && now - lastFrameAt < FRAME_MIN_GAP_MS) return;
-    if (current.channel.bufferedAmount > MAX_BUFFERED) return;
+    if (linkBuffered(current) > MAX_BUFFERED) return;
     const frame = options.grabImage();
     if (!validImage(frame)) return;
     if (send(current, { type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_image', image_url: frame }] } })) {
@@ -186,6 +242,104 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
     send(current, { type: 'response.create' });
   }
 
+  // ---- WebSocket audio: playback through Web Audio (speakers + recording) ----
+  function ensurePlayGain(): GainNode | null {
+    if (!ctx) return null;
+    if (!playGain) {
+      playGain = ctx.createGain();
+      playGain.gain.value = 1;
+      playGain.connect(ctx.destination);
+      if (options.mixInput) playGain.connect(options.mixInput);
+    }
+    return playGain;
+  }
+
+  function playChunk(base64: string) {
+    const gain = ensurePlayGain();
+    if (!ctx || !gain) return;
+    if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+    const floats = pcm16Base64ToFloat(base64);
+    if (!floats.length) return;
+    const buffer = ctx.createBuffer(1, floats.length, 24000);
+    buffer.getChannelData(0).set(floats);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(gain);
+    const startAt = Math.max(ctx.currentTime + 0.03, playEnd);
+    source.start(startAt);
+    playEnd = startAt + buffer.duration;
+    playing.push(source);
+    source.onended = () => {
+      playing = playing.filter((item) => item !== source);
+      if (!playing.length && !assistantSpeaking) options.onState('listening');
+    };
+  }
+
+  /** The assistant is (or is about to be) audible. The mic is held back so the speaker is not heard as the caller. */
+  function assistantAudible(): boolean {
+    return !!ctx && playEnd > ctx.currentTime - 0.25;
+  }
+
+  async function startWsMic(current: Link) {
+    if (!ctx || micStop) return;
+    const track = options.stream.getAudioTracks().find((item) => item.readyState === 'live');
+    if (!track) return;
+    const source = ctx.createMediaStreamSource(new MediaStream([track]));
+    const silent = ctx.createGain();
+    silent.gain.value = 0;
+    let pending: Float32Array[] = [];
+    let pendingLength = 0;
+    const flushAt = Math.round(ctx.sampleRate * 0.1);
+    const handle = (floats: Float32Array) => {
+      const target = link;
+      if (!target || target.kind !== 'websocket' || !target.started) return;
+      if (muted || assistantAudible()) {
+        pending = [];
+        pendingLength = 0;
+        return;
+      }
+      pending.push(floats);
+      pendingLength += floats.length;
+      if (pendingLength < flushAt) return;
+      const joined = new Float32Array(pendingLength);
+      let offset = 0;
+      for (const part of pending) {
+        joined.set(part, offset);
+        offset += part.length;
+      }
+      pending = [];
+      pendingLength = 0;
+      send(target, { type: 'input_audio_buffer.append', audio: floatToPcm16Base64(joined, ctx.sampleRate) });
+    };
+    try {
+      await ctx.audioWorklet.addModule('/pcm-worklet.js');
+      const node = new AudioWorkletNode(ctx, 'pcm-processor');
+      node.port.onmessage = (event: MessageEvent<Float32Array>) => handle(event.data);
+      source.connect(node);
+      node.connect(silent);
+      silent.connect(ctx.destination);
+      micStop = () => {
+        node.port.onmessage = null;
+        source.disconnect();
+        node.disconnect();
+        silent.disconnect();
+      };
+    } catch {
+      const processor = ctx.createScriptProcessor(4096, 1, 1);
+      processor.onaudioprocess = (event) => handle(new Float32Array(event.inputBuffer.getChannelData(0)));
+      source.connect(processor);
+      processor.connect(silent);
+      silent.connect(ctx.destination);
+      micStop = () => {
+        processor.onaudioprocess = null;
+        source.disconnect();
+        processor.disconnect();
+        silent.disconnect();
+      };
+    }
+    void current;
+  }
+
   function onMessage(current: Link, raw: unknown) {
     if (current !== link) return;
     let payload: Record<string, unknown>;
@@ -195,20 +349,36 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
       return;
     }
     const type = String(payload.type || '');
-    if (type === 'session.created' || type === 'session.updated') {
+    if (type === 'relay.ready') {
+      current.opened = true;
       current.ready = true;
+      void startWsMic(current);
       startConversation(current);
+      return;
+    }
+    if (type === 'relay.error') {
+      const message = String(payload.message || 'relay error');
+      if (/api key/i.test(message)) {
+        options.onFatal(message);
+        return;
+      }
+      recover('relay: ' + message);
+      return;
+    }
+    if (type === 'session.created' || type === 'session.updated') {
+      if (current.kind === 'webrtc') {
+        current.ready = true;
+        startConversation(current);
+      }
       return;
     }
     if (type === 'error') {
       const detail = asRecord(payload.error);
-      // Most realtime errors are recoverable (for example a response cancelled mid-turn). Log, do not drop the call.
       log('realtime error: ' + (typeof detail?.message === 'string' ? detail.message : 'unknown'));
       return;
     }
     if (type === 'input_audio_buffer.speech_started') {
-      assistantSpeaking = false;
-      options.onState('listening');
+      // The assistant keeps talking (interrupt_response is off). Never stop or flush its audio here.
       sendFrame(false);
       return;
     }
@@ -217,9 +387,13 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
       options.onState('speaking');
       return;
     }
+    if (type === 'response.output_audio.delta' || type === 'response.audio.delta') {
+      if (current.kind === 'websocket' && typeof payload.delta === 'string') playChunk(payload.delta);
+      return;
+    }
     if (type === 'response.done' || type === 'output_audio_buffer.stopped') {
-      if (assistantSpeaking || type === 'output_audio_buffer.stopped') options.onState('listening');
       assistantSpeaking = false;
+      if (current.kind === 'webrtc' || !playing.length) options.onState('listening');
     }
     if (type === 'response.output_audio_transcript.delta' || type === 'response.audio_transcript.delta') {
       options.onCaption('assistant', String(payload.delta || ''), false);
@@ -242,17 +416,31 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
   function dropLink() {
     const current = link;
     link = null;
+    for (const controller of aborts) controller.abort();
+    aborts.clear();
     window.clearInterval(frameTimer);
     window.clearTimeout(graceTimer);
     window.clearTimeout(connectTimer);
     if (!current) return;
+    for (const fn of current.cleanup) {
+      try {
+        fn();
+      } catch {
+        /* ignore */
+      }
+    }
     try {
-      current.channel.close();
+      current.channel?.close();
     } catch {
       /* already closed */
     }
     try {
-      current.pc.close();
+      current.pc?.close();
+    } catch {
+      /* already closed */
+    }
+    try {
+      current.ws?.close();
     } catch {
       /* already closed */
     }
@@ -266,14 +454,17 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
     retryTimer = window.setTimeout(() => void connect(), delay);
   }
 
-  /** The current link is gone or stuck. Tear it down and open a new one. */
   function recover(reason: string) {
     if (closed) return;
     log('recover: ' + reason);
+    const wasRtc = link?.kind === 'webrtc';
+    const neverStarted = link ? !link.started : true;
     dropLink();
+    connecting = false;
+    // WebRTC that cannot connect (or drops) is usually a network that blocks UDP. Stay on WebSocket for this call.
+    if (wasRtc && (neverStarted || !offlineNow())) useWebSocket(reason);
     setStatus(offlineNow() ? 'offline' : greeted ? 'reconnecting' : 'connecting');
-    // The online event also reconnects right away; the backoff retry covers browsers that never fire it.
-    scheduleRetry();
+    scheduleRetry(wasRtc && transport === 'websocket' && !offlineNow());
   }
 
   async function connect() {
@@ -286,169 +477,202 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
     }
     connecting = true;
     setStatus(greeted ? 'reconnecting' : 'connecting');
-    const id = ++linkSeq;
-    let pc: RTCPeerConnection | null = null;
     try {
-      const tokenResponse = await fetch('/api/realtime/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        cache: 'no-store',
-        body: JSON.stringify({
-          mode: options.mode,
-          businessName: options.businessName,
-          apiKey: options.apiKey || undefined,
-          resumeContext: greeted ? options.getResumeContext() : undefined,
-        }),
-      });
-      const tokenText = await tokenResponse.text();
-      let tokenBody: { value?: string; error?: string } = {};
-      try {
-        tokenBody = tokenText ? (JSON.parse(tokenText) as { value?: string; error?: string }) : {};
-      } catch {
-        tokenBody = {};
-      }
-      if (tokenResponse.status === 400) {
-        // Missing key or bad mode. Retrying cannot fix it.
-        connecting = false;
-        options.onFatal(tokenBody.error || 'Live voice is not set up on the server.');
-        return;
-      }
-      if (!tokenResponse.ok || !tokenBody.value) throw new Error('session ' + tokenResponse.status);
-      if (closed || id !== linkSeq) {
-        connecting = false;
-        return;
-      }
-
-      pc = new RTCPeerConnection();
-      const channel = pc.createDataChannel('oai-events');
-      const current: Link = { id, pc, channel, ready: false, opened: false, started: false };
-      link = current;
-
-      pc.ontrack = (event) => {
-        if (current !== link) return;
-        const remote = event.streams[0] ?? new MediaStream([event.track]);
-        audio.srcObject = remote;
-        tryPlay();
-        options.onRemoteStream?.(remote);
-        window.setTimeout(() => {
-          if (!closed && current === link && audio.paused) options.onSoundBlocked(true);
-        }, 1200);
-      };
-      const watch = () => {
-        if (current !== link || closed) return;
-        const state = current.pc.connectionState;
-        const ice = current.pc.iceConnectionState;
-        if (state === 'failed' || ice === 'failed' || state === 'closed') {
-          recover('peer ' + state + '/' + ice);
-          return;
-        }
-        if (state === 'disconnected' || ice === 'disconnected') {
-          // Wi-Fi to cellular hand-offs often heal on their own. Give it a moment, then rebuild.
-          setStatus(greeted ? 'reconnecting' : 'connecting');
-          window.clearTimeout(graceTimer);
-          graceTimer = window.setTimeout(() => {
-            if (current !== link) return;
-            const s = current.pc.connectionState;
-            if (s !== 'connected') recover('still ' + s);
-          }, DISCONNECT_GRACE_MS);
-          return;
-        }
-        if (state === 'connected' && current.started) {
-          window.clearTimeout(graceTimer);
-          setStatus('live');
-        }
-      };
-      pc.onconnectionstatechange = watch;
-      pc.oniceconnectionstatechange = watch;
-
-      const mic = options.stream.getAudioTracks().find((track) => track.readyState === 'live');
-      if (mic) {
-        const sender = pc.addTrack(mic, options.stream);
-        if (sender.track) sender.track.enabled = !muted;
-      } else {
-        pc.addTransceiver('audio', { direction: 'sendrecv' });
-      }
-
-      channel.addEventListener('message', (event) => onMessage(current, event.data));
-      channel.addEventListener('open', () => {
-        current.opened = true;
-        // session.created normally arrives right away. If it does not, start anyway after a short wait.
-        window.setTimeout(() => {
-          current.ready = true;
-          startConversation(current);
-        }, 400);
-        startConversation(current);
-      });
-      channel.addEventListener('close', () => {
-        if (current === link && !closed) recover('data channel closed');
-      });
-
-      window.clearTimeout(connectTimer);
-      connectTimer = window.setTimeout(() => {
-        if (current === link && !current.started) recover('connect timeout');
-      }, CONNECT_TIMEOUT_MS);
-
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      const sdpResponse = await fetch('https://api.openai.com/v1/realtime/calls', {
-        method: 'POST',
-        body: offer.sdp,
-        headers: {
-          Authorization: 'Bearer ' + tokenBody.value,
-          'Content-Type': 'application/sdp',
-        },
-      });
-      const answer = await sdpResponse.text();
-      if (!sdpResponse.ok || !answer.includes('v=0')) throw new Error('sdp ' + sdpResponse.status);
-      if (current !== link || closed) {
-        connecting = false;
-        return;
-      }
-      await pc.setRemoteDescription({ type: 'answer', sdp: answer });
-      connecting = false;
+      if (transport === 'websocket') connectWs();
+      else await connectRtc();
     } catch (error) {
       connecting = false;
       log('connect failed: ' + (error instanceof Error ? error.message : 'unknown'));
-      if (link && link.id === id) dropLink();
-      else if (pc) {
-        try {
-          pc.close();
-        } catch {
-          /* ignore */
-        }
-      }
       if (isClosed()) return;
-      setStatus(offlineNow() ? 'offline' : greeted ? 'reconnecting' : 'connecting');
-      scheduleRetry();
+      recover('connect failed');
     }
   }
 
-  let offlineTimer = 0;
+  function connectWs() {
+    const id = ++linkSeq;
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(proto + '//' + location.host + '/api/realtime/ws');
+    const current: Link = { id, kind: 'websocket', pc: null, channel: null, ws, ready: false, opened: false, started: false, cleanup: [] };
+    link = current;
+    current.cleanup.push(() => {
+      micStop?.();
+      micStop = null;
+    });
+    ws.onopen = () => {
+      connecting = false;
+      ws.send(
+        JSON.stringify({
+          type: 'relay.start',
+          mode: options.mode,
+          businessName: options.businessName,
+          intake: options.intake ?? undefined,
+          resumeContext: greeted ? options.getResumeContext() : undefined,
+        }),
+      );
+    };
+    ws.onmessage = (event) => onMessage(current, event.data);
+    ws.onclose = () => {
+      connecting = false;
+      if (current === link && !closed) recover('websocket closed');
+    };
+    ws.onerror = () => undefined;
+    window.clearTimeout(connectTimer);
+    connectTimer = window.setTimeout(() => {
+      if (current === link && !current.started) recover('websocket connect timeout');
+    }, WS_CONNECT_TIMEOUT_MS);
+  }
+
+  async function connectRtc() {
+    const id = ++linkSeq;
+    const tokenResponse = await timedFetch('/api/realtime/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify({
+        mode: options.mode,
+        businessName: options.businessName,
+        apiKey: options.apiKey || undefined,
+        intake: options.intake ?? undefined,
+        resumeContext: greeted ? options.getResumeContext() : undefined,
+      }),
+    });
+    const tokenText = await tokenResponse.text();
+    let tokenBody: { value?: string; error?: string } = {};
+    try {
+      tokenBody = tokenText ? (JSON.parse(tokenText) as { value?: string; error?: string }) : {};
+    } catch {
+      tokenBody = {};
+    }
+    if (tokenResponse.status === 400) {
+      connecting = false;
+      options.onFatal(tokenBody.error || 'Live voice is not set up on the server.');
+      return;
+    }
+    if (!tokenResponse.ok || !tokenBody.value) throw new Error('session ' + tokenResponse.status);
+    if (closed || id !== linkSeq) {
+      connecting = false;
+      return;
+    }
+
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    const channel = pc.createDataChannel('oai-events');
+    const current: Link = { id, kind: 'webrtc', pc, channel, ws: null, ready: false, opened: false, started: false, cleanup: [] };
+    link = current;
+
+    pc.ontrack = (event) => {
+      if (current !== link) return;
+      const remote = event.streams[0] ?? new MediaStream([event.track]);
+      audio.srcObject = remote;
+      tryPlay();
+      options.onRemoteStream?.(remote);
+      window.setTimeout(() => {
+        if (!closed && current === link && audio.paused) options.onSoundBlocked(true);
+      }, 1200);
+    };
+    const watch = () => {
+      if (current !== link || closed) return;
+      const state = pc.connectionState;
+      const ice = pc.iceConnectionState;
+      if (state === 'failed' || ice === 'failed' || state === 'closed') {
+        recover('peer ' + state + '/' + ice);
+        return;
+      }
+      if (state === 'disconnected' || ice === 'disconnected') {
+        setStatus(greeted ? 'reconnecting' : 'connecting');
+        window.clearTimeout(graceTimer);
+        graceTimer = window.setTimeout(() => {
+          if (current === link && pc.connectionState !== 'connected') recover('still ' + pc.connectionState);
+        }, DISCONNECT_GRACE_MS);
+        return;
+      }
+      if (state === 'connected' && current.started) {
+        window.clearTimeout(graceTimer);
+        setStatus('live');
+      }
+    };
+    pc.onconnectionstatechange = watch;
+    pc.oniceconnectionstatechange = watch;
+
+    const mic = options.stream.getAudioTracks().find((track) => track.readyState === 'live');
+    if (mic) {
+      const sender = pc.addTrack(mic, options.stream);
+      if (sender.track) sender.track.enabled = !muted;
+    } else {
+      pc.addTransceiver('audio', { direction: 'sendrecv' });
+    }
+
+    channel.addEventListener('message', (event) => onMessage(current, event.data));
+    channel.addEventListener('open', () => {
+      current.opened = true;
+      window.setTimeout(() => {
+        current.ready = true;
+        startConversation(current);
+      }, 400);
+      startConversation(current);
+    });
+    channel.addEventListener('close', () => {
+      if (current === link && !closed) recover('data channel closed');
+    });
+
+    window.clearTimeout(connectTimer);
+    connectTimer = window.setTimeout(() => {
+      if (current === link && !current.started) recover('webrtc connect timeout');
+    }, RTC_CONNECT_TIMEOUT_MS);
+
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    // Give ICE a brief moment to gather (STUN), but never block on it.
+    await new Promise<void>((resolve) => {
+      if (pc.iceGatheringState === 'complete') return resolve();
+      const done = () => resolve();
+      pc.addEventListener('icegatheringstatechange', () => pc.iceGatheringState === 'complete' && done());
+      window.setTimeout(done, 1000);
+    });
+    if (current !== link || closed) {
+      connecting = false;
+      return;
+    }
+    const sdpResponse = await timedFetch('https://api.openai.com/v1/realtime/calls', {
+      method: 'POST',
+      body: pc.localDescription?.sdp || offer.sdp,
+      headers: {
+        Authorization: 'Bearer ' + tokenBody.value,
+        'Content-Type': 'application/sdp',
+      },
+    });
+    const answer = await sdpResponse.text();
+    if (!sdpResponse.ok || !answer.includes('v=0')) throw new Error('sdp ' + sdpResponse.status);
+    if (current !== link || closed) {
+      connecting = false;
+      return;
+    }
+    await pc.setRemoteDescription({ type: 'answer', sdp: answer });
+    connecting = false;
+  }
+
   const onOnline = () => {
     if (closed) return;
     log('online');
     window.clearTimeout(offlineTimer);
-    if (link && link.started && link.pc.connectionState === 'connected') {
+    if (link && link.started && linkOpen(link) && (link.kind === 'websocket' || link.pc?.connectionState === 'connected')) {
       setStatus('live');
       return;
     }
-    if (!link || !link.started || link.pc.connectionState !== 'connected') {
-      failures = 0;
-      if (!connecting) {
-        dropLink();
-        scheduleRetry(true);
-      }
+    failures = 0;
+    if (!connecting) {
+      dropLink();
+      scheduleRetry(true);
     }
   };
   const onOffline = () => {
     if (closed) return;
     log('offline');
     setStatus('offline');
-    // A real loss of network kills the media path. If it lasts, rebuild the link once the signal is back.
     window.clearTimeout(offlineTimer);
     offlineTimer = window.setTimeout(() => {
       if (!closed && offlineNow()) {
         dropLink();
+        connecting = false;
         setStatus('offline');
         scheduleRetry();
       }
@@ -456,6 +680,7 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
   };
   const onVisible = () => {
     if (closed || document.visibilityState !== 'visible') return;
+    if (ctx && ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
     if (audio.paused && audio.srcObject) tryPlay();
     if (!link && !connecting) scheduleRetry(true);
   };
@@ -466,11 +691,14 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
   void connect();
 
   return {
-    enableSound: () => tryPlay(),
+    enableSound: () => {
+      if (ctx && ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+      tryPlay();
+    },
     sendFrameNow: () => sendFrame(false),
     setMuted: (next) => {
       muted = next;
-      link?.pc.getSenders().forEach((sender) => {
+      link?.pc?.getSenders().forEach((sender) => {
         if (sender.track?.kind === 'audio') sender.track.enabled = !next;
       });
     },
@@ -483,6 +711,19 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
       window.removeEventListener('offline', onOffline);
       document.removeEventListener('visibilitychange', onVisible);
       dropLink();
+      for (const source of playing) {
+        try {
+          source.stop();
+        } catch {
+          /* ignore */
+        }
+      }
+      playing = [];
+      try {
+        playGain?.disconnect();
+      } catch {
+        /* ignore */
+      }
       audio.removeEventListener('playing', onPlaying);
       audio.srcObject = null;
       audio.pause();

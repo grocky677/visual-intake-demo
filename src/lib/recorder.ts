@@ -1,62 +1,154 @@
-export function pickRecorderMime(): string {
-  if (typeof MediaRecorder === 'undefined') return '';
-  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const candidates = ios
-    ? ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
-    : ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
-  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) ?? '';
-}
-
 export type RecorderHandle = {
   stop: () => Promise<Blob | null>;
 };
 
-/** Records the camera plus one audio track: the mixed caller + assistant track when available, else the microphone. */
+function isIOS(): boolean {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+/** Mime types to try, in order. '' means "let the browser choose", which iOS Safari often prefers. */
+export function recorderMimeCandidates(ios: boolean): string[] {
+  const mp4 = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4'];
+  const webm = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  const list = ios ? [...mp4, ...webm] : [...webm, ...mp4];
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return [''];
+  return [...list.filter((type) => MediaRecorder.isTypeSupported(type)), ''];
+}
+
+export function pickRecorderMime(): string {
+  if (typeof MediaRecorder === 'undefined') return '';
+  return recorderMimeCandidates(isIOS())[0] ?? '';
+}
+
+function log(message: string) {
+  console.info('[visual-intake] recorder: ' + message);
+}
+
+type Attempt = { name: string; stream: () => MediaStream | null; cleanup?: () => void };
+
+/**
+ * Records the whole call. Prefers camera + mixed (caller + assistant) audio, and falls back step by step
+ * (camera + mixed audio, camera + microphone, camera only) whenever a recorder throws or produces no data
+ * within a few seconds. Data is flushed every second, so a recording is never lost.
+ */
 export function startWalkthrough(video: HTMLVideoElement, stream: MediaStream, mixedAudio?: MediaStreamTrack | null): RecorderHandle | null {
-  const mime = pickRecorderMime();
-  if (!mime) return null;
-  let recorded = stream;
+  if (typeof MediaRecorder === 'undefined') return null;
+  const mic = () => stream.getAudioTracks().find((track) => track.readyState === 'live') ?? null;
+  const cam = () => stream.getVideoTracks().find((track) => track.readyState === 'live') ?? null;
   let frame = 0;
-  const canvas = document.createElement('canvas');
-  try {
-    const sourceWidth = video.videoWidth || 720;
-    const sourceHeight = video.videoHeight || 960;
-    const scale = Math.min(1, 720 / sourceWidth);
-    canvas.width = Math.max(2, Math.round((sourceWidth * scale) / 2) * 2);
-    canvas.height = Math.max(2, Math.round((sourceHeight * scale) / 2) * 2);
-    const context = canvas.getContext('2d');
-    if (!context || typeof canvas.captureStream !== 'function') throw new Error('canvas capture');
-    const draw = () => {
-      if (video.readyState >= 2 && video.videoWidth) context.drawImage(video, 0, 0, canvas.width, canvas.height);
-      frame = requestAnimationFrame(draw);
-    };
-    draw();
-    recorded = canvas.captureStream(15);
-    const audio = mixedAudio ?? stream.getAudioTracks()[0];
-    if (audio) recorded.addTrack(audio);
-  } catch {
-    const audio = mixedAudio ?? stream.getAudioTracks()[0];
-    recorded = new MediaStream([...stream.getVideoTracks(), ...(audio ? [audio] : [])]);
+  let canvasStream: MediaStream | null = null;
+
+  function canvasVideo(): MediaStreamTrack | null {
+    if (canvasStream) return canvasStream.getVideoTracks()[0] ?? null;
+    try {
+      const canvas = document.createElement('canvas');
+      const sourceWidth = video.videoWidth || 720;
+      const sourceHeight = video.videoHeight || 960;
+      const scale = Math.min(1, 720 / sourceWidth);
+      canvas.width = Math.max(2, Math.round((sourceWidth * scale) / 2) * 2);
+      canvas.height = Math.max(2, Math.round((sourceHeight * scale) / 2) * 2);
+      const context = canvas.getContext('2d');
+      if (!context || typeof canvas.captureStream !== 'function') return null;
+      const draw = () => {
+        if (video.readyState >= 2 && video.videoWidth) context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        frame = requestAnimationFrame(draw);
+      };
+      draw();
+      canvasStream = canvas.captureStream(15);
+      return canvasStream.getVideoTracks()[0] ?? null;
+    } catch {
+      return null;
+    }
   }
 
-  let recorder: MediaRecorder;
-  try {
-    recorder = new MediaRecorder(recorded, { mimeType: mime, videoBitsPerSecond: 800_000, audioBitsPerSecond: 64_000 });
-  } catch {
-    cancelAnimationFrame(frame);
-    return null;
-  }
+  const build = (videoTrack: MediaStreamTrack | null, audioTrack: MediaStreamTrack | null) =>
+    videoTrack ? new MediaStream([videoTrack, ...(audioTrack ? [audioTrack] : [])]) : null;
+  const attempts: Attempt[] = [];
+  // The canvas copy keeps a steady frame size even when the camera flips. iOS records the camera track directly more reliably.
+  if (!isIOS() && mixedAudio) attempts.push({ name: 'canvas+mixed', stream: () => build(canvasVideo(), mixedAudio) });
+  if (mixedAudio) attempts.push({ name: 'camera+mixed', stream: () => build(cam(), mixedAudio) });
+  attempts.push({ name: 'camera+mic', stream: () => build(cam(), mic()) });
+  attempts.push({ name: 'camera-only', stream: () => build(cam(), null) });
+
   const chunks: Blob[] = [];
-  recorder.ondataavailable = (event) => {
-    if (event.data.size > 0) chunks.push(event.data);
-  };
-  try {
-    recorder.start(1000);
-  } catch {
+  let recorder: MediaRecorder | null = null;
+  let mimeUsed = '';
+  let attemptIndex = 0;
+  let watchdog = 0;
+  let stopped = false;
+
+  function tryStart(): boolean {
+    while (attemptIndex < attempts.length) {
+      const attempt = attempts[attemptIndex];
+      const recorded = attempt.stream();
+      if (!recorded) {
+        attemptIndex += 1;
+        continue;
+      }
+      for (const mime of recorderMimeCandidates(isIOS())) {
+        try {
+          const options: MediaRecorderOptions = mime
+            ? { mimeType: mime, videoBitsPerSecond: 900_000, audioBitsPerSecond: 64_000 }
+            : { videoBitsPerSecond: 900_000, audioBitsPerSecond: 64_000 };
+          const next = new MediaRecorder(recorded, options);
+          next.ondataavailable = (event) => {
+            if (event.data && event.data.size > 0 && next === recorder) chunks.push(event.data);
+          };
+          next.onerror = () => {
+            log(attempt.name + ' errored');
+            if (next !== recorder || stopped) return;
+            // Early failure: switch configuration. Late failure: keep what was recorded rather than throw it away.
+            if (chunks.length < 5) fallBack();
+            else recorder = null;
+          };
+          next.start(1000);
+          recorder = next;
+          mimeUsed = next.mimeType || mime;
+          log('started ' + attempt.name + ' ' + (mimeUsed || 'default'));
+          armWatchdog();
+          return true;
+        } catch {
+          /* try the next mime type */
+        }
+      }
+      attemptIndex += 1;
+    }
+    log('no recorder configuration worked');
+    return false;
+  }
+
+  function armWatchdog() {
+    window.clearTimeout(watchdog);
+    const startedWith = chunks.length;
+    // iOS Safari can accept a stream and then emit nothing. If no data arrives, switch configuration.
+    watchdog = window.setTimeout(() => {
+      if (stopped) return;
+      if (chunks.length === startedWith) {
+        log('no data after 4s, falling back');
+        fallBack();
+      }
+    }, 4000);
+  }
+
+  function fallBack() {
+    const old = recorder;
+    recorder = null;
+    try {
+      if (old && old.state !== 'inactive') old.stop();
+    } catch {
+      /* ignore */
+    }
+    // Chunks from different recorders cannot be joined into one file. Start clean with the next configuration.
+    chunks.length = 0;
+    attemptIndex += 1;
+    tryStart();
+  }
+
+  if (!tryStart()) {
     cancelAnimationFrame(frame);
     return null;
   }
-  let stopped = false;
+
   return {
     stop: () =>
       new Promise((resolve) => {
@@ -65,17 +157,35 @@ export function startWalkthrough(video: HTMLVideoElement, stream: MediaStream, m
           return;
         }
         stopped = true;
-        cancelAnimationFrame(frame);
+        window.clearTimeout(watchdog);
+        const active = recorder;
+        let done = false;
         const finish = () => {
-          const blob = new Blob(chunks, { type: recorder.mimeType || mime });
+          if (done) return;
+          done = true;
+          cancelAnimationFrame(frame);
+          canvasStream?.getTracks().forEach((track) => track.stop());
+          const blob = new Blob(chunks, { type: mimeUsed || chunks[0]?.type || 'video/mp4' });
+          log('stopped with ' + chunks.length + ' chunks, ' + blob.size + ' bytes');
           resolve(blob.size > 0 ? blob : null);
         };
-        if (recorder.state === 'inactive') {
+        if (!active || active.state === 'inactive') {
           finish();
           return;
         }
-        recorder.onstop = finish;
-        recorder.stop();
+        active.onstop = () => window.setTimeout(finish, 50);
+        try {
+          active.requestData();
+        } catch {
+          /* not supported everywhere */
+        }
+        try {
+          active.stop();
+        } catch {
+          finish();
+        }
+        // Never hang the end of the call waiting on a recorder.
+        window.setTimeout(finish, 4000);
       }),
   };
 }

@@ -21,9 +21,16 @@ export function findRecording(id: string): { file: string; mime: string } | null
   return null;
 }
 
+/** Detects the container from the bytes, since browsers sometimes send a blank or wrong type (iOS Safari). */
+export function sniffContainer(body: Buffer, mime: string): 'mp4' | 'webm' {
+  if (body.length >= 12 && body.toString('latin1', 4, 8) === 'ftyp') return 'mp4';
+  if (body.length >= 4 && body.readUInt32BE(0) === 0x1a45dfa3) return 'webm';
+  return mime.includes('mp4') || mime.includes('quicktime') ? 'mp4' : 'webm';
+}
+
 export function saveRecording(id: string, body: Buffer, mime: string): { mime: string } | null {
   if (!safeId(id) || body.length < 32) return null;
-  const ext = mime.includes('mp4') ? 'mp4' : 'webm';
+  const ext = sniffContainer(body, mime);
   const dir = recordingsDir();
   fs.mkdirSync(dir, { recursive: true });
   const target = path.join(dir, `${id}.${ext}`);

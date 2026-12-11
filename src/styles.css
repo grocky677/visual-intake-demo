@@ -478,3 +478,39 @@ body:has(.stage), body:has(.modal-back), body:has(.ticket-pane.open) { overflow:
   color: #fff;
   pointer-events: none;
 }
+
+.ft.capture {
+  position: relative;
+  width: 74px;
+  height: 74px;
+  background: #fff;
+  color: #111;
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.45), 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.ft.capture svg { width: 34px; height: 34px; }
+.ft.capture:active { transform: scale(0.92); }
+.capture-label {
+  position: absolute;
+  bottom: -22px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+  letter-spacing: 0.02em;
+}
+.photo-toast {
+  position: absolute;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 140px);
+  transform: translateX(-50%);
+  z-index: 31;
+  margin: 0;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba(216, 245, 106, 0.96);
+  color: #0b140e;
+  font-weight: 700;
+  pointer-events: none;
+}

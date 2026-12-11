@@ -9,6 +9,8 @@ import type { TranscriptLine } from '../shared/types';
 import { isMode, isStatus, isUrgency } from '../shared/types';
 import { findRecording, saveRecording, sendRecording } from './recording';
 import { originAllowed, attachRelay } from './relay';
+import { attachRealtimeRelay } from './realtimeRelay';
+import { cleanIntake, intakeFields, intakeSummaryText } from '../shared/intake';
 import { redact } from './redact';
 import {
   TURN_DETECTION_LADDER,
@@ -128,6 +130,7 @@ app.post('/api/realtime/session', async (req, res) => {
   const model = process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1';
   const businessName = typeof req.body?.businessName === 'string' ? req.body.businessName : getBusinessName();
   const resumeContext = cleanResumeContext(req.body?.resumeContext);
+  const intake = cleanIntake(req.body.mode, req.body?.intake);
   try {
     let lastError = '';
     for (let offset = 0; offset < SESSION_ATTEMPTS.length; offset += 1) {
@@ -143,6 +146,7 @@ app.post('/api/realtime/session', async (req, res) => {
         body: JSON.stringify(
           buildRealtimeClientSecret(req.body.mode, businessName, voice, model, {
             resumeContext,
+            intake,
             turnDetection: attempt.turnDetection,
             transcription: attempt.transcription,
           }),
@@ -189,7 +193,7 @@ app.post('/api/realtime/session', async (req, res) => {
 
 app.post(
   '/api/briefs/:id/recording',
-  express.raw({ type: () => true, limit: '40mb' }),
+  express.raw({ type: () => true, limit: '200mb' }),
   (req, res) => {
     if (!getBrief(req.params.id)) {
       res.status(404).json({ error: 'Brief not found.' });
@@ -253,10 +257,13 @@ app.post('/api/briefs', async (req, res) => {
       snapshots.push({ label, base64 });
     }
     const customerName = typeof req.body.customerName === 'string' ? cleanPersonName(req.body.customerName) : '';
+    const intake = cleanIntake(req.body.mode, req.body.intake);
+    const intakeText = intakeSummaryText(req.body.mode, intake);
     const structured = await structureBrief({
       mode: req.body.mode,
       customerName,
-      transcript,
+      // The pre-call form counts as the customer's own words when structuring the brief.
+      transcript: intakeText ? [{ role: 'user', text: 'Pre-call form. ' + intakeText.replace(/\n/g, '. '), at: Date.now() }, ...transcript] : transcript,
       snapshotLabels: snapshots.map((shot) => shot.label),
       images: snapshots,
       apiKey: secret,
@@ -272,7 +279,7 @@ app.post('/api/briefs', async (req, res) => {
       status: 'new',
       headline: structured.headline,
       summary: structured.summary,
-      fields: structured.fields,
+      fields: { ...structured.fields, ...intakeFields(req.body.mode, intake) },
       prepNotes: structured.prepNotes,
       transcript,
       source: req.body.practice ? 'practice' : 'live',
@@ -332,7 +339,39 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 const server = http.createServer(app);
-const sockets = new WebSocketServer({ server, path: '/api/live', maxPayload: 3 * 1024 * 1024 });
+const sockets = new WebSocketServer({ noServer: true, maxPayload: 3 * 1024 * 1024 });
+const realtimeSockets = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
+let realtimeSessions = 0;
+
+server.on('upgrade', (request, socket, head) => {
+  const pathname = (request.url || '').split('?')[0];
+  const target = pathname === '/api/live' ? sockets : pathname === '/api/realtime/ws' ? realtimeSockets : null;
+  if (!target) {
+    socket.destroy();
+    return;
+  }
+  target.handleUpgrade(request, socket, head, (ws) => target.emit('connection', ws, request));
+});
+
+realtimeSockets.on('connection', (socket, request) => {
+  if (!originAllowed(request)) {
+    socket.close(1008, 'origin');
+    return;
+  }
+  if (realtimeSessions >= 20) {
+    socket.close(1013, 'busy');
+    return;
+  }
+  realtimeSessions += 1;
+  socket.on('close', () => {
+    realtimeSessions = Math.max(0, realtimeSessions - 1);
+  });
+  attachRealtimeRelay(socket, {
+    apiKey: () => process.env.OPENAI_API_KEY?.trim() || '',
+    model: () => process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1',
+    businessName: getBusinessName,
+  });
+});
 let liveSessions = 0;
 
 sockets.on('connection', (socket, request) => {

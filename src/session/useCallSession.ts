@@ -7,6 +7,7 @@ import { createCallMixer, type CallMixer } from '../lib/callMix';
 import { createCallAudio, startRealtimeCall, type LiveStatus, type RealtimeCall } from '../lib/openaiRealtime';
 import { startWalkthrough, type RecorderHandle } from '../lib/recorder';
 import type { RelayServerMessage } from '../../shared/live';
+import type { Intake } from '../../shared/intake';
 import { practiceSteps, type PracticeStep } from '../../shared/practice';
 import { safetyBanner } from '../../shared/triage';
 import type { CreateBriefInput, Mode, TranscriptLine, VisualBrief } from '../../shared/types';
@@ -44,6 +45,8 @@ export type StartArgs = {
   audioEl?: HTMLAudioElement;
   /** Mixer created inside the Start tap so the recording hears both sides. */
   mixer?: CallMixer;
+  /** Answers from the pre-call form. */
+  intake?: Intake | null;
 };
 
 function mediaError(error: unknown): string {
@@ -154,6 +157,8 @@ export function useCallSession() {
   const openaiRef = useRef<RealtimeCall | null>(null);
   const mixerRef = useRef<CallMixer | null>(null);
   const recordingBlobRef = useRef<Blob | null>(null);
+  const savedBriefRef = useRef<VisualBrief | null>(null);
+  const intakeRef = useRef<Intake | null>(null);
   const teardownRef = useRef<() => void>(() => undefined);
 
   const [phase, setPhase] = useState<Phase>('idle');
@@ -177,6 +182,8 @@ export function useCallSession() {
   const [saveError, setSaveError] = useState('');
   const [brief, setBrief] = useState<VisualBrief | null>(null);
   const [flash, setFlash] = useState(false);
+  const [photoNote, setPhotoNote] = useState('');
+  const photoNoteTimer = useRef(0);
 
   function pushTranscript(line: TranscriptLine) {
     setTranscript((prev) => {
@@ -415,6 +422,12 @@ export function useCallSession() {
     }
   }
 
+  function showPhotoNote(text: string) {
+    setPhotoNote(text);
+    window.clearTimeout(photoNoteTimer.current);
+    photoNoteTimer.current = window.setTimeout(() => setPhotoNote(''), 1600);
+  }
+
   function captureStep(label: string) {
     if (capturedLabels.current.has(label)) return;
     let tries = 0;
@@ -424,6 +437,7 @@ export function useCallSession() {
       if (frame) {
         capturedLabels.current.add(label);
         addShot({ label, dataUrl: frame, kind: 'step' });
+        if (engineRef.current !== 'practice') showPhotoNote('Photo saved: ' + label);
         return;
       }
       tries += 1;
@@ -558,6 +572,8 @@ export function useCallSession() {
     setLiveWarning('');
     setSoundBlocked(false);
     setLiveStatus('');
+    savedBriefRef.current = null;
+    intakeRef.current = args.intake ?? null;
     setSaveError('');
     setBrief(null);
     phaseRef.current = 'starting';
@@ -621,8 +637,12 @@ export function useCallSession() {
           mode: args.mode,
           businessName: args.businessName,
           apiKey: args.apiKey,
+          intake: args.intake ?? null,
           stream,
           audio: args.audioEl ?? createCallAudio(),
+          audioContext: getAudioContext(),
+          mixInput: mixerRef.current?.input ?? null,
+          forceWebSocket: new URLSearchParams(location.search).get('transport') === 'ws',
           onRemoteStream: (remote) => mixerRef.current?.setRemote(remote),
           grabImage: () => grabFrame(videoRef.current, 768, 0.75),
           getResumeContext: buildResumeContext,
@@ -723,7 +743,8 @@ export function useCallSession() {
       setLiveWarning('Hold on — the camera frame is not ready yet.');
       return;
     }
-    addShot({ label: 'Manual snapshot', dataUrl: frame, kind: 'manual' });
+    addShot({ label: 'Customer photo', dataUrl: frame, kind: 'manual' });
+    showPhotoNote('Photo saved');
     openaiRef.current?.sendFrameNow();
     setFlash(true);
     window.setTimeout(() => setFlash(false), 180);
@@ -767,17 +788,31 @@ export function useCallSession() {
     phaseRef.current = 'ending';
     setPhase('ending');
     try {
-      const saved = await createBrief(payload);
+      // A retry after a failed video upload must not create a second brief.
+      const saved = savedBriefRef.current ?? (await createBrief(payload));
+      savedBriefRef.current = saved;
       const recording = recordingBlobRef.current;
       recordingBlobRef.current = null;
-      if (recording && recording.size > 800) {
-        try {
-          await uploadRecording(saved.id, recording);
+      if (recording && recording.size > 0) {
+        let uploaded = false;
+        for (let attempt = 0; attempt < 4 && !uploaded; attempt += 1) {
+          try {
+            if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1500 * attempt));
+            await uploadRecording(saved.id, recording);
+            uploaded = true;
+          } catch (error) {
+            console.info('[visual-intake] recording upload attempt ' + (attempt + 1) + ' failed: ' + (error instanceof Error ? error.message : 'unknown'));
+          }
+        }
+        if (uploaded) {
           saved.hasRecording = true;
           saved.recordingUrl = `/api/briefs/${saved.id}/recording`;
-        } catch {
-          setLiveWarning('The brief saved. The walkthrough video did not upload.');
+        } else {
+          recordingBlobRef.current = recording;
+          setSaveError('The brief saved, but the walkthrough video did not upload. Tap "Try saving again" when you have signal.');
         }
+      } else {
+        console.info('[visual-intake] no walkthrough video was recorded');
       }
       if (!mounted.current) return;
       setBrief(saved);
@@ -807,6 +842,7 @@ export function useCallSession() {
       snapshots: snapshotsRef.current.map((shot) => ({ label: shot.label, dataUrl: shot.dataUrl })),
       practice: engineRef.current === 'practice',
       apiKey: engineRef.current === 'gemini' ? keyRef.current : undefined,
+      intake: intakeRef.current ?? undefined,
     };
     teardownMedia();
     void submitPending();
@@ -815,6 +851,7 @@ export function useCallSession() {
   function reset() {
     teardownMedia();
     pendingRef.current = null;
+    savedBriefRef.current = null;
     phaseRef.current = 'idle';
     setPhase('idle');
     setBrief(null);
@@ -867,6 +904,7 @@ export function useCallSession() {
     saveError,
     brief,
     flash,
+    photoNote,
     safety: safetyBanner(callMode, spoken),
     start,
     flipCamera,

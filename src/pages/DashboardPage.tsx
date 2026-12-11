@@ -5,6 +5,7 @@ import { Shell } from '../components/Shell';
 import { copyText, formatWhen } from '../format';
 import { DEFAULT_BUSINESS_NAME } from '../../shared/clean';
 import { fieldList } from '../../shared/fields';
+import { PRECALL_PREFIX } from '../../shared/intake';
 import { MODES } from '../../shared/modes';
 import { STATUSES, STATUS_LABEL, URGENCY_LABEL, type BriefStatus, type Mode, type Urgency, type VisualBrief } from '../../shared/types';
 
@@ -253,6 +254,21 @@ export function DashboardPage() {
                     </button>
                   ))}
                 </div>
+                {Object.keys(selected.fields).some((key) => key.startsWith(PRECALL_PREFIX)) && (
+                  <section className="precall" data-testid="precall">
+                    <h3>Customer's pre-call form</h3>
+                    <dl className="fields">
+                      {Object.entries(selected.fields)
+                        .filter(([key]) => key.startsWith(PRECALL_PREFIX))
+                        .map(([key, value]) => (
+                          <div key={key}>
+                            <dt>{key.slice(PRECALL_PREFIX.length)}</dt>
+                            <dd>{value}</dd>
+                          </div>
+                        ))}
+                    </dl>
+                  </section>
+                )}
                 <h3>What dispatch has</h3>
                 <dl className="fields">
                   {fieldList(selected.mode).map(([key, label]) => (
