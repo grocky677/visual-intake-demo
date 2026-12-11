@@ -1,0 +1,78 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Request, Response } from 'express';
+
+function recordingsDir(): string {
+  const root = process.env.DATA_DIR || path.join(process.cwd(), 'data');
+  return path.join(root, 'recordings');
+}
+
+function safeId(id: string): boolean {
+  return /^[a-zA-Z0-9-]+$/.test(id);
+}
+
+export function findRecording(id: string): { file: string; mime: string } | null {
+  if (!safeId(id)) return null;
+  const dir = recordingsDir();
+  const mp4 = path.join(dir, `${id}.mp4`);
+  const webm = path.join(dir, `${id}.webm`);
+  if (fs.existsSync(mp4)) return { file: mp4, mime: 'video/mp4' };
+  if (fs.existsSync(webm)) return { file: webm, mime: 'video/webm' };
+  return null;
+}
+
+export function saveRecording(id: string, body: Buffer, mime: string): { mime: string } | null {
+  if (!safeId(id) || body.length < 32) return null;
+  const ext = mime.includes('mp4') ? 'mp4' : 'webm';
+  const dir = recordingsDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const target = path.join(dir, `${id}.${ext}`);
+  const other = path.join(dir, `${id}.${ext === 'mp4' ? 'webm' : 'mp4'}`);
+  fs.writeFileSync(target, body);
+  if (fs.existsSync(other)) fs.rmSync(other);
+  return { mime: ext === 'mp4' ? 'video/mp4' : 'video/webm' };
+}
+
+export function removeRecording(id: string): void {
+  const found = findRecording(id);
+  if (found) fs.rmSync(found.file, { force: true });
+}
+
+export type ByteRange = { start: number; end: number };
+
+export function parseByteRange(header: string | undefined, size: number): ByteRange | null | 'unsatisfiable' {
+  if (!header) return null;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match || size <= 0) return 'unsatisfiable';
+  const startRaw = match[1];
+  const endRaw = match[2];
+  if (!startRaw && !endRaw) return 'unsatisfiable';
+  let start = startRaw ? Number(startRaw) : Math.max(0, size - Number(endRaw || 0));
+  let end = endRaw && startRaw ? Number(endRaw) : size - 1;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= size || end < start) {
+    return 'unsatisfiable';
+  }
+  end = Math.min(end, size - 1);
+  return { start, end };
+}
+
+export function sendRecording(req: Request, res: Response, file: string, mime: string): void {
+  const size = fs.statSync(file).size;
+  const range = parseByteRange(typeof req.headers.range === 'string' ? req.headers.range : undefined, size);
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  if (range === 'unsatisfiable') {
+    res.status(416).setHeader('Content-Range', `bytes */${size}`).end();
+    return;
+  }
+  if (!range) {
+    res.setHeader('Content-Length', String(size));
+    fs.createReadStream(file).pipe(res);
+    return;
+  }
+  res.status(206);
+  res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${size}`);
+  res.setHeader('Content-Length', String(range.end - range.start + 1));
+  fs.createReadStream(file, { start: range.start, end: range.end }).pipe(res);
+}

@@ -7,8 +7,10 @@ import { WebSocketServer } from 'ws';
 import { cleanPersonName, cleanPhone } from '../shared/clean';
 import type { TranscriptLine } from '../shared/types';
 import { isMode, isStatus, isUrgency } from '../shared/types';
+import { findRecording, saveRecording, sendRecording } from './recording';
 import { originAllowed, attachRelay } from './relay';
 import { redact } from './redact';
+import { buildRealtimeClientSecret } from '../shared/prompts';
 import { structureBrief } from './structure';
 import {
   closeDb,
@@ -38,9 +40,12 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function configPayload() {
   return {
+    openaiConfigured: Boolean(process.env.OPENAI_API_KEY?.trim()),
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
     businessName: getBusinessName(),
     liveModel: process.env.GEMINI_LIVE_MODEL || 'gemini-4-live',
+    realtimeModel: process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1',
+    realtimeVoice: process.env.OPENAI_REALTIME_VOICE || 'marin',
   };
 }
 
@@ -92,6 +97,79 @@ app.get('/api/briefs', (req, res) => {
   const urgency = typeof req.query.urgency === 'string' && isUrgency(req.query.urgency) ? req.query.urgency : '';
   const status = typeof req.query.status === 'string' && isStatus(req.query.status) ? req.query.status : '';
   res.json(listBriefs({ mode, urgency, status }));
+});
+
+app.post('/api/realtime/session', async (req, res) => {
+  const pasted = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+  const key = (pasted.startsWith('sk-') ? pasted : '') || process.env.OPENAI_API_KEY?.trim() || '';
+  if (!key) {
+    res.status(400).json({ error: 'No OpenAI API key is set. Add one in Settings or set OPENAI_API_KEY on the server.' });
+    return;
+  }
+  if (!isMode(req.body?.mode)) {
+    res.status(400).json({ error: 'Choose HVAC or auto body.' });
+    return;
+  }
+  const requested = typeof req.body?.voice === 'string' ? req.body.voice : '';
+  const voice = ['ash', 'verse', 'marin'].includes(requested) ? requested : process.env.OPENAI_REALTIME_VOICE || 'marin';
+  const model = process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1';
+  const businessName = typeof req.body?.businessName === 'string' ? req.body.businessName : getBusinessName();
+  try {
+    const response = await fetch('https://api.openai.com/v1/realtime/client_secrets', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+        'OpenAI-Safety-Identifier': 'visual-intake',
+      },
+      body: JSON.stringify(buildRealtimeClientSecret(req.body.mode, businessName, voice, model)),
+      signal: AbortSignal.timeout(15000),
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      console.error(`OpenAI realtime session failed: ${redact(text, key).slice(0, 240)}`);
+      res.status(502).json({ error: 'OpenAI did not open a live session. Check the key and model name.' });
+      return;
+    }
+    const data = JSON.parse(text) as { value?: string; expires_at?: number };
+    if (!data.value) {
+      res.status(502).json({ error: 'OpenAI returned no ephemeral session token.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ value: data.value, expiresAt: data.expires_at ?? null, model, voice });
+  } catch (error) {
+    console.error(redact(error instanceof Error ? error.message : 'realtime session failed', key));
+    res.status(502).json({ error: 'Could not reach OpenAI.' });
+  }
+});
+
+app.post(
+  '/api/briefs/:id/recording',
+  express.raw({ type: () => true, limit: '40mb' }),
+  (req, res) => {
+    if (!getBrief(req.params.id)) {
+      res.status(404).json({ error: 'Brief not found.' });
+      return;
+    }
+    const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const mime = typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : 'video/webm';
+    const saved = saveRecording(req.params.id, body, mime);
+    if (!saved) {
+      res.status(400).json({ error: 'The recording was empty.' });
+      return;
+    }
+    res.status(201).json({ ok: true, mime: saved.mime, url: `/api/briefs/${req.params.id}/recording` });
+  },
+);
+
+app.get('/api/briefs/:id/recording', (req, res) => {
+  const found = findRecording(req.params.id);
+  if (!found) {
+    res.status(404).json({ error: 'No walkthrough video for this brief.' });
+    return;
+  }
+  sendRecording(req, res, found.file, found.mime);
 });
 
 app.get('/api/briefs/:id/snapshots/:index', (req, res) => {

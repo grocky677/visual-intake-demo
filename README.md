@@ -32,12 +32,16 @@ Open `/` to pick a mode, or go straight to a customer link. **Practice** is the 
 
 The first launch includes two sample briefs, marked Sample, so the desk is not empty. Their frames are illustrated stand-ins. A practice or live call stores frames from the phone camera. Delete the samples whenever you like.
 
-## Live Gemini
+## Live voice
 
-The browser never receives the server key.
+The browser never receives a server key.
 
-1. Set `GEMINI_API_KEY` in the environment (see `.env.example`). The WebSocket relay at `/api/live` opens Gemini's Live API with that key, streams 16 kHz PCM audio and about one JPEG frame per second, and plays 24 kHz PCM audio back.
-2. Or paste a personal key in **Settings** on the call screen. It stays in that browser tab (`sessionStorage`) and is sent only to your own server for the session. It is not stored in the brief database.
+- `OPENAI_API_KEY` mints a short-lived Realtime token at `POST /api/realtime/session`. The phone then opens a WebRTC call (voice `marin` by default) with server VAD and instant barge-in. Camera frames go in about every two seconds, and the model can call `capture_clear_shot` when the view is clear.
+- `GEMINI_API_KEY` uses the WebSocket relay at `/api/live` (voice Aoede). Playback stops the moment the caller speaks.
+- If both keys are set, OpenAI is used. Settings can pin one provider or paste a key for that browser tab only. A key that starts with `sk-` is OpenAI. Anything else is Gemini. Pasted keys are not stored on the brief.
+- With no key, Practice uses the best on-device voice it can find and shows a Demo voice pill. Captions stay off unless CC is tapped.
+
+The walkthrough itself is recorded in the browser (MP4 on iOS Safari, WebM elsewhere, about 800 kbps) and uploaded to the brief. The owner desk album plays that video, with the stills underneath. Range requests are enabled so Safari can scrub.
 
 Optional model overrides: `GEMINI_LIVE_MODEL` (default `gemini-4-live`) and `GEMINI_TEXT_MODEL` (default `gemini-2.5-flash`, used to structure a live brief). If the text model is unavailable, the brief is structured on the server from the transcript and frame labels.
 

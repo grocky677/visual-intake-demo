@@ -5,10 +5,11 @@ import { SettingsModal } from '../components/SettingsModal';
 import { Shell } from '../components/Shell';
 import { formatElapsed } from '../format';
 import { unlockAudio } from '../lib/audio';
-import { readGeminiKey } from '../lib/key';
+import { readLiveKey, readProviderChoice } from '../lib/key';
 import { useCallSession } from '../session/useCallSession';
 import { DEFAULT_BUSINESS_NAME } from '../../shared/clean';
 import { MODES } from '../../shared/modes';
+import { resolveLiveProvider } from '../../shared/provider';
 import { URGENCY_LABEL, isMode } from '../../shared/types';
 
 export function CallPage() {
@@ -17,13 +18,16 @@ export function CallPage() {
   const session = useCallSession();
   const info = mode ? MODES[mode] : null;
   const [businessName, setBusinessName] = useState(DEFAULT_BUSINESS_NAME);
+  const [openaiConfigured, setOpenaiConfigured] = useState(false);
   const [geminiConfigured, setGeminiConfigured] = useState(false);
   const [liveModel, setLiveModel] = useState('gemini-4-live');
+  const [realtimeModel, setRealtimeModel] = useState('gpt-realtime-2.1');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [engine, setEngine] = useState<'practice' | 'live'>('practice');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [entryError, setEntryError] = useState('');
+  const [captions, setCaptions] = useState(false);
 
   useEffect(() => {
     if (!info) return;
@@ -31,9 +35,11 @@ export function CallPage() {
     void getConfig()
       .then((config) => {
         setBusinessName(config.businessName);
+        setOpenaiConfigured(config.openaiConfigured);
         setGeminiConfigured(config.geminiConfigured);
         setLiveModel(config.liveModel);
-        if (config.geminiConfigured || readGeminiKey()) setEngine('live');
+        setRealtimeModel(config.realtimeModel);
+        if (config.openaiConfigured || config.geminiConfigured || readLiveKey()) setEngine('live');
       })
       .catch(() => undefined);
   }, [info]);
@@ -43,17 +49,34 @@ export function CallPage() {
 
   function onStart() {
     unlockAudio();
-    const apiKey = readGeminiKey();
-    if (engine === 'live' && !apiKey && !geminiConfigured) {
-      setEntryError('Add a Gemini API key in Settings, or switch to Practice. Practice still uses the camera and writes a brief.');
+    if (engine === 'practice') {
+      setEntryError('');
+      void session.start({
+        mode: activeMode,
+        engine: 'practice',
+        apiKey: '',
+        businessName,
+        customerName,
+        customerPhone,
+      });
+      return;
+    }
+    const resolved = resolveLiveProvider({
+      preference: readProviderChoice(),
+      pastedKey: readLiveKey(),
+      openaiConfigured,
+      geminiConfigured,
+    });
+    if (!resolved.provider) {
+      setEntryError('Add an OpenAI or Gemini key in Settings, or switch to Practice. Practice still uses the camera and writes a brief.');
       setSettingsOpen(true);
       return;
     }
     setEntryError('');
     void session.start({
       mode: activeMode,
-      engine,
-      apiKey,
+      engine: resolved.provider,
+      apiKey: resolved.key,
       businessName,
       customerName,
       customerPhone,
@@ -63,6 +86,7 @@ export function CallPage() {
   if (session.phase === 'live' || session.phase === 'ending') {
     const statusLabel =
       session.indicator === 'connecting' ? 'Connecting' : session.indicator === 'speaking' ? 'Speaking' : session.hearing ? 'Hearing you' : 'Listening';
+    const providerLabel = session.runningEngine === 'openai' ? 'OpenAI' : session.runningEngine === 'gemini' ? 'Gemini' : 'Demo voice';
     return (
       <section className={`stage${session.flash ? ' flash' : ''}`}>
         <video
@@ -73,80 +97,71 @@ export function CallPage() {
           autoPlay
         />
         <div className="scrim" />
-        <header className="stage-top">
-          <div className="live-pill">
+        <header className="call-bar" data-testid="call-bar">
+          <span className="mini-pill">
             <span className={session.indicator === 'speaking' ? 'pulse hot' : 'pulse'} />
-            <span>{session.runningEngine === 'practice' ? 'Practice' : 'Live'}</span>
-            <span className="dot">·</span>
-            <span>{statusLabel}</span>
-          </div>
-          <div className="stage-meta">
-            <strong>{businessName}</strong>
-            <span>{info.short}</span>
-          </div>
-          <div className="timer">
-            <span>{formatElapsed(session.elapsed)}</span>
-            <span data-testid="frame-count">{session.snapshots.length} frames</span>
-          </div>
+            {statusLabel}
+          </span>
+          <span className="mini-pill" data-testid="provider-pill">{providerLabel}</span>
+          <span className="mini-pill">{formatElapsed(session.elapsed)}</span>
+          <span className="mini-pill" data-testid="frame-count">{session.snapshots.length}</span>
+          <button
+            type="button"
+            className="mini-pill cc"
+            data-testid="cc-toggle"
+            aria-pressed={captions}
+            onClick={() => setCaptions((value) => !value)}
+          >
+            CC
+          </button>
         </header>
+        <p className="sr-only" aria-live="polite">{session.assistantCaption}</p>
         {session.safety && <p className="safety-banner">{session.safety}</p>}
-        {session.micBlocked && <p className="safety-banner calm">Microphone is blocked. The camera still records frames for the brief.</p>}
+        {session.micBlocked && <p className="safety-banner calm">Microphone is blocked. The camera still records the walkthrough.</p>}
         {session.liveWarning && (
           <div className="safety-banner calm">
             <p>{session.liveWarning}</p>
-            {session.runningEngine === 'live' && (
+            {session.runningEngine !== 'practice' && (
               <button type="button" className="btn btn-lime" onClick={session.continueInPractice}>
                 Continue in Practice
               </button>
             )}
           </div>
         )}
-        <div className="stage-bottom">
-          {session.step && (
-            <p className="step-line">
-              Step {session.step.index + 1} of {session.step.count} · {session.step.label}
-            </p>
-          )}
-          <div className="caption" data-testid="caption" aria-live="polite">
+        {captions && (
+          <div className="caption-card" data-testid="caption">
             {session.userCaption && <p className="caption-user">{session.userCaption}</p>}
-            <p>{session.assistantCaption || 'Camera is up. Hold the phone steady.'}</p>
+            <p>{session.assistantCaption || 'Listening…'}</p>
           </div>
-          {session.step && session.step.index < session.step.count - 1 && (
-            <button type="button" className="btn btn-ghost light" data-testid="next-step" onClick={session.nextStep}>
-              Next step
-            </button>
-          )}
+        )}
+        <div className="facetime-bar">
+          <button type="button" className="ft" aria-label="Flip camera" onClick={session.flipCamera}>
+            <FlipIcon />
+          </button>
           <button
             type="button"
-            className="end-btn"
-            data-testid="end-call"
-            disabled={session.phase === 'ending'}
-            onClick={session.endCall}
+            className="ft"
+            aria-pressed={session.muted}
+            aria-label={session.muted ? 'Unmute microphone' : 'Mute microphone'}
+            onClick={session.toggleMute}
           >
-            {session.phase === 'ending' ? 'Writing the brief…' : 'End call & generate brief'}
+            {session.muted ? <MicOffIcon /> : <MicIcon />}
           </button>
-          <div className="dock">
-            <button type="button" className="round" aria-label="Flip camera" onClick={session.flipCamera}>
-              <FlipIcon />
-              <span>Flip</span>
-            </button>
-            <button
-              type="button"
-              className="round"
-              aria-pressed={session.muted}
-              aria-label={session.muted ? 'Unmute microphone' : 'Mute microphone'}
-              onClick={session.toggleMute}
-            >
-              {session.muted ? <MicOffIcon /> : <MicIcon />}
-              <span>{session.muted ? 'Muted' : 'Mic'}</span>
-            </button>
-            <button type="button" className="round capture" data-testid="capture" aria-label="Capture snapshot" onClick={session.capture}>
-              <ShutterIcon />
-              <span>Capture</span>
-            </button>
-          </div>
+          <button type="button" className="ft capture" data-testid="capture" aria-label="Capture snapshot" onClick={session.capture}>
+            <ShutterIcon />
+          </button>
+          <button
+            type="button"
+            className="ft end"
+            data-testid="end-call"
+            aria-label="End call and generate brief"
+            disabled={session.phase === 'ending'}
+            onClick={() => void session.endCall()}
+          >
+            <EndIcon />
+          </button>
         </div>
-        {session.phase === 'ending' && <div className="ending-mask">Writing the visual brief…</div>}
+        {session.phase === 'ending' && <div className="ending-mask">Saving the brief…</div>}
       </section>
     );
   }
@@ -226,15 +241,13 @@ export function CallPage() {
                 Practice
               </button>
               <button type="button" aria-pressed={engine === 'live'} onClick={() => setEngine('live')}>
-                Live Gemini
+                Live voice
               </button>
             </div>
             <p className="fine">
               {engine === 'practice'
-                ? 'Guided coach on this phone, real camera snapshots, and a real brief. No API key.'
-                : geminiConfigured || readGeminiKey()
-                  ? 'Two-way voice with Gemini. Frames and audio stream through this server so the key stays off the page.'
-                  : 'Live voice needs a Gemini key in Settings, or the server GEMINI_API_KEY.'}
+                ? 'Demo voice on this phone, real camera, a full walkthrough video, and a real brief. No API key.'
+                : 'OpenAI Realtime or Gemini Live. The server key stays off the page. A key in Settings is only for this tab.'}
             </p>
             {(entryError || session.error) && <p className="error-banner">{entryError || session.error}</p>}
             <button type="submit" className="btn btn-primary big" data-testid="start-call" disabled={session.phase === 'starting'}>
@@ -244,7 +257,14 @@ export function CallPage() {
           <p className="note">{info.safety}</p>
         </section>
       </main>
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} geminiConfigured={geminiConfigured} liveModel={liveModel} />
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        openaiConfigured={openaiConfigured}
+        geminiConfigured={geminiConfigured}
+        liveModel={liveModel}
+        realtimeModel={realtimeModel}
+      />
     </Shell>
   );
 }
@@ -278,8 +298,15 @@ function MicOffIcon() {
 function ShutterIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" strokeWidth="1.7" />
-      <circle cx="12" cy="12" r="3" fill="currentColor" />
+      <circle cx="12" cy="12" r="6.5" fill="currentColor" />
+    </svg>
+  );
+}
+
+function EndIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M5 9.5c3.2-2 10.8-2 14 0l-1.2 2.4a12 12 0 0 1-11.6 0L5 9.5Z" fill="currentColor" transform="rotate(135 12 12)" />
     </svg>
   );
 }

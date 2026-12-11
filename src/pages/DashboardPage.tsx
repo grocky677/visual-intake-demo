@@ -265,7 +265,19 @@ export function DashboardPage() {
                 <h3>Prep notes</h3>
                 <p className="prep">{selected.prepNotes}</p>
                 <p className="fine">Visual dispatch and triage. No binding price is issued from the call. Electrical, refrigerant, and gas-line work stays with the technician on site.</p>
-                <h3>Frames</h3>
+                <h3>Album</h3>
+                {selected.hasRecording ? (
+                  <video
+                    className="album-video"
+                    controls
+                    playsInline
+                    preload="metadata"
+                    src={selected.recordingUrl}
+                    data-testid="album-video"
+                  />
+                ) : (
+                  <p className="fine">No walkthrough video was saved for this brief.</p>
+                )}
                 {selected.snapshots.length === 0 && <p className="fine">No still frames were saved.</p>}
                 <div className="film">
                   {selected.snapshots.map((shot) => (

@@ -3,7 +3,7 @@ import type { TranscriptLine, VisualBrief } from '../shared/types';
 const hour = 60 * 60 * 1000;
 
 export type SampleSeed = {
-  brief: Omit<VisualBrief, 'snapshots'>;
+  brief: Omit<VisualBrief, 'snapshots' | 'hasRecording' | 'recordingUrl'>;
   frames: { label: string; file: string }[];
 };
 

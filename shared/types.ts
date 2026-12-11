@@ -3,6 +3,8 @@ export type Urgency = 'emergency' | 'urgent' | 'standard';
 export type BriefStatus = 'new' | 'reviewed' | 'quoted' | 'booked';
 export type BriefSource = 'practice' | 'live' | 'sample';
 export type StructuredBy = 'local' | 'gemini' | 'sample';
+export type LiveProvider = 'openai' | 'gemini';
+export type ProviderChoice = 'auto' | LiveProvider;
 
 export type TranscriptLine = {
   role: 'assistant' | 'user';
@@ -32,6 +34,8 @@ export type VisualBrief = {
   source: BriefSource;
   structuredBy: StructuredBy;
   snapshots: SnapshotMeta[];
+  hasRecording: boolean;
+  recordingUrl: string;
 };
 
 export type CreateBriefInput = {
@@ -45,9 +49,12 @@ export type CreateBriefInput = {
 };
 
 export type AppConfig = {
+  openaiConfigured: boolean;
   geminiConfigured: boolean;
   businessName: string;
   liveModel: string;
+  realtimeModel: string;
+  realtimeVoice: string;
 };
 
 export const URGENCY_LABEL: Record<Urgency, string> = {

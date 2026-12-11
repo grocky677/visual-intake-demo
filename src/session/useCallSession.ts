@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { createBrief } from '../api';
+import { createBrief, uploadRecording } from '../api';
 import { getAudioContext, getPlaybackEnd, playPcmBase64, stopPlayback } from '../lib/audio';
 import { grabFrame } from '../lib/capture';
 import { startMic } from '../lib/mic';
+import { connectOpenAI, type OpenAICall } from '../lib/openaiRealtime';
+import { startWalkthrough, type RecorderHandle } from '../lib/recorder';
 import type { RelayServerMessage } from '../../shared/live';
 import { practiceSteps, type PracticeStep } from '../../shared/practice';
 import { safetyBanner } from '../../shared/triage';
 import type { CreateBriefInput, Mode, TranscriptLine, VisualBrief } from '../../shared/types';
 
-type Engine = 'practice' | 'live';
+type Engine = 'practice' | 'openai' | 'gemini';
 type Phase = 'idle' | 'starting' | 'live' | 'ending' | 'done';
 type Indicator = 'connecting' | 'speaking' | 'listening';
 type Shot = { label: string; dataUrl: string; kind: 'manual' | 'auto' | 'step' };
@@ -98,7 +100,7 @@ function recognitionCtor(): (new () => RecHandle) | null {
 
 function pickVoice(): SpeechSynthesisVoice | undefined {
   const voices = window.speechSynthesis?.getVoices?.() ?? [];
-  const ranked = [/Samantha/i, /Google US English/i, /Natural/i, /en-US/i, /en_GB/i];
+  const ranked = [/Samantha/i, /Aaron/i, /Siri/i, /Google US English/i, /Natural/i, /en-US/i];
   for (const pattern of ranked) {
     const voice = voices.find((item) => pattern.test(`${item.name} ${item.lang}`) && item.lang.toLowerCase().startsWith('en'));
     if (voice) return voice;
@@ -142,6 +144,10 @@ export function useCallSession() {
   const practiceTimer = useRef(0);
   const speakFallback = useRef(0);
   const speakUi = useRef(0);
+  const speakStartedAt = useRef(0);
+  const recorderRef = useRef<RecorderHandle | null>(null);
+  const openaiRef = useRef<OpenAICall | null>(null);
+  const recordingBlobRef = useRef<Blob | null>(null);
   const teardownRef = useRef<() => void>(() => undefined);
 
   const [phase, setPhase] = useState<Phase>('idle');
@@ -209,6 +215,10 @@ export function useCallSession() {
     recRef.current = null;
     stopMicRef.current?.();
     stopMicRef.current = null;
+    void recorderRef.current?.stop();
+    recorderRef.current = null;
+    openaiRef.current?.close();
+    openaiRef.current = null;
     intentionalClose.current = true;
     readyRef.current = false;
     try {
@@ -255,7 +265,7 @@ export function useCallSession() {
     const audio = getAudioContext();
     const delay = Math.max(240, (getPlaybackEnd() - audio.currentTime) * 1000 + 80);
     speakUi.current = window.setTimeout(() => {
-      if (phaseRef.current === 'live' && engineRef.current === 'live') setIndicator('listening');
+      if (phaseRef.current === 'live' && engineRef.current === 'gemini') setIndicator('listening');
     }, delay);
   }
 
@@ -272,6 +282,11 @@ export function useCallSession() {
       return;
     }
     if (message.type === 'transcript') {
+      if (message.role === 'user') {
+        stopPlayback();
+        window.clearTimeout(speakUi.current);
+        setIndicator('listening');
+      }
       if (message.role === 'assistant') {
         assistantBuf.current = mergeChunk(assistantBuf.current, message.text);
         setAssistantCaption(assistantBuf.current);
@@ -305,10 +320,10 @@ export function useCallSession() {
   }
 
   function sendVideoFrame() {
-    if (engineRef.current !== 'live' || !readyRef.current) return;
+    if (engineRef.current !== 'gemini' || !readyRef.current) return;
     const socket = wsRef.current;
     if (!socket || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 800_000) return;
-    const frame = grabFrame(videoRef.current, 480, 0.55);
+    const frame = grabFrame(videoRef.current, 640, 0.62);
     if (!frame) return;
     const data = frame.split(',')[1];
     if (data) socket.send(JSON.stringify({ type: 'video', data }));
@@ -350,10 +365,22 @@ export function useCallSession() {
   }
 
   function onPcm(data: string) {
-    if (mutedRef.current || engineRef.current !== 'live') return;
+    if (mutedRef.current || engineRef.current !== 'gemini') return;
     const socket = wsRef.current;
     if (!socket || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 1_000_000) return;
     socket.send(JSON.stringify({ type: 'audio', data }));
+  }
+
+  function bargePractice() {
+    speakGen.current += 1;
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {
+      /* ignore */
+    }
+    window.clearTimeout(speakFallback.current);
+    clearPracticeTimer();
+    setIndicator('listening');
   }
 
   function onLevel(rms: number) {
@@ -364,10 +391,17 @@ export function useCallSession() {
       }
       return;
     }
-    const hot = rms > 0.02;
+    const hot = rms > (engineRef.current === 'gemini' ? 0.05 : 0.03);
     if (hot !== hearingRef.current) {
       hearingRef.current = hot;
       setHearing(hot);
+    }
+    const gated = Date.now() - speakStartedAt.current > 700;
+    if (hot && gated && engineRef.current === 'practice') bargePractice();
+    if (hot && gated && engineRef.current === 'gemini') {
+      stopPlayback();
+      window.clearTimeout(speakUi.current);
+      setIndicator('listening');
     }
   }
 
@@ -389,6 +423,7 @@ export function useCallSession() {
   }
 
   function speak(text: string, onDone: () => void) {
+    speakStartedAt.current = Date.now();
     const generation = ++speakGen.current;
     let finished = false;
     const finish = () => {
@@ -549,11 +584,48 @@ export function useCallSession() {
         return;
       }
       stopMicRef.current = stopMic;
+      if (videoRef.current) recorderRef.current = startWalkthrough(videoRef.current, stream);
       if (args.engine === 'practice') {
         startRecognition();
         goToStep(0);
+      } else if (args.engine === 'openai') {
+        setIndicator('connecting');
+        try {
+        openaiRef.current = await connectOpenAI({
+          mode: args.mode,
+          businessName: args.businessName,
+          apiKey: args.apiKey,
+          voice: 'marin',
+          stream,
+          grabImage: () => grabFrame(videoRef.current, 640, 0.62),
+          onCaption: (role, text, finished) => {
+            if (role === 'assistant') {
+              assistantBuf.current = mergeChunk(assistantBuf.current, text);
+              setAssistantCaption(assistantBuf.current);
+              if (finished) commitAssistant();
+            } else if (finished) {
+              userBuf.current = mergeChunk(userBuf.current, text);
+              commitUser();
+            } else {
+              userBuf.current = mergeChunk(userBuf.current, text);
+              setUserCaption(userBuf.current);
+            }
+          },
+          onTool: (label) => captureStep(label),
+          onState: (state) => {
+            if (state === 'speaking') speakStartedAt.current = Date.now();
+            setIndicator(state);
+          },
+          onFailure: (message) => setLiveWarning(message),
+        });
+        } catch (error) {
+          setLiveWarning(error instanceof Error ? error.message : 'Live voice did not connect. You can continue in Practice.');
+          setIndicator('listening');
+        }
       } else {
         connectLive(args);
+        window.clearInterval(frameTimer.current);
+        frameTimer.current = window.setInterval(sendVideoFrame, 1000);
       }
       window.clearInterval(keyTimer.current);
       keyTimer.current = window.setInterval(() => {
@@ -562,10 +634,6 @@ export function useCallSession() {
         if (!frame) return;
         addShot({ label: 'Keyframe', dataUrl: frame, kind: 'auto' });
       }, 12000);
-      if (args.engine === 'live') {
-        window.clearInterval(frameTimer.current);
-        frameTimer.current = window.setInterval(sendVideoFrame, 1000);
-      }
     } catch (err) {
       teardownMedia();
       phaseRef.current = 'idle';
@@ -610,6 +678,7 @@ export function useCallSession() {
     if (next && wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'mute' }));
     }
+    openaiRef.current?.setMuted(next);
     if (next) {
       hearingRef.current = false;
       setHearing(false);
@@ -650,6 +719,8 @@ export function useCallSession() {
       /* ignore */
     }
     wsRef.current = null;
+    openaiRef.current?.close();
+    openaiRef.current = null;
     window.clearInterval(frameTimer.current);
     stopPlayback();
     setLiveWarning('');
@@ -664,6 +735,17 @@ export function useCallSession() {
     setPhase('ending');
     try {
       const saved = await createBrief(payload);
+      const recording = recordingBlobRef.current;
+      recordingBlobRef.current = null;
+      if (recording && recording.size > 800) {
+        try {
+          await uploadRecording(saved.id, recording);
+          saved.hasRecording = true;
+          saved.recordingUrl = `/api/briefs/${saved.id}/recording`;
+        } catch {
+          setLiveWarning('The brief saved. The walkthrough video did not upload.');
+        }
+      }
       if (!mounted.current) return;
       setBrief(saved);
       setSaveError('');
@@ -677,16 +759,21 @@ export function useCallSession() {
     }
   }
 
-  function endCall() {
+  async function endCall() {
     if (phaseRef.current === 'ending' || phaseRef.current === 'done' || phaseRef.current === 'idle') return;
+    phaseRef.current = 'ending';
+    setPhase('ending');
+    const recorder = recorderRef.current;
+    recorderRef.current = null;
+    recordingBlobRef.current = (await recorder?.stop()) ?? null;
     pendingRef.current = {
       mode: modeRef.current,
       customerName: nameRef.current,
       customerPhone: phoneRef.current,
       transcript: transcriptRef.current,
       snapshots: snapshotsRef.current.map((shot) => ({ label: shot.label, dataUrl: shot.dataUrl })),
-      practice: engineRef.current !== 'live',
-      apiKey: engineRef.current === 'live' ? keyRef.current : undefined,
+      practice: engineRef.current === 'practice',
+      apiKey: engineRef.current === 'gemini' ? keyRef.current : undefined,
     };
     teardownMedia();
     void submitPending();

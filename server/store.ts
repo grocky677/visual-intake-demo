@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { cleanBusinessName, cleanPersonName, cleanPhone, DEFAULT_BUSINESS_NAME } from '../shared/clean';
 import type { BriefStatus, Mode, Urgency, VisualBrief } from '../shared/types';
+import { findRecording, removeRecording } from './recording';
 import { sampleSeeds } from './samples';
 
 type BriefRow = {
@@ -138,6 +139,8 @@ function rowToBrief(row: BriefRow, snapshots: VisualBrief['snapshots']): VisualB
     source: row.source,
     structuredBy: row.structured_by,
     snapshots,
+    hasRecording: Boolean(findRecording(row.id)),
+    recordingUrl: findRecording(row.id) ? `/api/briefs/${row.id}/recording` : '',
   };
 }
 
@@ -191,7 +194,7 @@ export function getBrief(id: string): VisualBrief | null {
   return rowToBrief(row, shots.get(id) ?? []);
 }
 
-export type NewBrief = Omit<VisualBrief, 'snapshots'> & {
+export type NewBrief = Omit<VisualBrief, 'snapshots' | 'hasRecording' | 'recordingUrl'> & {
   snapshots: { label: string; base64: string }[];
 };
 
@@ -261,6 +264,7 @@ export function deleteBrief(id: string): boolean {
   const database = openDb();
   const result = database.prepare('DELETE FROM briefs WHERE id = ?').run(id);
   fs.rmSync(snapshotDir(id), { recursive: true, force: true });
+  removeRecording(id);
   return result.changes > 0;
 }
 

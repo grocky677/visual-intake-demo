@@ -46,3 +46,21 @@ export function updateBriefStatus(id: string, status: BriefStatus): Promise<Visu
 export function deleteBrief(id: string): Promise<void> {
   return request<void>(`/api/briefs/${id}`, { method: 'DELETE' });
 }
+
+export async function uploadRecording(id: string, blob: Blob): Promise<void> {
+  const response = await fetch(`/api/briefs/${id}/recording`, {
+    method: 'POST',
+    headers: { 'Content-Type': blob.type || 'video/webm' },
+    body: blob,
+  });
+  if (!response.ok) {
+    let message = 'The walkthrough video did not upload.';
+    try {
+      const body = (await response.json()) as { error?: string };
+      if (body.error) message = body.error;
+    } catch {
+      /* keep the fallback */
+    }
+    throw new Error(message);
+  }
+}

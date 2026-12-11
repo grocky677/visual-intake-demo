@@ -1,6 +1,9 @@
-const KEY = 'vi.geminiKey';
+import type { ProviderChoice } from '../../shared/types';
 
-export function readGeminiKey(): string {
+const KEY = 'vi.liveKey';
+const CHOICE = 'vi.liveProvider';
+
+export function readLiveKey(): string {
   try {
     return sessionStorage.getItem(KEY) || '';
   } catch {
@@ -8,10 +11,28 @@ export function readGeminiKey(): string {
   }
 }
 
-export function writeGeminiKey(value: string): void {
+export function writeLiveKey(value: string): void {
   try {
     if (value.trim()) sessionStorage.setItem(KEY, value.trim());
     else sessionStorage.removeItem(KEY);
+  } catch {
+    /* private mode */
+  }
+}
+
+export function readProviderChoice(): ProviderChoice {
+  try {
+    const value = sessionStorage.getItem(CHOICE);
+    if (value === 'openai' || value === 'gemini' || value === 'auto') return value;
+  } catch {
+    /* private mode */
+  }
+  return 'auto';
+}
+
+export function writeProviderChoice(value: ProviderChoice): void {
+  try {
+    sessionStorage.setItem(CHOICE, value);
   } catch {
     /* private mode */
   }
