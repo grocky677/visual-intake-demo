@@ -51,11 +51,21 @@ If the live connection fails, the call can continue in Practice without dropping
 
 ## Owner desk
 
-`/dashboard` lists briefs with mode, urgency, and status filters. Status moves through New, Reviewed, Quoted, and Booked. Open a ticket for the summary, structured fields, non-binding prep notes, frames, and transcript.
+`/dashboard` is the service CRM. Every call lands as a job and moves through New Call, Estimating, Pending Boss Approval, Estimate Approved, Sent to Customer, Customer Accepted, Scheduled, and Completed, or Declined.
+
+The desk has a pipeline board and a table, search, and filters for niche, stage, and urgency. Open a job for the activity timeline, call media, the technician scope of work, and the customer estimate.
+
+A fresh database seeds three demo jobs so the boss-approval flow is visible after deploy: an HVAC no-heat / burnt fuse waiting on approval, an auto body bumper scrape already approved, and an HVAC capacitor the customer has accepted.
+
+Ending a call writes the brief and then drafts the scope and estimate. The same draft can be generated again from the job. `gpt-4.1-mini` chooses the diagnosis and the line-item codes when `OPENAI_API_KEY` is set. A deterministic HVAC / auto-body analyzer does that job when the key is missing, the request fails, or the daily cap is spent. JavaScript prices every line, the diagnostic credit, tax, and both totals. The model never supplies a total.
+
+Every new estimate stays in Pending Boss Approval until a lead tech approves it. Customers do not get a final estimate, the SMS, or Mark Sent until that approval is recorded with a name and time. Editing a line recalculates the totals and sends the estimate back through approval.
+
+`DAILY_OPENAI_CAP_USD` defaults to `5.00`. The desk shows today’s spend against that cap and warns at 80%.
 
 The share card edits the business name and copies the HVAC and auto body links.
 
-Briefs and JPEGs live in SQLite plus files under `DATA_DIR` (default `./data`).
+Briefs, quotes, and JPEGs live in SQLite plus files under `DATA_DIR` (default `./data`).
 
 ## Deploy on Render
 
