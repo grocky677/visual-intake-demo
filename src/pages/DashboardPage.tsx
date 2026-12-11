@@ -223,7 +223,7 @@ export function DashboardPage() {
                     {URGENCY_LABEL[selected.urgency]}
                   </span>
                   <span className={`source source-${selected.source}`}>
-                    {selected.source === 'sample' ? 'Sample' : selected.source === 'practice' ? 'Practice' : 'Live Gemini'}
+                    {selected.source === 'sample' ? 'Sample' : selected.source === 'practice' ? 'Practice' : 'Live call · cedar'}
                   </span>
                 </div>
                 <h2 className="serif">{selected.headline}</h2>
