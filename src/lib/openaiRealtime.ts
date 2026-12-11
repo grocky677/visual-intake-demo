@@ -423,10 +423,16 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
     }
   }
 
+  let offlineTimer = 0;
   const onOnline = () => {
     if (closed) return;
     log('online');
-    if (!link || !link.started) {
+    window.clearTimeout(offlineTimer);
+    if (link && link.started && link.pc.connectionState === 'connected') {
+      setStatus('live');
+      return;
+    }
+    if (!link || !link.started || link.pc.connectionState !== 'connected') {
       failures = 0;
       if (!connecting) {
         dropLink();
@@ -438,6 +444,14 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
     if (closed) return;
     log('offline');
     setStatus('offline');
+    // A real loss of network kills the media path. If it lasts, rebuild the link once the signal is back.
+    window.clearTimeout(offlineTimer);
+    offlineTimer = window.setTimeout(() => {
+      if (!closed && offlineNow()) {
+        dropLink();
+        setStatus('offline');
+      }
+    }, 2500);
   };
   const onVisible = () => {
     if (closed || document.visibilityState !== 'visible') return;
@@ -463,6 +477,7 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
       if (closed) return;
       closed = true;
       window.clearTimeout(retryTimer);
+      window.clearTimeout(offlineTimer);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       document.removeEventListener('visibilitychange', onVisible);
