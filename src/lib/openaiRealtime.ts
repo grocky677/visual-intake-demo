@@ -450,6 +450,7 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
       if (!closed && offlineNow()) {
         dropLink();
         setStatus('offline');
+        scheduleRetry();
       }
     }, 2500);
   };
