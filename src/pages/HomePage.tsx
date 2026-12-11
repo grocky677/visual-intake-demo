@@ -45,8 +45,8 @@ export function HomePage() {
           ))}
         </div>
         <p className="fine">
-          Practice mode runs with the phone camera and writes a real brief, even with no API key.
-          Live Gemini voice is optional. HVAC calls are visual dispatch and triage — never a binding price, and never a DIY electrical, refrigerant, or gas repair.
+          Customers fill a short form, then a live AI voice walks them through the camera call and writes the brief.
+          HVAC calls are visual dispatch and triage — never a binding price, and never a DIY electrical, refrigerant, or gas repair.
         </p>
       </main>
     </Shell>

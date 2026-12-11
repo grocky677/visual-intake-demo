@@ -521,6 +521,7 @@ body:has(.stage), body:has(.modal-back), body:has(.ticket-pane.open) { overflow:
   --pine: #1f3a31;
   --pine-2: #2c5145;
   --champagne: #b8975a;
+  --lime: #d9c08a;
   --champagne-soft: #efe3c8;
   --paper: #f7f3ec;
   --card: #fffdf9;
