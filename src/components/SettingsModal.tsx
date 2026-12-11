@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react';
-import { readLiveKey, readProviderChoice, writeLiveKey, writeProviderChoice } from '../lib/key';
-import type { ProviderChoice } from '../../shared/types';
+import { readLiveKey, writeLiveKey, writeProviderChoice } from '../lib/key';
 
 export function SettingsModal({
   open,
   onClose,
   openaiConfigured,
-  geminiConfigured,
-  liveModel,
+  geminiConfigured: _geminiConfigured,
+  liveModel: _liveModel,
   realtimeModel,
 }: {
   open: boolean;
@@ -18,12 +17,10 @@ export function SettingsModal({
   realtimeModel: string;
 }) {
   const [key, setKey] = useState('');
-  const [choice, setChoice] = useState<ProviderChoice>('auto');
 
   useEffect(() => {
     if (!open) return;
     setKey(readLiveKey());
-    setChoice(readProviderChoice());
     function onKey(event: KeyboardEvent) {
       if (event.key === 'Escape') onClose();
     }
@@ -46,26 +43,20 @@ export function SettingsModal({
           <button type="button" className="btn btn-ghost" onClick={onClose}>Close</button>
         </div>
         <p className="fine">
-          OpenAI Realtime is used when its key is available. Otherwise Gemini Live. Practice keeps a demo voice on the phone when neither key is set.
+          Live calls use OpenAI Realtime with the calm male voice cedar. There is no demo or browser voice on a live call.
         </p>
         <p className="fine" data-testid="server-keys">
-          Server OpenAI key: {openaiConfigured ? 'ready' : 'not set'}. Server Gemini key: {geminiConfigured ? 'ready' : 'not set'}.
+          Server OpenAI key: {openaiConfigured ? 'ready' : 'not set'}.
         </p>
         <form
           onSubmit={(event) => {
             event.preventDefault();
             writeLiveKey(key);
-            writeProviderChoice(choice);
+            writeLiveKey(key.trim().startsWith('sk-') ? key : '');
+            writeProviderChoice('openai');
             onClose();
           }}
         >
-          <div className="segment" role="group" aria-label="Live provider">
-            {(['auto', 'openai', 'gemini'] as const).map((option) => (
-              <button key={option} type="button" aria-pressed={choice === option} onClick={() => setChoice(option)}>
-                {option === 'auto' ? 'Auto' : option === 'openai' ? 'OpenAI' : 'Gemini'}
-              </button>
-            ))}
-          </div>
           <label className="field">
             <span>API key for this tab</span>
             <input
@@ -73,12 +64,12 @@ export function SettingsModal({
               value={key}
               autoComplete="off"
               spellCheck={false}
-              placeholder="sk-… or a Gemini key"
+              placeholder="sk-…"
               onChange={(event) => setKey(event.target.value)}
             />
           </label>
           <p className="fine">
-            A key starting with sk- opens OpenAI Realtime ({realtimeModel}, voice cedar). Any other key opens Gemini Live ({liveModel}, voice Aoede). It stays in this tab and is not saved on the brief.
+            An sk- key opens OpenAI Realtime ({realtimeModel}, voice cedar) for this tab only. It stays in this tab and is not saved on the brief.
           </p>
           <div className="row">
             <button type="submit" className="btn btn-primary">Save in this tab</button>

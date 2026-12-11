@@ -22,3 +22,18 @@ export function resolveLiveProvider(input: {
   }
   return { provider: null, key: '' };
 }
+
+/**
+ * Live calls use only OpenAI Realtime with the cedar voice. There is no Gemini or browser-voice route.
+ * When the config has not loaded yet (slow network, cold start), still try OpenAI: the server answers
+ * with a clear error if no key is set, instead of silently dropping to a demo voice.
+ */
+export function resolveCedarProvider(input: { pastedKey: string; openaiConfigured: boolean; configLoaded: boolean }): {
+  provider: 'openai' | null;
+  key: string;
+} {
+  const key = input.pastedKey.trim();
+  if (key.startsWith('sk-')) return { provider: 'openai', key };
+  if (input.openaiConfigured || !input.configLoaded) return { provider: 'openai', key: '' };
+  return { provider: null, key: '' };
+}

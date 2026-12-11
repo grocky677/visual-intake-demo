@@ -3,7 +3,8 @@ import { createBrief, uploadRecording } from '../api';
 import { getAudioContext, getPlaybackEnd, playPcmBase64, stopPlayback, unlockAudio } from '../lib/audio';
 import { grabFrame } from '../lib/capture';
 import { startMic } from '../lib/mic';
-import { connectOpenAI, createCallAudio, type OpenAICall } from '../lib/openaiRealtime';
+import { createCallMixer, type CallMixer } from '../lib/callMix';
+import { createCallAudio, startRealtimeCall, type LiveStatus, type RealtimeCall } from '../lib/openaiRealtime';
 import { startWalkthrough, type RecorderHandle } from '../lib/recorder';
 import type { RelayServerMessage } from '../../shared/live';
 import { practiceSteps, type PracticeStep } from '../../shared/practice';
@@ -41,6 +42,8 @@ export type StartArgs = {
   customerPhone: string;
   /** Audio element created and unlocked synchronously inside the Start tap. */
   audioEl?: HTMLAudioElement;
+  /** Mixer created inside the Start tap so the recording hears both sides. */
+  mixer?: CallMixer;
 };
 
 function mediaError(error: unknown): string {
@@ -148,7 +151,8 @@ export function useCallSession() {
   const speakUi = useRef(0);
   const speakStartedAt = useRef(0);
   const recorderRef = useRef<RecorderHandle | null>(null);
-  const openaiRef = useRef<OpenAICall | null>(null);
+  const openaiRef = useRef<RealtimeCall | null>(null);
+  const mixerRef = useRef<CallMixer | null>(null);
   const recordingBlobRef = useRef<Blob | null>(null);
   const teardownRef = useRef<() => void>(() => undefined);
 
@@ -169,6 +173,7 @@ export function useCallSession() {
   const [error, setError] = useState('');
   const [liveWarning, setLiveWarning] = useState('');
   const [soundBlocked, setSoundBlocked] = useState(false);
+  const [liveStatus, setLiveStatus] = useState<LiveStatus | ''>('');
   const [saveError, setSaveError] = useState('');
   const [brief, setBrief] = useState<VisualBrief | null>(null);
   const [flash, setFlash] = useState(false);
@@ -222,6 +227,8 @@ export function useCallSession() {
     recorderRef.current = null;
     openaiRef.current?.close();
     openaiRef.current = null;
+    mixerRef.current?.close();
+    mixerRef.current = null;
     intentionalClose.current = true;
     readyRef.current = false;
     try {
@@ -536,11 +543,21 @@ export function useCallSession() {
     }
   }
 
+  function buildResumeContext(): string {
+    const lines = transcriptRef.current.slice(-14).map((line) => (line.role === 'user' ? 'Customer: ' : 'Assistant: ') + line.text);
+    const partial = assistantBuf.current.trim();
+    if (partial) lines.push('Assistant (cut off): ' + partial);
+    const labels = snapshotsRef.current.filter((shot) => shot.kind !== 'auto').map((shot) => shot.label);
+    if (labels.length) lines.push('Photos already captured: ' + Array.from(new Set(labels)).join(', '));
+    return lines.join('\n');
+  }
+
   async function start(args: StartArgs) {
     if (phaseRef.current === 'starting' || phaseRef.current === 'live' || phaseRef.current === 'ending') return;
     setError('');
     setLiveWarning('');
     setSoundBlocked(false);
+    setLiveStatus('');
     setSaveError('');
     setBrief(null);
     phaseRef.current = 'starting';
@@ -588,22 +605,28 @@ export function useCallSession() {
         return;
       }
       stopMicRef.current = stopMic;
-      if (videoRef.current) recorderRef.current = startWalkthrough(videoRef.current, stream);
+      const mixer = args.engine === 'openai' ? args.mixer ?? createCallMixer(getAudioContext()) : null;
+      mixerRef.current = mixer;
+      if (mixer) {
+        mixer.addMic(stream);
+        mixer.resume();
+      }
+      if (videoRef.current) recorderRef.current = startWalkthrough(videoRef.current, stream, mixer?.track ?? null);
       if (args.engine === 'practice') {
         startRecognition();
         goToStep(0);
       } else if (args.engine === 'openai') {
         setIndicator('connecting');
-        try {
-        openaiRef.current = await connectOpenAI({
+        openaiRef.current = startRealtimeCall({
           mode: args.mode,
           businessName: args.businessName,
           apiKey: args.apiKey,
-          voice: 'cedar',
           stream,
           audio: args.audioEl ?? createCallAudio(),
+          onRemoteStream: (remote) => mixerRef.current?.setRemote(remote),
+          grabImage: () => grabFrame(videoRef.current, 768, 0.75),
+          getResumeContext: buildResumeContext,
           onSoundBlocked: (blocked) => setSoundBlocked(blocked),
-          grabImage: () => grabFrame(videoRef.current, 640, 0.62),
           onCaption: (role, text, finished) => {
             if (role === 'assistant') {
               assistantBuf.current = mergeChunk(assistantBuf.current, text);
@@ -622,12 +645,15 @@ export function useCallSession() {
             if (state === 'speaking') speakStartedAt.current = Date.now();
             setIndicator(state);
           },
-          onFailure: (message) => setLiveWarning(message),
+          onStatus: (next) => {
+            setLiveStatus(next);
+            if (next === 'live') setIndicator('listening');
+            else setIndicator('connecting');
+            if (next === 'live') mixerRef.current?.resume();
+          },
+          onFatal: (message) => setLiveWarning(message),
+          log: (message) => console.info('[visual-intake] ' + message),
         });
-        } catch (error) {
-          setLiveWarning(error instanceof Error ? error.message : 'Live voice did not connect. You can continue in Practice.');
-          setIndicator('listening');
-        }
       } else {
         connectLive(args);
         window.clearInterval(frameTimer.current);
@@ -698,6 +724,7 @@ export function useCallSession() {
       return;
     }
     addShot({ label: 'Manual snapshot', dataUrl: frame, kind: 'manual' });
+    openaiRef.current?.sendFrameNow();
     setFlash(true);
     window.setTimeout(() => setFlash(false), 180);
   }
@@ -830,9 +857,11 @@ export function useCallSession() {
     step,
     error,
     liveWarning,
+    liveStatus,
     soundBlocked,
     enableSound: () => {
       unlockAudio();
+      mixerRef.current?.resume();
       openaiRef.current?.enableSound();
     },
     saveError,

@@ -10,7 +10,13 @@ import { isMode, isStatus, isUrgency } from '../shared/types';
 import { findRecording, saveRecording, sendRecording } from './recording';
 import { originAllowed, attachRelay } from './relay';
 import { redact } from './redact';
-import { buildRealtimeClientSecret, resolveRealtimeVoice } from '../shared/prompts';
+import {
+  TURN_DETECTION_LADDER,
+  buildRealtimeClientSecret,
+  cleanResumeContext,
+  resolveRealtimeVoice,
+  type TurnDetection,
+} from '../shared/prompts';
 import { structureBrief } from './structure';
 import {
   closeDb,
@@ -45,7 +51,7 @@ function configPayload() {
     businessName: getBusinessName(),
     liveModel: process.env.GEMINI_LIVE_MODEL || 'gemini-4-live',
     realtimeModel: process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1',
-    realtimeVoice: resolveRealtimeVoice(undefined, process.env.OPENAI_REALTIME_VOICE),
+    realtimeVoice: resolveRealtimeVoice(),
   };
 }
 
@@ -99,6 +105,14 @@ app.get('/api/briefs', (req, res) => {
   res.json(listBriefs({ mode, urgency, status }));
 });
 
+type SessionAttempt = { turnDetection: TurnDetection; transcription: boolean };
+const SESSION_ATTEMPTS: SessionAttempt[] = [
+  ...TURN_DETECTION_LADDER.map((turnDetection) => ({ turnDetection, transcription: true })),
+  ...TURN_DETECTION_LADDER.map((turnDetection) => ({ turnDetection, transcription: false })),
+];
+// Remember the first shape OpenAI accepted so later calls and reconnects are a single fast request.
+let acceptedAttempt = 0;
+
 app.post('/api/realtime/session', async (req, res) => {
   const pasted = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
   const key = (pasted.startsWith('sk-') ? pasted : '') || process.env.OPENAI_API_KEY?.trim() || '';
@@ -110,33 +124,63 @@ app.post('/api/realtime/session', async (req, res) => {
     res.status(400).json({ error: 'Choose HVAC or auto body.' });
     return;
   }
-  const voice = resolveRealtimeVoice(req.body?.voice, process.env.OPENAI_REALTIME_VOICE);
+  const voice = resolveRealtimeVoice();
   const model = process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1';
   const businessName = typeof req.body?.businessName === 'string' ? req.body.businessName : getBusinessName();
+  const resumeContext = cleanResumeContext(req.body?.resumeContext);
   try {
-    const response = await fetch('https://api.openai.com/v1/realtime/client_secrets', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${key}`,
-        'Content-Type': 'application/json',
-        'OpenAI-Safety-Identifier': 'visual-intake',
-      },
-      body: JSON.stringify(buildRealtimeClientSecret(req.body.mode, businessName, voice, model)),
-      signal: AbortSignal.timeout(15000),
-    });
-    const text = await response.text();
-    if (!response.ok) {
-      console.error(`OpenAI realtime session failed: ${redact(text, key).slice(0, 240)}`);
-      res.status(502).json({ error: 'OpenAI did not open a live session. Check the key and model name.' });
+    let lastError = '';
+    for (let offset = 0; offset < SESSION_ATTEMPTS.length; offset += 1) {
+      const index = (acceptedAttempt + offset) % SESSION_ATTEMPTS.length;
+      const attempt = SESSION_ATTEMPTS[index];
+      const response = await fetch('https://api.openai.com/v1/realtime/client_secrets', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${key}`,
+          'Content-Type': 'application/json',
+          'OpenAI-Safety-Identifier': 'visual-intake',
+        },
+        body: JSON.stringify(
+          buildRealtimeClientSecret(req.body.mode, businessName, voice, model, {
+            resumeContext,
+            turnDetection: attempt.turnDetection,
+            transcription: attempt.transcription,
+          }),
+        ),
+        signal: AbortSignal.timeout(15000),
+      });
+      const text = await response.text();
+      if (!response.ok) {
+        lastError = redact(text, key).slice(0, 240);
+        // A 400 means OpenAI rejected this session shape. Try the next, more compatible one.
+        if (response.status === 400) {
+          console.warn(`OpenAI realtime session shape ${index} rejected: ${lastError}`);
+          continue;
+        }
+        console.error(`OpenAI realtime session failed (${response.status}): ${lastError}`);
+        res.status(502).json({ error: 'OpenAI did not open a live session. Check the key and model name.' });
+        return;
+      }
+      const data = JSON.parse(text) as { value?: string; expires_at?: number };
+      if (!data.value) {
+        res.status(502).json({ error: 'OpenAI returned no ephemeral session token.' });
+        return;
+      }
+      acceptedAttempt = index;
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        value: data.value,
+        expiresAt: data.expires_at ?? null,
+        model,
+        voice,
+        turnDetection: attempt.turnDetection.type,
+        transcription: attempt.transcription,
+        resumed: Boolean(resumeContext),
+      });
       return;
     }
-    const data = JSON.parse(text) as { value?: string; expires_at?: number };
-    if (!data.value) {
-      res.status(502).json({ error: 'OpenAI returned no ephemeral session token.' });
-      return;
-    }
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ value: data.value, expiresAt: data.expires_at ?? null, model, voice });
+    console.error(`OpenAI realtime session rejected every shape: ${lastError}`);
+    res.status(502).json({ error: 'OpenAI did not open a live session. Check the key and model name.' });
   } catch (error) {
     console.error(redact(error instanceof Error ? error.message : 'realtime session failed', key));
     res.status(502).json({ error: 'Could not reach OpenAI.' });

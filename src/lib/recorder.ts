@@ -11,7 +11,8 @@ export type RecorderHandle = {
   stop: () => Promise<Blob | null>;
 };
 
-export function startWalkthrough(video: HTMLVideoElement, stream: MediaStream): RecorderHandle | null {
+/** Records the camera plus one audio track: the mixed caller + assistant track when available, else the microphone. */
+export function startWalkthrough(video: HTMLVideoElement, stream: MediaStream, mixedAudio?: MediaStreamTrack | null): RecorderHandle | null {
   const mime = pickRecorderMime();
   if (!mime) return null;
   let recorded = stream;
@@ -31,10 +32,11 @@ export function startWalkthrough(video: HTMLVideoElement, stream: MediaStream): 
     };
     draw();
     recorded = canvas.captureStream(15);
-    const audio = stream.getAudioTracks()[0];
+    const audio = mixedAudio ?? stream.getAudioTracks()[0];
     if (audio) recorded.addTrack(audio);
   } catch {
-    recorded = stream;
+    const audio = mixedAudio ?? stream.getAudioTracks()[0];
+    recorded = new MediaStream([...stream.getVideoTracks(), ...(audio ? [audio] : [])]);
   }
 
   let recorder: MediaRecorder;
