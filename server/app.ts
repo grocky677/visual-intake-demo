@@ -26,6 +26,7 @@ import {
 import { structureBrief } from './structure';
 import { resolveAuth } from './auth';
 import { demoSlugForMode } from '../shared/tenant';
+import { recordingDecision } from '../shared/recordingConsent';
 import { emitTenantEvent } from './hooks';
 import { REALTIME_NANOS_PER_MINUTE, recordSpendNanos } from './spend';
 import { capReached, noteTestCall, tenantById, tenantBySlug, updateTenant } from './tenants';
@@ -401,8 +402,9 @@ app.post('/api/briefs', async (req, res) => {
       res.status(400).json({ error: 'Choose a trade.' });
       return;
     }
-    const choice = req.body?.consentChoice;
-    if (choice !== 'yes' && choice !== 'no') {
+    const choice = req.body?.consentChoice === 'yes' || req.body?.consentChoice === 'no' ? req.body.consentChoice : null;
+    const decision = recordingDecision(choice, Date.now());
+    if (!decision) {
       res.status(400).json({ error: 'Choose Yes or No for recording consent.' });
       return;
     }
@@ -469,8 +471,8 @@ app.post('/api/briefs', async (req, res) => {
       activity: freshActivity(createdAt),
       quote: null,
       safetyAlerts: [],
-      consentAt: createdAt,
-      recordingOptOut: choice === 'no',
+      consentAt: decision.consentAt,
+      recordingOptOut: decision.recordingOptOut,
       qualityScore: typeof req.body.qualityScore === 'number' ? req.body.qualityScore : captureQualityScore(req.body.mode, snapshots.map((shot) => shot.label)),
       latencyMs: typeof req.body.latencyMs === 'number' && Number.isFinite(req.body.latencyMs) ? Math.round(req.body.latencyMs) : null,
     }, tenant.id);
