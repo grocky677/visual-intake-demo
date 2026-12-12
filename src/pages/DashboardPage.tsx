@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { EmbedPanel, PricebookPanel, UsagePanel } from '../components/DeskPanels';
 import { getConfig, getCrmSummary, listBriefs, saveBusinessName, type CrmSummary } from '../api';
 import { JobWorkspace } from '../components/JobWorkspace';
 import { Shell } from '../components/Shell';
@@ -37,9 +38,26 @@ export function DashboardPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState('');
+  const [tab, setTab] = useState<'jobs' | 'pricebook' | 'embed' | 'usage'>('jobs');
+  const [slug, setSlug] = useState('noblezu-demo');
+  const [role, setRole] = useState('');
+  const navigate = useNavigate();
 
   useEffect(() => {
     document.title = 'Owner desk · Visual Intake';
+    void fetch('/api/auth/me').then(async (response) => {
+      if (!response.ok) {
+        navigate('/login');
+        return;
+      }
+      const body = (await response.json()) as { user?: { role?: string }; tenant?: { slug?: string; name?: string } };
+      setRole(body.user?.role || '');
+      if (body.tenant?.slug) setSlug(body.tenant.slug);
+      if (body.tenant?.name) {
+        setBusinessName(body.tenant.name);
+        setDraftName(body.tenant.name);
+      }
+    });
     void getConfig()
       .then((config) => {
         setBusinessName(config.businessName);
@@ -117,6 +135,18 @@ export function DashboardPage() {
           </div>
           <p className="fine">{loading ? 'Loading jobs…' : `${briefs.length} in this view`}</p>
         </header>
+        <div className="tabs" role="tablist">
+          {(['jobs', 'pricebook', 'embed', 'usage'] as const).map((id) => (
+            <button key={id} type="button" className="chip" aria-pressed={tab === id} onClick={() => setTab(id)}>
+              {id === 'jobs' ? 'Jobs' : id === 'pricebook' ? 'Pricebook' : id === 'embed' ? 'Embed kit' : 'Usage'}
+            </button>
+          ))}
+          {role === 'super_admin' && <Link className="btn btn-ghost" to="/admin">Add business</Link>}
+        </div>
+        {tab === 'pricebook' && <PricebookPanel />}
+        {tab === 'embed' && <EmbedPanel slug={slug} />}
+        {tab === 'usage' && <UsagePanel />}
+        <div hidden={tab !== 'jobs'}>
 
         {summary.spend.warn && (
           <p className="spend-warn" role="status">
@@ -202,7 +232,7 @@ export function DashboardPage() {
             {STAGES.map((stage) => {
               const cards = briefs.filter((brief) => brief.stage === stage);
               return (
-                <section key={stage} className={stage === 'pending_approval' ? 'column pending' : 'column'}>
+                <section key={stage} className={stage === 'pending_approval' ? 'column pending' : 'column'} data-testid={stage === 'pending_approval' ? 'approval-queue' : undefined}>
                   <h3>
                     {STAGE_LABEL[stage]} · {cards.length}
                   </h3>
@@ -299,6 +329,7 @@ export function DashboardPage() {
             );
           })}
         </section>
+        </div>
       </main>
       {selected && (
         <JobWorkspace

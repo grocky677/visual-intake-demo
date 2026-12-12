@@ -2,6 +2,7 @@ import { cleanBusinessName } from './clean';
 import { requiredShots } from './crm';
 import { GLOSSARY_TEXT, TRANSCRIPTION_PROMPT } from './glossary';
 import { intakeSummaryText, type Intake } from './intake';
+import { tradeFocus } from './templates';
 import type { Mode } from './types';
 
 /** The only live voice. A calm, warm male voice. There is no browser or demo voice on a live call. */
@@ -87,7 +88,7 @@ export function requiredShotLine(mode: Mode): string {
 
 export function systemInstruction(mode: Mode, businessName: string): string {
   const name = cleanBusinessName(businessName);
-  const focus = mode === 'hvac' ? HVAC_FOCUS : AUTO_FOCUS;
+  const focus = mode === 'hvac' ? HVAC_FOCUS : mode === 'auto-body' ? AUTO_FOCUS : tradeFocus(mode);
   const consent = 'Recording: this call is recorded to prepare the estimate. Say that in the greeting. If the customer already opted out of a saved recording, do not claim a recording is being stored.';
   return [persona(name), consent, PATIENCE, VISION, UNIVERSAL, focus, requiredShotLine(mode), GLOSSARY_TEXT, SAFETY, CLOSING].join('\n\n');
 }
@@ -197,7 +198,9 @@ export function greetingInstructions(mode: Mode, businessName: string, recording
   const first =
     mode === 'hvac'
       ? 'point the camera at the thermostat screen'
-      : 'start a slow walkaround from the front driver-side corner of the car';
+      : mode === 'auto-body'
+        ? 'start a slow walkaround from the front driver-side corner of the car'
+        : 'point the camera at the problem and hold still';
   const notice = recordingOptOut
     ? 'Say that they chose not to save a recording, and you will only keep the photos they take.'
     : 'Say clearly that this call is recorded to prepare their estimate.';
@@ -220,7 +223,10 @@ export function kickoffText(mode: Mode): string {
   if (mode === 'hvac') {
     return 'The homeowner just joined the live visual call. Greet them in one or two short sentences and ask them to show the thermostat screen. Do not quote a price.';
   }
-  return 'The customer just joined the live visual call. Greet them in one or two short sentences and ask them to start a well-lit walkaround at the front driver-side corner. Do not promise a binding quote.';
+  if (mode === 'auto-body') {
+    return 'The customer just joined the live visual call. Greet them in one or two short sentences and ask them to start a well-lit walkaround at the front driver-side corner. Do not promise a binding quote.';
+  }
+  return 'The customer just joined the live visual call. Greet them in one or two short sentences and ask them to point the camera at the problem. Do not quote a price or give repair steps.';
 }
 
 export function liveSetupMessage(mode: Mode, businessName: string, model: string) {

@@ -16,4 +16,5 @@ export type PublicQuote = {
   slots: BookingSlot[];
   scheduledAt: number | null;
   catalogVersion: string;
+  disclaimer?: string;
 };

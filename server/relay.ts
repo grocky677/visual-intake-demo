@@ -2,7 +2,7 @@ import type { IncomingMessage } from 'node:http';
 import { WebSocket } from 'ws';
 import { kickoffText, liveSetupMessage } from '../shared/prompts';
 import type { RelayServerMessage } from '../shared/live';
-import { isMode } from '../shared/types';
+import { isMode, type Mode } from '../shared/types';
 import { cleanBusinessName } from '../shared/clean';
 import { redact } from './redact';
 
@@ -63,7 +63,7 @@ export function attachRelay(browser: WebSocket, options: RelayOptions): void {
     gemini.send(JSON.stringify(payload));
   }
 
-  function flush(mode: 'hvac' | 'auto-body'): void {
+  function flush(mode: Mode): void {
     if (!gemini || gemini.readyState !== WebSocket.OPEN) return;
     ready = true;
     gemini.send(JSON.stringify({ realtimeInput: { text: kickoffText(mode) } }));
@@ -77,7 +77,7 @@ export function attachRelay(browser: WebSocket, options: RelayOptions): void {
     }
   }
 
-  function openGemini(mode: 'hvac' | 'auto-body', businessName: string): void {
+  function openGemini(mode: Mode, businessName: string): void {
     const url = `${LIVE_URL}?key=${encodeURIComponent(apiKey)}`;
     gemini = new WebSocket(url);
     gemini.on('open', () => {

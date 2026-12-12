@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { AddressInfo } from 'node:net';
 import { priceQuote, rateCardFor } from '../shared/pricing';
+import { DEMO_OWNER_EMAIL, DEMO_OWNER_PASSWORD } from './auth';
 import type { VisualBrief } from '../shared/types';
 
 test('crm endpoints filter, approve, edit, and enforce the daily OpenAI cap', async () => {
@@ -65,16 +66,24 @@ test('crm endpoints filter, approve, edit, and enforce the daily OpenAI cap', as
     return realFetch(input, init);
   };
 
+  let cookie = '';
   async function json<T>(url: string, init?: RequestInit): Promise<{ status: number; body: T }> {
     const response = await fetch(url, {
       ...init,
-      headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...(init?.headers || {}) },
+      headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}), ...(init?.headers || {}) },
     });
     const text = await response.text();
     return { status: response.status, body: text ? (JSON.parse(text) as T) : (undefined as T) };
   }
 
   try {
+    const login = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: DEMO_OWNER_EMAIL, password: DEMO_OWNER_PASSWORD }),
+    });
+    cookie = (login.headers.get('set-cookie') || '').split(';')[0];
+    assert.equal(login.status, 200);
     const listed = await json<VisualBrief[]>(`${base}/api/briefs`);
     assert.equal(listed.status, 200);
     assert.equal(listed.body.length, 3);
@@ -125,6 +134,7 @@ test('crm endpoints filter, approve, edit, and enforce the daily OpenAI cap', as
         practice: true,
         customerName: 'Sam Ortiz',
         customerPhone: '716-555-0100',
+        consentChoice: 'yes',
         transcript: [{ role: 'user', text: 'No heat. Burnt smell. Blown 3 amp fuse and scorch on the board. Thermostat was replaced.', at: 1 }],
         snapshots: [],
       }),

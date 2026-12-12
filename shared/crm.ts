@@ -94,6 +94,8 @@ export type JobQuote = {
   catalogVersion?: string;
   mathAudit?: QuoteMathAudit;
   evidence?: LineEvidence[];
+  /** True when the high total is above the tenant's own max_quote_cents. */
+  overMax?: boolean;
 };
 
 export function isStage(value: unknown): value is CrmStage {
@@ -156,8 +158,34 @@ export const AUTO_SHOTS: MissedShot[] = [
   { label: 'VIN on the door jamb', pattern: /vin|jamb/i },
 ];
 
+const TRADE_SHOTS: Partial<Record<Mode, MissedShot[]>> = {
+  plumbing: [
+    { label: 'Wide shot of the fixture', pattern: /wide|fixture|sink|toilet|under/i },
+    { label: 'Close-up of the leak or issue', pattern: /close|leak|drip|issue|damage/i },
+    { label: 'Shutoff valve', pattern: /shut|valve/i },
+    { label: 'Brand or model sticker', pattern: /brand|model|sticker|label/i },
+  ],
+  roofing: [
+    { label: 'Ground-level roof overview', pattern: /wide|overview|roof/i },
+    { label: 'Close-up of the damage', pattern: /close|damage|shingle|missing/i },
+    { label: 'Interior stain if any', pattern: /interior|stain|ceiling/i },
+  ],
+  electrical: [
+    { label: 'Wide shot of the area', pattern: /wide|panel|room|area/i },
+    { label: 'The device or outlet', pattern: /outlet|switch|device|fixture/i },
+    { label: 'Breaker label if it is safe to photograph the door', pattern: /breaker|panel|label/i },
+  ],
+  'appliance-repair': [
+    { label: 'The appliance', pattern: /wide|appliance|washer|dryer|range|fridge|refrigerator/i },
+    { label: 'Model sticker', pattern: /model|sticker|serial|label/i },
+    { label: 'The error or the problem area', pattern: /error|close|damage|issue/i },
+  ],
+};
+
 export function requiredShots(mode: Mode): MissedShot[] {
-  return mode === 'hvac' ? HVAC_SHOTS : AUTO_SHOTS;
+  if (mode === 'hvac') return HVAC_SHOTS;
+  if (mode === 'auto-body') return AUTO_SHOTS;
+  return TRADE_SHOTS[mode] ?? HVAC_SHOTS;
 }
 
 export function missedShotLabels(mode: Mode, labels: string[]): string[] {

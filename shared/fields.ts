@@ -22,8 +22,16 @@ export const AUTO_FIELDS = [
   ['interiorNotes', 'Interior'],
 ] as const;
 
+const GENERIC_FIELDS = [
+  ['equipmentType', 'Equipment'],
+  ['issueType', 'Issue'],
+  ['symptoms', 'What they reported'],
+] as const;
+
 export function fieldList(mode: Mode): readonly (readonly [string, string])[] {
-  return mode === 'hvac' ? HVAC_FIELDS : AUTO_FIELDS;
+  if (mode === 'hvac') return HVAC_FIELDS;
+  if (mode === 'auto-body') return AUTO_FIELDS;
+  return GENERIC_FIELDS;
 }
 
 export function fieldKeys(mode: Mode): string[] {

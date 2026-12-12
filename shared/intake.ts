@@ -46,6 +46,42 @@ export const INTAKE: Record<Mode, IntakeConfig> = {
       { id: 'payment', label: 'Paying with', kind: 'choice', options: ['Insurance', 'Out of pocket', 'Not sure yet'], required: true },
     ],
   },
+  plumbing: {
+    problemLabel: "What's leaking, clogged, or not working?",
+    problemPlaceholder: 'For example: kitchen sink leaks under the cabinet',
+    durationOptions: DURATION_OPTIONS,
+    fields: [
+      { id: 'fixture', label: 'What fixture', kind: 'choice', options: ['Sink', 'Toilet', 'Tub or shower', 'Water heater', 'Not sure'], required: true },
+      { id: 'water', label: 'Is the water shut off?', kind: 'choice', options: ['Yes', 'No', 'Not sure'], required: true },
+    ],
+  },
+  roofing: {
+    problemLabel: 'What do you see from the ground?',
+    problemPlaceholder: 'For example: missing shingles after the storm, stain on the ceiling',
+    durationOptions: DURATION_OPTIONS,
+    fields: [
+      { id: 'symptom', label: 'What is happening', kind: 'choice', options: ['Active leak', 'Missing shingles', 'Interior stain', 'Not sure'], required: true },
+      { id: 'age', label: 'About how old is the roof', kind: 'text', placeholder: 'For example: about 15 years' },
+    ],
+  },
+  electrical: {
+    problemLabel: "What's not working, from a safe distance?",
+    problemPlaceholder: 'For example: two outlets in the kitchen are dead',
+    durationOptions: DURATION_OPTIONS,
+    fields: [
+      { id: 'device', label: 'What is affected', kind: 'choice', options: ['Outlet', 'Switch', 'Light', 'Breaker', 'Not sure'], required: true },
+      { id: 'burning', label: 'Any burning smell or sparks right now?', kind: 'choice', options: ['No', 'Yes — I left the area', 'Not sure'], required: true },
+    ],
+  },
+  'appliance-repair': {
+    problemLabel: 'What is the appliance doing?',
+    problemPlaceholder: 'For example: dryer tumbles but does not heat',
+    durationOptions: DURATION_OPTIONS,
+    fields: [
+      { id: 'appliance', label: 'Appliance', kind: 'choice', options: ['Washer', 'Dryer', 'Range', 'Refrigerator', 'Dishwasher', 'Other'], required: true },
+      { id: 'brand', label: 'Brand and model if you can see it', kind: 'text', placeholder: 'For example: Whirlpool, model on the door frame' },
+    ],
+  },
 };
 
 function clean(value: unknown, max: number): string {

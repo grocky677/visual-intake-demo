@@ -1,4 +1,5 @@
 import { logError } from './log';
+import { deliverWebhookJob } from './hooks';
 import { dueQuoteJobs, markQuoteJob } from './store';
 
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -28,14 +29,15 @@ export async function processQuoteQueue(now = Date.now()): Promise<number> {
     let ok = false;
     let error = '';
     try {
-      ok = await retryOpenAiQuote(job.briefId);
+      if (job.kind === 'webhook') ok = await deliverWebhookJob(job.tenantId, job.payload);
+      else ok = await retryOpenAiQuote(job.briefId, job.tenantId);
     } catch (err) {
       error = err instanceof Error ? err.message : 'retry failed';
     }
     const attempts = job.attempts + 1;
-    if (ok) await markQuoteJob(job.id, 'done', attempts, '', now);
-    else if (attempts >= 4) await markQuoteJob(job.id, 'failed', attempts, error || 'retry failed', now);
-    else await markQuoteJob(job.id, 'pending', attempts, error || 'retry', now + Math.min(300_000, 10_000 * 2 ** attempts));
+    if (ok) await markQuoteJob(job.id, 'done', attempts, '', now, job.tenantId);
+    else if (attempts >= 4) await markQuoteJob(job.id, 'failed', attempts, error || 'retry failed', now, job.tenantId);
+    else await markQuoteJob(job.id, 'pending', attempts, error || 'retry', now + Math.min(300_000, 10_000 * 2 ** attempts), job.tenantId);
     done += 1;
   }
   return done;

@@ -84,6 +84,10 @@ export function parseByteRange(header: string | undefined, size: number): ByteRa
   return { start, end };
 }
 
+export function sendBytes(req: Request, res: Response, data: Buffer, mime: string): void {
+  sendBuffer(req, res, data, mime);
+}
+
 function sendBuffer(req: Request, res: Response, data: Buffer, mime: string): void {
   const size = data.length;
   const range = parseByteRange(typeof req.headers.range === 'string' ? req.headers.range : undefined, size);

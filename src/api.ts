@@ -114,7 +114,7 @@ export function deleteBrief(id: string): Promise<void> {
 const PART_BYTES = 1_500_000;
 
 /** Sends the walkthrough in small slices so a weak connection only has to resend one slice, not the whole video. */
-export async function uploadRecording(id: string, blob: Blob): Promise<void> {
+export async function uploadRecording(id: string, blob: Blob, intakeToken = '', slug = ''): Promise<void> {
   const total = Math.max(1, Math.ceil(blob.size / PART_BYTES));
   const mime = blob.type || 'video/webm';
   for (let index = 0; index < total; index += 1) {
@@ -126,9 +126,9 @@ export async function uploadRecording(id: string, blob: Blob): Promise<void> {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 30_000);
       try {
-        const response = await fetch(`/api/briefs/${id}/recording/part?index=${index}&total=${total}&mime=${encodeURIComponent(mime)}`, {
+        const response = await fetch(`/api/briefs/${id}/recording/part?index=${index}&total=${total}&mime=${encodeURIComponent(mime)}${slug ? `&slug=${encodeURIComponent(slug)}` : ''}`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/octet-stream' },
+          headers: { 'Content-Type': 'application/octet-stream', ...(intakeToken ? { 'X-Intake-Token': intakeToken } : {}) },
           body: part,
           signal: controller.signal,
         });

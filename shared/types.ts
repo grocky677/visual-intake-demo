@@ -1,6 +1,6 @@
 import type { ActivityEvent, CrmStage, JobQuote } from './crm';
 import type { Intake } from './intake';
-export type Mode = 'hvac' | 'auto-body';
+export type Mode = 'hvac' | 'auto-body' | 'plumbing' | 'roofing' | 'electrical' | 'appliance-repair';
 export type Urgency = 'emergency' | 'urgent' | 'standard';
 export type BriefStatus = 'new' | 'reviewed' | 'quoted' | 'booked';
 export type BriefSource = 'practice' | 'live' | 'sample';
@@ -49,10 +49,14 @@ export type VisualBrief = {
   quote: JobQuote | null;
   safetyAlerts: string[];
   consentAt?: number | null;
+  consentVersion?: number | null;
   recordingOptOut?: boolean;
   shareToken?: string;
   qualityScore?: number | null;
   latencyMs?: number | null;
+  tenantId?: string;
+  /** Returned once, when the brief is created, so the caller can upload the recording. */
+  intakeToken?: string;
 };
 
 export type CreateBriefInput = {
@@ -66,6 +70,8 @@ export type CreateBriefInput = {
   intake?: Intake;
   consentAt?: number | null;
   recordingOptOut?: boolean;
+  consentChoice?: 'yes' | 'no';
+  tenantSlug?: string;
   qualityScore?: number | null;
   latencyMs?: number | null;
 };
@@ -94,8 +100,10 @@ export const STATUS_LABEL: Record<BriefStatus, string> = {
 
 export const STATUSES: BriefStatus[] = ['new', 'reviewed', 'quoted', 'booked'];
 
+const MODE_SET = new Set<string>(['hvac', 'auto-body', 'plumbing', 'roofing', 'electrical', 'appliance-repair']);
+
 export function isMode(value: unknown): value is Mode {
-  return value === 'hvac' || value === 'auto-body';
+  return typeof value === 'string' && MODE_SET.has(value);
 }
 
 export function isUrgency(value: unknown): value is Urgency {
