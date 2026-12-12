@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Request, Response } from 'express';
+import { isSealed, openSealed, seal } from './crypto';
 
 function recordingsDir(): string {
   const root = process.env.DATA_DIR || path.join(process.cwd(), 'data');
@@ -35,7 +36,7 @@ export function saveRecording(id: string, body: Buffer, mime: string): { mime: s
   fs.mkdirSync(dir, { recursive: true });
   const target = path.join(dir, `${id}.${ext}`);
   const other = path.join(dir, `${id}.${ext === 'mp4' ? 'webm' : 'mp4'}`);
-  fs.writeFileSync(target, body);
+  fs.writeFileSync(target, seal(body));
   if (fs.existsSync(other)) fs.rmSync(other);
   return { mime: ext === 'mp4' ? 'video/mp4' : 'video/webm' };
 }
@@ -83,8 +84,37 @@ export function parseByteRange(header: string | undefined, size: number): ByteRa
   return { start, end };
 }
 
+function sendBuffer(req: Request, res: Response, data: Buffer, mime: string): void {
+  const size = data.length;
+  const range = parseByteRange(typeof req.headers.range === 'string' ? req.headers.range : undefined, size);
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  if (range === 'unsatisfiable') {
+    res.status(416).setHeader('Content-Range', `bytes */${size}`).end();
+    return;
+  }
+  const start = range ? range.start : 0;
+  const end = range ? range.end : size - 1;
+  if (range) res.status(206).setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
+  res.setHeader('Content-Length', String(end - start + 1));
+  res.end(data.subarray(start, end + 1));
+}
+
 export function sendRecording(req: Request, res: Response, file: string, mime: string): void {
-  const size = fs.statSync(file).size;
+  const raw = fs.readFileSync(file);
+  if (isSealed(raw)) {
+    let data: Buffer;
+    try {
+      data = openSealed(raw);
+    } catch {
+      res.status(500).json({ error: 'The recording could not be opened.' });
+      return;
+    }
+    sendBuffer(req, res, data, mime);
+    return;
+  }
+  const size = raw.length;
   const range = parseByteRange(typeof req.headers.range === 'string' ? req.headers.range : undefined, size);
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Content-Type', mime);

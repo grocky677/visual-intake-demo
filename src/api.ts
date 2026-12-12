@@ -1,5 +1,6 @@
 import type { CrmStage } from '../shared/crm';
 import type { QuoteLineInput } from '../shared/pricing';
+import type { PublicQuote } from '../shared/publicQuote';
 import type { AppConfig, BriefStatus, CreateBriefInput, Mode, Urgency, VisualBrief } from '../shared/types';
 
 export type CrmSummary = {
@@ -151,4 +152,19 @@ export async function uploadRecording(id: string, blob: Blob): Promise<void> {
     }
     if (!sent) throw new Error(lastError);
   }
+}
+
+export function getPublicQuote(token: string): Promise<PublicQuote> {
+  return request<PublicQuote>(`/api/public/quotes/${encodeURIComponent(token)}`);
+}
+
+export function bookQuote(token: string, slotStart: number): Promise<PublicQuote> {
+  return request<PublicQuote>(`/api/public/quotes/${encodeURIComponent(token)}/book`, {
+    method: 'POST',
+    body: JSON.stringify({ slotStart }),
+  });
+}
+
+export function sendQuote(id: string): Promise<{ brief: VisualBrief; url: string; delivery: { webhook: string; sms: string; email: string } }> {
+  return request(`/api/briefs/${id}/send`, { method: 'POST', body: '{}' });
 }

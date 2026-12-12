@@ -28,6 +28,8 @@ export type Transport = 'webrtc' | 'websocket';
 type CaptionHandler = (role: 'assistant' | 'user', text: string, finished: boolean) => void;
 
 export type RealtimeCall = {
+  nudge: (text: string) => void;
+  roll: () => void;
   close: () => void;
   setMuted: (muted: boolean) => void;
   enableSound: () => void;
@@ -59,6 +61,7 @@ export type RealtimeOptions = {
   log?: (message: string) => void;
   /** Skip WebRTC and use the WebSocket transport from the start. */
   forceWebSocket?: boolean;
+  recordingOptOut?: boolean;
 };
 
 /** Mic level that counts as the caller speaking while the assistant is audible. */
@@ -217,7 +220,7 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
     failures = 0;
     setStatus('live');
     sendFrame(true);
-    const instructions = greeted ? resumeGreetingInstructions() : greetingInstructions(options.mode, options.businessName);
+    const instructions = greeted ? resumeGreetingInstructions() : greetingInstructions(options.mode, options.businessName, Boolean(options.recordingOptOut));
     greeted = true;
     send(current, { type: 'response.create', response: { instructions } });
     window.clearInterval(frameTimer);
@@ -719,6 +722,18 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
   void connect();
 
   return {
+    nudge: (text: string) => {
+      const note = text.replace(/\s+/g, ' ').trim().slice(0, 400);
+      if (!note || !link?.started) return;
+      send(link, { type: 'response.create', response: { instructions: note } });
+    },
+    roll: () => {
+      if (closed || !greeted) return;
+      log('session rollover');
+      dropLink();
+      connecting = false;
+      scheduleRetry(true);
+    },
     enableSound: () => {
       if (ctx && ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
       tryPlay();

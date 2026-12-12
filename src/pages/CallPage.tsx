@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { getConfig } from '../api';
 import { SettingsModal } from '../components/SettingsModal';
 import { Shell } from '../components/Shell';
@@ -13,6 +13,8 @@ import { DEFAULT_BUSINESS_NAME } from '../../shared/clean';
 import { MODES } from '../../shared/modes';
 import { resolveCedarProvider } from '../../shared/provider';
 import { INTAKE, missingIntake, type Intake } from '../../shared/intake';
+import { requiredShots } from '../../shared/crm';
+import { frameCoach } from '../../shared/frameQuality';
 import { URGENCY_LABEL, isMode } from '../../shared/types';
 
 export function CallPage() {
@@ -35,6 +37,11 @@ export function CallPage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [entryError, setEntryError] = useState('');
   const [captions, setCaptions] = useState(false);
+  const [consent, setConsent] = useState(false);
+  const [optOut, setOptOut] = useState(false);
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const location = useLocation();
+  const embed = location.pathname.startsWith('/embed/');
 
   useEffect(() => {
     if (!info) return;
@@ -57,9 +64,13 @@ export function CallPage() {
   function onStart() {
     const intake: Intake = { problem: problem.trim(), duration, extras };
     const missing = missingIntake(activeMode, intake);
-    if (missing.length) {
+    if (missing.length || !consent) {
       setFormTried(true);
-      setEntryError('Please fill in ' + missing.join(', ') + ' before starting the call.');
+      setEntryError(
+        !consent
+          ? 'Please confirm you understand this call may be recorded before starting.'
+          : 'Please fill in ' + missing.join(', ') + ' before starting the call.',
+      );
       return;
     }
     // Everything that unlocks sound has to happen here, inside the tap and before any await.
@@ -85,6 +96,8 @@ export function CallPage() {
       audioEl,
       mixer,
       intake,
+      consentAt: Date.now(),
+      recordingOptOut: optOut,
     });
   }
 
@@ -126,6 +139,27 @@ export function CallPage() {
           </button>
         )}
         <p className="sr-only" aria-live="polite">{session.assistantCaption}</p>
+        <ol className="shot-check" data-testid="required-shots">
+          {requiredShots(activeMode).map((shot) => {
+            const done = !session.missingShots.includes(shot.label);
+            return (
+              <li key={shot.label} className={done ? 'done' : ''}>
+                {done ? '✓' : '○'} {shot.label}
+              </li>
+            );
+          })}
+        </ol>
+        {session.frameHint !== 'ok' && (
+          <p className="quality-hint" role="status" data-testid="quality-hint">
+            {frameCoach(session.frameHint)}
+          </p>
+        )}
+        {confirmEnd && session.missingShots.length > 0 && (
+          <p className="quality-hint" role="status">
+            Still need: {session.missingShots.join(', ')}. End anyway if you cannot take them.
+          </p>
+        )}
+        {session.degraded && <p className="safety-banner calm">Live voice dropped. The camera is still on. Photos and notes will save when you end the call.</p>}
         {session.safety && <p className="safety-banner">{session.safety}</p>}
         {session.micBlocked && <p className="safety-banner calm">Microphone is blocked. The camera still records the walkthrough.</p>}
         {(session.liveStatus === 'reconnecting' || session.liveStatus === 'offline') && (
@@ -158,6 +192,16 @@ export function CallPage() {
           >
             {session.muted ? <MicOffIcon /> : <MicIcon />}
           </button>
+          <button
+            type="button"
+            className={session.torchOn ? 'ft torch on' : 'ft torch'}
+            data-testid="torch"
+            aria-pressed={session.torchOn}
+            aria-label={session.torchOn ? 'Turn flashlight off' : 'Turn flashlight on'}
+            onClick={() => void session.toggleTorch()}
+          >
+            <TorchIcon />
+          </button>
           <button type="button" className="ft capture" data-testid="capture" aria-label="Take a photo" onClick={session.capture}>
             <ShutterIcon />
             <span className="capture-label">Photo</span>
@@ -168,7 +212,14 @@ export function CallPage() {
             data-testid="end-call"
             aria-label="End call and generate brief"
             disabled={session.phase === 'ending'}
-            onClick={() => void session.endCall()}
+            onClick={() => {
+              if (session.missingShots.length && !confirmEnd) {
+                setConfirmEnd(true);
+                session.nudgeMissing();
+                return;
+              }
+              void session.endCall();
+            }}
           >
             <EndIcon />
           </button>
@@ -223,12 +274,14 @@ export function CallPage() {
   return (
     <Shell
       action={
-        <button type="button" className="text-btn" onClick={() => setSettingsOpen(true)}>
-          Settings
-        </button>
+        embed ? undefined : (
+          <button type="button" className="text-btn" onClick={() => setSettingsOpen(true)}>
+            Settings
+          </button>
+        )
       }
     >
-      <main className="page">
+      <main className={embed ? 'page embed' : 'page'}>
         <section className="entry-card">
           <Link className="back" to="/">All modes</Link>
           <p className="kicker">{info.label}</p>
@@ -312,6 +365,18 @@ export function CallPage() {
                 ),
               )}
             </div>
+            <div className={`consent-banner${formTried && !consent ? ' invalid' : ''}`} data-testid="consent-banner">
+              <strong>This call is recorded to prepare your estimate.</strong>
+              <p>We announce recording on every call. You can continue without a saved recording and still take photos.</p>
+              <label>
+                <input data-testid="consent-check" type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+                I understand this call may be recorded to prepare my estimate. <em>required</em>
+              </label>
+              <label>
+                <input data-testid="consent-opt-out" type="checkbox" checked={optOut} onChange={(event) => setOptOut(event.target.checked)} />
+                Continue without saving a recording
+              </label>
+            </div>
             <p className="fine">Live voice assistant (calm male voice). The server key stays off the page.</p>
             {(entryError || session.error) && <p className="error-banner">{entryError || session.error}</p>}
             <button type="submit" className="btn btn-primary big" data-testid="start-call" disabled={session.phase === 'starting'}>
@@ -330,6 +395,14 @@ export function CallPage() {
         realtimeModel={realtimeModel}
       />
     </Shell>
+  );
+}
+
+function TorchIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M9 3h6l-1 5h3L10 21l1.2-7H8L9 3Z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+    </svg>
   );
 }
 

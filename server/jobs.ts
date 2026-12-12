@@ -1,11 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { cleanPersonName } from '../shared/clean';
 import { isStage, STAGE_LABEL, type ActivityEvent, type CrmStage, type JobQuote } from '../shared/crm';
-import { priceQuote, rateCardFor, type LineKind, type QuoteLineInput } from '../shared/pricing';
+import { groundLines } from '../shared/evidence';
+import { CATALOG_VERSION, mathAudit, priceQuote, rateCardFor, type LineKind, type QuoteLineInput } from '../shared/pricing';
+import type { PublicQuote } from '../shared/publicQuote';
+import { bookingSlots, slotAllowed } from '../shared/slots';
 import type { BriefStatus, VisualBrief } from '../shared/types';
 import { analyzeJob } from './analyze';
-import { spendView, type SpendView } from './spend';
-import { getBrief, getBusinessName, listBriefs, writeJob } from './store';
+import { deliverQuote } from './notify';
+import { quotingBudgetOpen, spendView, type SpendView } from './spend';
+import { enqueueQuoteJob, getBrief, getBriefByToken, getBusinessName, listBriefs, recordAudit, recordQuoteAudit, writeJob } from './store';
+import { preApprovalNotes } from './validate';
 
 const LEGACY: Record<CrmStage, BriefStatus> = {
   new_call: 'new',
@@ -29,17 +34,37 @@ function withEvent(brief: VisualBrief, event: Omit<ActivityEvent, 'id'>): Activi
   return [...brief.activity, { ...event, id: randomUUID() }];
 }
 
+async function rememberQuote(id: string, event: string, quote: JobQuote): Promise<void> {
+  await recordQuoteAudit({
+    briefId: id,
+    event,
+    catalogVersion: quote.catalogVersion || quote.mathAudit?.catalogVersion || CATALOG_VERSION,
+    inputs: quote.mathAudit?.lines ?? quote.lines,
+    outputs: {
+      grandLowCents: quote.priced.grandLowCents,
+      grandHighCents: quote.priced.grandHighCents,
+      taxLowCents: quote.priced.taxLowCents,
+      taxHighCents: quote.priced.taxHighCents,
+      subtotalLowCents: quote.priced.subtotalLowCents,
+      subtotalHighCents: quote.priced.subtotalHighCents,
+      approvedAt: quote.approvedAt,
+      approverName: quote.approverName,
+    },
+  });
+}
+
 export async function ensureQuote(id: string, force = false): Promise<VisualBrief | null> {
-  const brief = getBrief(id);
+  const brief = await getBrief(id);
   if (!brief) return null;
   if (brief.quote && !force) return brief;
-  const analysis = await analyzeJob(brief, getBusinessName());
+  const analysis = await analyzeJob(brief, await getBusinessName());
   const card = rateCardFor(brief.mode);
   const now = Date.now();
   const priced = priceQuote(analysis.lines, card, {
     taxRateBps: analysis.taxRateBps,
     creditDiagnosticFee: analysis.creditDiagnosticFee,
   });
+  const audit = mathAudit(priced, now);
   const quote: JobQuote = {
     id: brief.quote?.id || randomUUID(),
     createdAt: brief.quote?.createdAt || now,
@@ -57,17 +82,39 @@ export async function ensureQuote(id: string, force = false): Promise<VisualBrie
     customer: analysis.customer,
     lines: priced.lines,
     priced,
+    catalogVersion: CATALOG_VERSION,
+    mathAudit: audit,
+    evidence: groundLines(brief, priced.lines.map((line) => line.code)),
   };
+  const qa = preApprovalNotes(brief, quote);
   const message =
     analysis.source === 'openai'
       ? `Estimate drafted with ${analysis.model}. Waiting on boss approval. Totals were calculated in the pricing engine.`
       : 'Estimate drafted from the trade rate card. Waiting on boss approval.';
-  return writeJob(id, {
+  const activity = withEvent(brief, { at: now, actor: 'Quoting', kind: 'quote', message });
+  if (qa.length) {
+    activity.push({ id: randomUUID(), at: now, actor: 'QA', kind: 'note', message: qa.join(' ') });
+  }
+  const saved = await writeJob(id, {
     quote,
     stage: 'pending_approval',
     status: LEGACY.pending_approval,
-    activity: withEvent(brief, { at: now, actor: 'Quoting', kind: 'quote', message }),
+    activity,
   });
+  if (saved) await rememberQuote(id, 'draft', quote);
+  if (analysis.source !== 'openai' && process.env.OPENAI_API_KEY?.trim() && (await quotingBudgetOpen())) {
+    await enqueueQuoteJob(id, 'deterministic fallback queued for retry');
+    await recordAudit({ briefId: id, kind: 'quote_retry', message: 'Queued a quoting retry after the deterministic fallback.' });
+  }
+  return saved;
+}
+
+export async function retryOpenAiQuote(id: string): Promise<boolean> {
+  const brief = await getBrief(id);
+  if (!brief?.quote) return false;
+  if (brief.quote.source === 'openai' || brief.quote.approvalStatus === 'approved') return true;
+  const next = await ensureQuote(id, true);
+  return next?.quote?.source === 'openai';
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -107,8 +154,8 @@ function parseLines(value: unknown): QuoteLineInput[] | null {
 
 export type JobResult = { ok: true; brief: VisualBrief } | { ok: false; status: number; error: string };
 
-export function editEstimate(id: string, body: unknown): JobResult {
-  const brief = getBrief(id);
+export async function editEstimate(id: string, body: unknown): Promise<JobResult> {
+  const brief = await getBrief(id);
   if (!brief?.quote) return { ok: false, status: 409, error: 'Generate an estimate before editing it.' };
   const record = asRecord(body);
   const lines = parseLines(record?.lineItems);
@@ -116,8 +163,8 @@ export function editEstimate(id: string, body: unknown): JobResult {
   const card = rateCardFor(brief.mode);
   const taxRateBps = typeof record?.taxRateBps === 'number' ? record.taxRateBps : brief.quote.taxRateBps;
   const creditDiagnosticFee = typeof record?.creditDiagnosticFee === 'boolean' ? record.creditDiagnosticFee : brief.quote.creditDiagnosticFee;
-  const priced = priceQuote(lines, card, { taxRateBps, creditDiagnosticFee });
   const now = Date.now();
+  const priced = priceQuote(lines, card, { taxRateBps, creditDiagnosticFee });
   const quote: JobQuote = {
     ...brief.quote,
     lines: priced.lines,
@@ -130,8 +177,11 @@ export function editEstimate(id: string, body: unknown): JobResult {
     rejectedAt: null,
     rejectionReason: brief.quote.approvalStatus === 'rejected' ? brief.quote.rejectionReason : '',
     updatedAt: now,
+    catalogVersion: CATALOG_VERSION,
+    mathAudit: mathAudit(priced, now),
+    evidence: groundLines(brief, priced.lines.map((line) => line.code)),
   };
-  const saved = writeJob(id, {
+  const saved = await writeJob(id, {
     quote,
     stage: 'pending_approval',
     status: LEGACY.pending_approval,
@@ -143,11 +193,12 @@ export function editEstimate(id: string, body: unknown): JobResult {
     }),
   });
   if (!saved) return { ok: false, status: 404, error: 'Brief not found.' };
+  await rememberQuote(id, 'edit', quote);
   return { ok: true, brief: saved };
 }
 
-export function decideApproval(id: string, body: unknown): JobResult {
-  const brief = getBrief(id);
+export async function decideApproval(id: string, body: unknown): Promise<JobResult> {
+  const brief = await getBrief(id);
   if (!brief?.quote) return { ok: false, status: 409, error: 'There is no estimate to approve.' };
   const record = asRecord(body);
   const action = record?.action;
@@ -164,13 +215,15 @@ export function decideApproval(id: string, body: unknown): JobResult {
       rejectionReason: '',
       updatedAt: now,
     };
-    const saved = writeJob(id, {
+    const saved = await writeJob(id, {
       quote,
       stage: 'estimate_approved',
       status: LEGACY.estimate_approved,
       activity: withEvent(brief, { at: now, actor: approverName, kind: 'approved', message: `Estimate approved by ${approverName}.` }),
     });
     if (!saved) return { ok: false, status: 404, error: 'Brief not found.' };
+    await rememberQuote(id, 'approved', quote);
+    await recordAudit({ briefId: id, kind: 'approved', message: `Approved by ${approverName}.`, data: { at: now } });
     return { ok: true, brief: saved };
   }
   if (action === 'reject') {
@@ -184,20 +237,21 @@ export function decideApproval(id: string, body: unknown): JobResult {
       rejectionReason: reason,
       updatedAt: now,
     };
-    const saved = writeJob(id, {
+    const saved = await writeJob(id, {
       quote,
       stage: 'estimating',
       status: LEGACY.estimating,
       activity: withEvent(brief, { at: now, actor: approverName, kind: 'rejected', message: `Revision requested by ${approverName}: ${reason}` }),
     });
     if (!saved) return { ok: false, status: 404, error: 'Brief not found.' };
+    await rememberQuote(id, 'rejected', quote);
     return { ok: true, brief: saved };
   }
   return { ok: false, status: 400, error: 'Choose approve or reject.' };
 }
 
-export function updateCrm(id: string, body: unknown): JobResult {
-  const brief = getBrief(id);
+export async function updateCrm(id: string, body: unknown): Promise<JobResult> {
+  const brief = await getBrief(id);
   if (!brief) return { ok: false, status: 404, error: 'Brief not found.' };
   const record = asRecord(body);
   if (!record) return { ok: false, status: 400, error: 'Missing job details.' };
@@ -230,23 +284,96 @@ export function updateCrm(id: string, body: unknown): JobResult {
     activity = withEvent({ ...brief, activity }, { at: now, actor: 'Lead tech', kind: 'note', message: 'Internal notes updated.' });
   }
   patch.activity = activity;
-  const saved = writeJob(id, patch);
+  const saved = await writeJob(id, patch);
   if (!saved) return { ok: false, status: 404, error: 'Brief not found.' };
   return { ok: true, brief: saved };
 }
 
-export function addNote(id: string, body: unknown): JobResult {
-  const brief = getBrief(id);
+export async function addNote(id: string, body: unknown): Promise<JobResult> {
+  const brief = await getBrief(id);
   if (!brief) return { ok: false, status: 404, error: 'Brief not found.' };
   const record = asRecord(body);
   const text = typeof record?.text === 'string' ? record.text.replace(/\s+/g, ' ').trim().slice(0, 500) : '';
   if (!text) return { ok: false, status: 400, error: 'Write a note first.' };
   const actor = cleanPersonName(typeof record?.actor === 'string' ? record.actor : '') || 'Lead tech';
-  const saved = writeJob(id, {
+  const saved = await writeJob(id, {
     activity: withEvent(brief, { at: Date.now(), actor, kind: 'note', message: text }),
   });
   if (!saved) return { ok: false, status: 404, error: 'Brief not found.' };
   return { ok: true, brief: saved };
+}
+
+export function toPublicQuote(brief: VisualBrief, businessName: string): PublicQuote {
+  const approved = brief.quote?.approvalStatus === 'approved';
+  return {
+    token: brief.shareToken || '',
+    businessName,
+    customerName: brief.customerName,
+    mode: brief.mode,
+    headline: brief.headline,
+    stage: brief.stage,
+    approved,
+    customer: approved && brief.quote ? brief.quote.customer : null,
+    lowCents: approved && brief.quote ? brief.quote.priced.grandLowCents : null,
+    highCents: approved && brief.quote ? brief.quote.priced.grandHighCents : null,
+    slots: approved ? bookingSlots() : [],
+    scheduledAt: brief.scheduledAt,
+    catalogVersion: brief.quote?.catalogVersion || brief.quote?.mathAudit?.catalogVersion || '',
+  };
+}
+
+export async function publicQuote(token: string): Promise<PublicQuote | null> {
+  const brief = await getBriefByToken(token);
+  if (!brief) return null;
+  return toPublicQuote(brief, await getBusinessName());
+}
+
+export async function bookPublic(token: string, slotStart: number): Promise<{ ok: true; quote: PublicQuote } | { ok: false; status: number; error: string }> {
+  const brief = await getBriefByToken(token);
+  if (!brief) return { ok: false, status: 404, error: 'This quote link is not valid.' };
+  if (brief.quote?.approvalStatus !== 'approved') {
+    return { ok: false, status: 409, error: 'This estimate is still waiting on the shop.' };
+  }
+  if (!slotAllowed(slotStart)) return { ok: false, status: 400, error: 'Choose one of the open arrival windows.' };
+  const now = Date.now();
+  const saved = await writeJob(brief.id, {
+    stage: 'scheduled',
+    status: LEGACY.scheduled,
+    scheduledAt: slotStart,
+    activity: withEvent(brief, { at: now, actor: brief.customerName || 'Customer', kind: 'accepted', message: 'Customer confirmed a booking window.' }),
+  });
+  if (!saved) return { ok: false, status: 404, error: 'This quote link is not valid.' };
+  await recordAudit({ briefId: brief.id, kind: 'booked', message: 'Customer confirmed a booking window.', data: { slotStart } });
+  return { ok: true, quote: toPublicQuote(saved, await getBusinessName()) };
+}
+
+export async function sendCustomerQuote(id: string, origin: string): Promise<JobResult & { delivery?: Awaited<ReturnType<typeof deliverQuote>>; url?: string }> {
+  const brief = await getBrief(id);
+  if (!brief?.quote) return { ok: false, status: 409, error: 'There is no estimate to send.' };
+  if (brief.quote.approvalStatus !== 'approved') {
+    return { ok: false, status: 409, error: 'Approve the estimate before it is sent to the customer.' };
+  }
+  const token = brief.shareToken || '';
+  const url = `${origin}/quote/${token}`;
+  const business = await getBusinessName();
+  const range = brief.quote.customer.smsSummary;
+  const delivery = await deliverQuote({
+    toPhone: brief.customerPhone,
+    toEmail: '',
+    smsBody: `${range} View and book: ${url}`,
+    emailSubject: `${business} estimate`,
+    emailBody: `${brief.quote.customer.whatWeSaw}\n\n${url}`,
+    payload: { id: brief.id, url, stage: 'sent', customerName: brief.customerName },
+  });
+  const now = Date.now();
+  const saved = await writeJob(id, {
+    stage: 'sent',
+    status: LEGACY.sent,
+    activity: withEvent(brief, { at: now, actor: 'Lead tech', kind: 'sent', message: 'Quote link prepared for the customer.' }),
+  });
+  if (!saved) return { ok: false, status: 404, error: 'Brief not found.' };
+  await recordAudit({ briefId: id, kind: 'sent', message: 'Send quote.', data: { url, delivery } });
+  return { ok: true, brief: saved, delivery, url };
 }
 
 export type CrmSummary = {
@@ -261,8 +388,8 @@ export type CrmSummary = {
   spend: SpendView;
 };
 
-export function crmSummary(): CrmSummary {
-  const jobs = listBriefs({});
+export async function crmSummary(): Promise<CrmSummary> {
+  const jobs = await listBriefs({});
   const pipeline = new Set<CrmStage>(['estimate_approved', 'sent']);
   const won = new Set<CrmStage>(['accepted', 'scheduled', 'completed']);
   let pendingApprovals = 0;
@@ -294,6 +421,6 @@ export function crmSummary(): CrmSummary {
     wonHighCents,
     wonCount,
     conversionRate: jobs.length ? wonCount / jobs.length : 0,
-    spend: spendView(),
+    spend: await spendView(),
   };
 }

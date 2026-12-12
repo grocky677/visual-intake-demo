@@ -278,6 +278,27 @@ export function DashboardPage() {
             );
           })}
         </section>
+        <section className="share">
+          <div>
+            <h2 className="serif">Website embed</h2>
+            <p className="fine">Paste this on the shop site. The frame asks for the camera and microphone. No extra service is required.</p>
+          </div>
+          {(['hvac', 'auto-body'] as const).map((mode) => {
+            const embedUrl = `${origin}/embed/${mode}`;
+            const snippet = `<iframe src="${embedUrl}" title="Start a video quote" style="width:100%;max-width:420px;height:740px;border:0;border-radius:16px" allow="camera; microphone; autoplay"></iframe>`;
+            return (
+              <div className="copy-row" key={`embed-${mode}`}>
+                <div>
+                  <strong>{MODES[mode].label}</strong>
+                  <span>{snippet}</span>
+                </div>
+                <button type="button" className="btn btn-ghost" onClick={() => void onCopy(`embed-${mode}`, snippet)}>
+                  {copied === `embed-${mode}` ? 'Copied' : 'Copy embed'}
+                </button>
+              </div>
+            );
+          })}
+        </section>
       </main>
       {selected && (
         <JobWorkspace

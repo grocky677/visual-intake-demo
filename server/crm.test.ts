@@ -11,6 +11,8 @@ import type { VisualBrief } from '../shared/types';
 test('crm endpoints filter, approve, edit, and enforce the daily OpenAI cap', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vi-crm-'));
   process.env.DATA_DIR = dir;
+  delete process.env.DATABASE_URL;
+  delete process.env.DATA_ENCRYPTION_KEY;
   delete process.env.OPENAI_API_KEY;
   delete process.env.GEMINI_API_KEY;
   process.env.DAILY_OPENAI_CAP_USD = '5.00';
@@ -191,6 +193,17 @@ test('crm endpoints filter, approve, edit, and enforce the daily OpenAI cap', as
     assert.equal(sent.body.stage, 'sent');
     assert.equal(sent.body.assignedTech, 'Alex Romero');
 
+    const capSeed = await json<VisualBrief>(`${base}/api/briefs/demo-hvac-capacitor`);
+    assert.equal(capSeed.status, 200);
+    assert.match((capSeed.body.quote?.scope.jobSummary || []).join(' '), /capacitor/i);
+    assert.match(capSeed.body.quote?.customer.whatWeSaw || '', /capacitor/i);
+    assert.match(capSeed.body.quote?.scope.procedure.join(' ') || '', /capacitor/i);
+    assert.doesNotMatch(capSeed.body.quote?.customer.smsSummary || '', /fuse/i);
+    assert.doesNotMatch((capSeed.body.quote?.scope.jobSummary || []).join(' '), /blown furnace fuse|3A fuse/i);
+    assert.ok(capSeed.body.quote?.lines.some((line) => line.code === 'CAP-45'));
+    assert.equal(capSeed.body.quote?.catalogVersion, '2026.12.1');
+    assert.ok(capSeed.body.quote?.mathAudit);
+
     process.env.OPENAI_API_KEY = 'sk-test-cap';
     const drafted = await json<VisualBrief>(`${base}/api/briefs/demo-hvac-capacitor/quote`, { method: 'POST' });
     assert.equal(drafted.status, 200);
@@ -202,11 +215,27 @@ test('crm endpoints filter, approve, edit, and enforce the daily OpenAI cap', as
     assert.equal(fuseLine?.priceSource, 'card');
     assert.ok((fuseLine?.unitLowCents ?? 0) > 1);
     assert.doesNotMatch(drafted.body.quote?.customer.whatWeSaw || '', /\$10/);
-    const after = spend.spendView();
+    assert.equal(drafted.body.quote?.catalogVersion, '2026.12.1');
+
+    const after = await spend.spendView();
     assert.ok(after.spentNanos > 0);
     assert.equal(after.spentCents, 80);
 
-    spend.recordSpendNanos(spend.quoteCapNanos());
+    const auto = await json<VisualBrief>(`${base}/api/briefs/demo-auto-scrape`);
+    const token = auto.body.shareToken || '';
+    assert.ok(token.length > 8);
+    const pub = await json<{ approved: boolean; lowCents: number | null; customer: { greeting: string } | null }>(`${base}/api/public/quotes/${token}`);
+    assert.equal(pub.status, 200);
+    assert.equal(pub.body.approved, true);
+    assert.ok((pub.body.lowCents ?? 0) > 0);
+    const booked = await json<{ stage: string }>(`${base}/api/public/quotes/${token}/book`, {
+      method: 'POST',
+      body: JSON.stringify({ slotStart: Date.now() + 3 * 24 * 60 * 60 * 1000 }),
+    });
+    assert.equal(booked.status, 200);
+    assert.equal(booked.body.stage, 'scheduled');
+
+    await spend.recordSpendNanos(spend.quoteCapNanos());
     const blockedQuote = await json<VisualBrief>(`${base}/api/briefs/demo-auto-scrape/quote`, { method: 'POST' });
     assert.equal(blockedQuote.status, 200);
     assert.equal(blockedQuote.body.quote?.source, 'deterministic');
@@ -214,9 +243,16 @@ test('crm endpoints filter, approve, edit, and enforce the daily OpenAI cap', as
     const warned = await json<{ spend: { warn: boolean; remainingNanos: number } }>(`${base}/api/crm/summary`);
     assert.equal(warned.body.spend.warn, true);
     assert.equal(warned.body.spend.remainingNanos, 0);
+
+    const health = await json<{ ok: boolean; db: string; dbOk: boolean }>(`${base}/healthz`);
+    assert.equal(health.status, 200);
+    assert.equal(health.body.ok, true);
+    assert.equal(health.body.db, 'sqlite');
+    assert.equal(health.body.dbOk, true);
+
   } finally {
     globalThis.fetch = realFetch;
     await new Promise((resolve) => server.close(resolve));
-    closeDb();
+    await closeDb();
   }
 });

@@ -3,13 +3,19 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { cleanPersonName, cleanPhone } from '../shared/clean';
-import type { TranscriptLine } from '../shared/types';
-import { isStage } from '../shared/crm';
-import { isMode, isStatus, isUrgency } from '../shared/types';
-import { findRecording, saveRecording, saveRecordingPart, sendRecording } from './recording';
+import { captureQualityScore, isStage } from '../shared/crm';
 import { cleanIntake, intakeFields, intakeSummaryText } from '../shared/intake';
+import { isMode, isStatus, isUrgency, type TranscriptLine } from '../shared/types';
+import { databaseStatus } from './db';
+import { integrationStatus, livekitToken, pullPricebook, pushEstimate, serviceM8WebhookSecret, serviceTitanWebhookSecret, verifyHmac } from './integrations';
+import { addNote, bookPublic, crmSummary, decideApproval, editEstimate, ensureQuote, freshActivity, publicQuote, sendCustomerQuote, updateCrm } from './jobs';
+import { trackRequest } from './lifecycle';
+import { rateLimit } from './limit';
+import { logError } from './log';
+import { mediaDriver } from './media';
+import { quoteQueueDepth } from './store';
+import { findRecording, saveRecording, saveRecordingPart, sendRecording } from './recording';
 import { redact } from './redact';
-import { addNote, crmSummary, decideApproval, editEstimate, ensureQuote, freshActivity, updateCrm } from './jobs';
 import {
   TURN_DETECTION_LADDER,
   buildRealtimeClientSecret,
@@ -20,38 +26,88 @@ import {
 import { structureBrief } from './structure';
 import {
   createBrief,
+  createJoinLink,
   deleteBrief,
   getBrief,
   getBusinessName,
   listBriefs,
-  openDb,
+  readSnapshot,
+  redeemJoinLink,
   setBusinessName,
-  snapshotFile,
   updateStatus,
 } from './store';
+
+type RawRequest = Request & { rawBody?: Buffer };
 
 export function createApp() {
   const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use((_req, res, next) => {
+  const done = trackRequest();
+  res.on('finish', done);
+  res.on('close', done);
+  next();
+});
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   next();
 });
-app.use(express.json({ limit: '20mb' }));
+app.use(express.json({
+  limit: '20mb',
+  verify: (req, _res, buf) => {
+    (req as RawRequest).rawBody = Buffer.from(buf);
+  },
+}));
+app.use('/api', (req, res, next) => {
+  if (req.path === '/health' || req.path === '/probe') {
+    next();
+    return;
+  }
+  const hit = rateLimit(req.ip || 'local');
+  if (!hit.ok) {
+    res.setHeader('Retry-After', String(hit.retryAfter));
+    res.status(429).json({ error: 'Too many requests. Try again shortly.' });
+    return;
+  }
+  next();
+});
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 }
 
-function configPayload() {
+async function configPayload() {
   return {
     openaiConfigured: Boolean(process.env.OPENAI_API_KEY?.trim()),
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-    businessName: getBusinessName(),
+    businessName: await getBusinessName(),
     liveModel: process.env.GEMINI_LIVE_MODEL || 'gemini-4-live',
     realtimeModel: process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1',
     realtimeVoice: resolveRealtimeVoice(),
+    integrations: integrationStatus(),
+    media: mediaDriver(),
+  };
+}
+
+async function healthPayload() {
+  const db = await databaseStatus();
+  let queue = 0;
+  if (db.ok) {
+    try {
+      queue = await quoteQueueDepth();
+    } catch {
+      queue = -1;
+    }
+  }
+  return {
+    ok: db.ok,
+    server: 'up',
+    db: db.driver,
+    dbOk: db.ok,
+    queue,
+    uptime: Math.round(process.uptime()),
   };
 }
 
@@ -80,35 +136,45 @@ function parseTranscript(value: unknown): TranscriptLine[] {
   return lines;
 }
 
-app.get('/api/health', (_req, res) => {
-  openDb();
-  res.json({ ok: true });
+app.get('/healthz', async (_req, res) => {
+  const body = await healthPayload();
+  res.status(body.ok ? 200 : 503).json(body);
 });
 
-app.get('/api/config', (_req, res) => {
-  res.json(configPayload());
+app.get('/api/health', async (_req, res) => {
+  const body = await healthPayload();
+  res.status(body.ok ? 200 : 503).json(body);
 });
 
-app.put('/api/settings', (req, res) => {
+app.get('/api/probe', async (_req, res) => {
+  const body = await healthPayload();
+  res.status(body.ok ? 200 : 503).json({ ...body, probe: 'synthetic', checks: { server: true, database: body.dbOk, queue: body.queue >= 0 } });
+});
+
+app.get('/api/config', async (_req, res) => {
+  res.json(await configPayload());
+});
+
+app.put('/api/settings', async (req, res) => {
   if (typeof req.body?.businessName !== 'string') {
     res.status(400).json({ error: 'Enter a business name.' });
     return;
   }
-  setBusinessName(req.body.businessName);
-  res.json(configPayload());
+  await setBusinessName(req.body.businessName);
+  res.json(await configPayload());
 });
 
-app.get('/api/crm/summary', (_req, res) => {
-  res.json(crmSummary());
+app.get('/api/crm/summary', async (_req, res) => {
+  res.json(await crmSummary());
 });
 
-app.get('/api/briefs', (req, res) => {
+app.get('/api/briefs', async (req, res) => {
   const mode = typeof req.query.mode === 'string' && isMode(req.query.mode) ? req.query.mode : '';
   const urgency = typeof req.query.urgency === 'string' && isUrgency(req.query.urgency) ? req.query.urgency : '';
   const status = typeof req.query.status === 'string' && isStatus(req.query.status) ? req.query.status : '';
   const stage = typeof req.query.stage === 'string' && isStage(req.query.stage) ? req.query.stage : '';
   const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 80) : '';
-  res.json(listBriefs({ mode, urgency, status, stage, q }));
+  res.json(await listBriefs({ mode, urgency, status, stage, q }));
 });
 
 type SessionAttempt = { turnDetection: TurnDetection; transcription: boolean };
@@ -132,7 +198,7 @@ app.post('/api/realtime/session', async (req, res) => {
   }
   const voice = resolveRealtimeVoice();
   const model = process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1';
-  const businessName = typeof req.body?.businessName === 'string' ? req.body.businessName : getBusinessName();
+  const businessName = typeof req.body?.businessName === 'string' ? req.body.businessName : await getBusinessName();
   const resumeContext = cleanResumeContext(req.body?.resumeContext);
   const intake = cleanIntake(req.body.mode, req.body?.intake);
   try {
@@ -198,8 +264,8 @@ app.post('/api/realtime/session', async (req, res) => {
 app.post(
   '/api/briefs/:id/recording',
   express.raw({ type: () => true, limit: '200mb' }),
-  (req, res) => {
-    if (!getBrief(req.params.id)) {
+  async (req, res) => {
+    if (!(await getBrief(req.params.id))) {
       res.status(404).json({ error: 'Brief not found.' });
       return;
     }
@@ -214,8 +280,8 @@ app.post(
   },
 );
 
-app.post('/api/briefs/:id/recording/part', express.raw({ type: () => true, limit: '8mb' }), (req, res) => {
-  if (!getBrief(req.params.id)) {
+app.post('/api/briefs/:id/recording/part', express.raw({ type: () => true, limit: '8mb' }), async (req, res) => {
+  if (!(await getBrief(req.params.id))) {
     res.status(404).json({ error: 'Brief not found.' });
     return;
   }
@@ -242,19 +308,19 @@ app.get('/api/briefs/:id/recording', (req, res) => {
   sendRecording(req, res, found.file, found.mime);
 });
 
-app.get('/api/briefs/:id/snapshots/:index', (req, res) => {
+app.get('/api/briefs/:id/snapshots/:index', async (req, res) => {
   const index = Number(req.params.index);
-  const file = snapshotFile(req.params.id, index);
-  if (!file) {
+  const bytes = await readSnapshot(req.params.id, index);
+  if (!bytes) {
     res.status(404).json({ error: 'Snapshot not found.' });
     return;
   }
   res.setHeader('Cache-Control', 'public, max-age=86400');
-  res.type('jpeg').sendFile(file);
+  res.type('jpeg').send(bytes);
 });
 
-app.get('/api/briefs/:id', (req, res) => {
-  const brief = getBrief(req.params.id);
+app.get('/api/briefs/:id', async (req, res) => {
+  const brief = await getBrief(req.params.id);
   if (!brief) {
     res.status(404).json({ error: 'Brief not found.' });
     return;
@@ -271,13 +337,15 @@ app.post('/api/briefs', async (req, res) => {
     }
     const transcript = parseTranscript(req.body.transcript);
     const rawShots = Array.isArray(req.body.snapshots) ? req.body.snapshots.slice(0, 12) : [];
-    const snapshots: { label: string; base64: string }[] = [];
+    const snapshots: { label: string; base64: string; capturedAt: number; quality: string }[] = [];
     for (const shot of rawShots) {
       const record = asRecord(shot);
       const base64 = jpegFromDataUrl(record?.dataUrl);
       if (!base64) continue;
       const label = typeof record?.label === 'string' && record.label.trim() ? record.label.trim().slice(0, 80) : 'Frame';
-      snapshots.push({ label, base64 });
+      const capturedAt = typeof record?.capturedAt === 'number' && Number.isFinite(record.capturedAt) ? record.capturedAt : Date.now();
+      const quality = typeof record?.quality === 'string' ? record.quality.slice(0, 16) : '';
+      snapshots.push({ label, base64, capturedAt, quality });
     }
     const customerName = typeof req.body.customerName === 'string' ? cleanPersonName(req.body.customerName) : '';
     const intake = cleanIntake(req.body.mode, req.body.intake);
@@ -293,7 +361,8 @@ app.post('/api/briefs', async (req, res) => {
       practice: Boolean(req.body.practice),
     });
     const createdAt = Date.now();
-    const brief = createBrief({
+    const consentAt = typeof req.body.consentAt === 'number' && Number.isFinite(req.body.consentAt) ? req.body.consentAt : null;
+    const brief = await createBrief({
       id: randomUUID(),
       mode: req.body.mode,
       createdAt,
@@ -317,6 +386,10 @@ app.post('/api/briefs', async (req, res) => {
       activity: freshActivity(createdAt),
       quote: null,
       safetyAlerts: [],
+      consentAt,
+      recordingOptOut: Boolean(req.body.recordingOptOut),
+      qualityScore: typeof req.body.qualityScore === 'number' ? req.body.qualityScore : captureQualityScore(req.body.mode, snapshots.map((shot) => shot.label)),
+      latencyMs: typeof req.body.latencyMs === 'number' && Number.isFinite(req.body.latencyMs) ? Math.round(req.body.latencyMs) : null,
     });
     const quoted = await ensureQuote(brief.id);
     console.log(`brief created ${brief.id} ${brief.mode} ${brief.urgency} ${brief.source}`);
@@ -327,12 +400,12 @@ app.post('/api/briefs', async (req, res) => {
   }
 });
 
-app.patch('/api/briefs/:id', (req, res) => {
+app.patch('/api/briefs/:id', async (req, res) => {
   if (!isStatus(req.body?.status)) {
     res.status(400).json({ error: 'Unknown status.' });
     return;
   }
-  const brief = updateStatus(req.params.id, req.body.status);
+  const brief = await updateStatus(req.params.id, req.body.status);
   if (!brief) {
     res.status(404).json({ error: 'Brief not found.' });
     return;
@@ -349,8 +422,8 @@ app.post('/api/briefs/:id/quote', async (req, res) => {
   res.json(brief);
 });
 
-app.patch('/api/briefs/:id/estimate', (req, res) => {
-  const result = editEstimate(req.params.id, req.body);
+app.patch('/api/briefs/:id/estimate', async (req, res) => {
+  const result = await editEstimate(req.params.id, req.body);
   if (!result.ok) {
     res.status(result.status).json({ error: result.error });
     return;
@@ -358,8 +431,8 @@ app.patch('/api/briefs/:id/estimate', (req, res) => {
   res.json(result.brief);
 });
 
-app.post('/api/briefs/:id/approval', (req, res) => {
-  const result = decideApproval(req.params.id, req.body);
+app.post('/api/briefs/:id/approval', async (req, res) => {
+  const result = await decideApproval(req.params.id, req.body);
   if (!result.ok) {
     res.status(result.status).json({ error: result.error });
     return;
@@ -367,8 +440,8 @@ app.post('/api/briefs/:id/approval', (req, res) => {
   res.json(result.brief);
 });
 
-app.patch('/api/briefs/:id/crm', (req, res) => {
-  const result = updateCrm(req.params.id, req.body);
+app.patch('/api/briefs/:id/crm', async (req, res) => {
+  const result = await updateCrm(req.params.id, req.body);
   if (!result.ok) {
     res.status(result.status).json({ error: result.error });
     return;
@@ -376,8 +449,8 @@ app.patch('/api/briefs/:id/crm', (req, res) => {
   res.json(result.brief);
 });
 
-app.post('/api/briefs/:id/notes', (req, res) => {
-  const result = addNote(req.params.id, req.body);
+app.post('/api/briefs/:id/notes', async (req, res) => {
+  const result = await addNote(req.params.id, req.body);
   if (!result.ok) {
     res.status(result.status).json({ error: result.error });
     return;
@@ -385,12 +458,119 @@ app.post('/api/briefs/:id/notes', (req, res) => {
   res.json(result.brief);
 });
 
-app.delete('/api/briefs/:id', (req, res) => {
-  if (!deleteBrief(req.params.id)) {
+app.delete('/api/briefs/:id', async (req, res) => {
+  if (!(await deleteBrief(req.params.id))) {
     res.status(404).json({ error: 'Brief not found.' });
     return;
   }
   res.status(204).end();
+});
+
+app.get('/api/public/quotes/:token', async (req, res) => {
+  const quote = await publicQuote(req.params.token);
+  if (!quote) {
+    res.status(404).json({ error: 'This quote link is not valid.' });
+    return;
+  }
+  res.json(quote);
+});
+
+app.post('/api/public/quotes/:token/book', async (req, res) => {
+  const slotStart = typeof req.body?.slotStart === 'number' ? req.body.slotStart : Number(req.body?.slotStart);
+  const result = await bookPublic(req.params.token, slotStart);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  res.json(result.quote);
+});
+
+app.post('/api/briefs/:id/send', async (req, res) => {
+  const origin = `${req.protocol}://${req.get('host')}`;
+  const result = await sendCustomerQuote(req.params.id, origin);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  res.json({ brief: result.brief, url: result.url, delivery: result.delivery });
+});
+
+app.get('/api/briefs/:id/audits', async (req, res) => {
+  const brief = await getBrief(req.params.id);
+  if (!brief) {
+    res.status(404).json({ error: 'Brief not found.' });
+    return;
+  }
+  const { listQuoteAudits } = await import('./store');
+  res.json(await listQuoteAudits(req.params.id));
+});
+
+app.post('/api/join-links', async (req, res) => {
+  if (!isMode(req.body?.mode)) {
+    res.status(400).json({ error: 'Choose HVAC or auto body.' });
+    return;
+  }
+  const link = await createJoinLink(req.body.mode);
+  res.status(201).json(link);
+});
+
+app.post('/api/join/:token/redeem', async (req, res) => {
+  const link = await redeemJoinLink(req.params.token);
+  if (!link || !isMode(link.mode)) {
+    res.status(404).json({ error: 'This join link was already used or has expired.' });
+    return;
+  }
+  res.json(link);
+});
+
+app.get('/api/integrations/status', (_req, res) => {
+  res.json(integrationStatus());
+});
+
+app.post('/api/integrations/pricebook/pull', async (_req, res) => {
+  res.json(await pullPricebook());
+});
+
+app.post('/api/integrations/estimates/:id/push', async (req, res) => {
+  const brief = await getBrief(req.params.id);
+  if (!brief) {
+    res.status(404).json({ error: 'Brief not found.' });
+    return;
+  }
+  res.json(await pushEstimate(brief.id, brief.quote));
+});
+
+app.get('/api/livekit/token', (req, res) => {
+  const room = typeof req.query.room === 'string' ? req.query.room : 'intake';
+  const token = livekitToken(room, 'customer');
+  if (!token) {
+    res.json({ enabled: false, token: null });
+    return;
+  }
+  res.json({ enabled: true, token });
+});
+
+function webhookOk(secret: string, req: RawRequest, res: Response): boolean {
+  if (!secret) {
+    res.status(503).json({ error: 'Webhook secret is not configured.' });
+    return false;
+  }
+  const header = req.get('x-signature') || req.get('x-servicetitan-signature') || '';
+  if (!verifyHmac(secret, req.rawBody ?? Buffer.from(JSON.stringify(req.body ?? {})), header)) {
+    res.status(401).json({ error: 'Invalid signature.' });
+    return false;
+  }
+  return true;
+}
+
+app.post('/api/integrations/servicetitan/webhook', (req, res) => {
+  if (!webhookOk(serviceTitanWebhookSecret(), req, res)) return;
+  res.json({ ok: true, vendor: 'servicetitan' });
+});
+
+app.post('/api/integrations/servicem8/webhook', (req, res) => {
+  if (!webhookOk(serviceM8WebhookSecret(), req, res)) return;
+  res.json({ ok: true, vendor: 'servicem8' });
 });
 
 app.use('/api', (_req, res) => {
@@ -412,7 +592,7 @@ if (fs.existsSync(clientDir)) {
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
   const message = error instanceof Error ? error.message : 'Something went wrong.';
   const tooLarge = /entity too large/i.test(message);
-  if (!tooLarge) console.error(message);
+  if (!tooLarge) logError(message);
   res.status(tooLarge ? 413 : 500).json({ error: tooLarge ? 'That upload is too large.' : 'Something went wrong.' });
 });
   return app;

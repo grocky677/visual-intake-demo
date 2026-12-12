@@ -5,6 +5,7 @@ import {
   deleteBrief,
   generateQuote,
   saveEstimate,
+  sendQuote,
   updateCrm,
 } from '../api';
 import { copyText, formatWhen } from '../format';
@@ -56,6 +57,7 @@ export function JobWorkspace({
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [quoteUrl, setQuoteUrl] = useState('');
 
   useEffect(() => {
     setLines(job.quote?.lines ?? []);
@@ -263,6 +265,20 @@ export function JobWorkspace({
             ) : (
               <p className="fine">No walkthrough video was saved for this job.</p>
             )}
+            <h3>Keyframe timeline</h3>
+            <ol className="keyframe-timeline" data-testid="keyframe-timeline">
+              {[...job.snapshots]
+                .sort((a, b) => (a.capturedAt ?? job.createdAt) - (b.capturedAt ?? job.createdAt) || a.index - b.index)
+                .map((shot) => (
+                  <li key={shot.index}>
+                    <a href={shot.url}>
+                      <img src={shot.url} alt={shot.label} />
+                    </a>
+                    <span>{shot.label}</span>
+                    <time>{formatWhen(shot.capturedAt ?? job.createdAt)}</time>
+                  </li>
+                ))}
+            </ol>
             <div className="film">
               {job.snapshots.map((shot) => (
                 <a key={shot.index} href={shot.url} target="_blank" rel="noreferrer">
@@ -294,6 +310,20 @@ export function JobWorkspace({
                   {job.customerName} · {job.address || 'Address not on file'}
                 </h3>
                 <p>{job.quote.scope.urgencyNote}</p>
+                {job.quote.evidence && job.quote.evidence.length > 0 && (
+                  <>
+                    <h3>Tied to the call</h3>
+                    <ul>
+                      {job.quote.evidence.map((item) => (
+                        <li key={item.code}>
+                          {item.code}
+                          {item.snapshotLabel ? ` · ${item.snapshotLabel}` : ''}
+                          {item.transcript ? ` — ${item.transcript}` : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
                 <h3>Job summary</h3>
                 <ul>
                   {job.quote.scope.jobSummary.map((item) => (
@@ -642,6 +672,42 @@ export function JobWorkspace({
                       Approved by {job.quote.approverName}
                       {job.quote.approvedAt ? ` · ${formatWhen(job.quote.approvedAt)}` : ''}. {businessName}
                     </p>
+                    <div className="send-quote" data-testid="send-quote">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(async () => {
+                            const sent = await sendQuote(job.id);
+                            setQuoteUrl(sent.url);
+                            return sent.brief;
+                          })
+                        }
+                      >
+                        Send Quote
+                      </button>
+                      {(quoteUrl || job.shareToken) && (
+                        <div className="row">
+                          <a className="btn btn-ghost" href={`sms:${job.customerPhone}?&body=${encodeURIComponent(`${sms} ${quoteUrl || `${window.location.origin}/quote/${job.shareToken}`}`)}`}>
+                            SMS
+                          </a>
+                          <a
+                            className="btn btn-ghost"
+                            href={`mailto:?subject=${encodeURIComponent(`${businessName} estimate`)}&body=${encodeURIComponent(`${job.quote.customer.whatWeSaw}\n\n${quoteUrl || `${window.location.origin}/quote/${job.shareToken}`}`)}`}
+                          >
+                            Email
+                          </a>
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            onClick={() => void copyText(quoteUrl || `${window.location.origin}/quote/${job.shareToken}`).then(() => setCopied(true))}
+                          >
+                            {copied ? 'Copied' : 'Copy link'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
                     <div className="row">
                       <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run(() => updateCrm(job.id, { stage: 'sent' }))}>
                         Mark sent
