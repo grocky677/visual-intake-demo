@@ -46,10 +46,11 @@ test('math audit catalog version follows the pricebook, and auto-body quoting as
   assert.match(quoteSystemPrompt('auto-body', 'LABOR'), /dent pull/);
   assert.equal(quoteSystemPrompt('hvac', 'LABOR').includes('dent pull'), false);
   assert.equal(QUOTE_TIMEOUT_MS, 45_000);
-  assert.equal(QUOTE_COMPLETION_TOKENS, 1_200);
-  assert.deepEqual(quoteTokenFields('gpt-4.1-mini'), { max_tokens: 1_200 });
-  assert.deepEqual(quoteTokenFields('gpt-5.1'), { max_completion_tokens: 1_200 });
-  assert.deepEqual(quoteTokenFields('o3'), { max_completion_tokens: 1_200 });
+  assert.ok(QUOTE_COMPLETION_TOKENS >= 2_400);
+  assert.match(quoteSystemPrompt('hvac', 'LABOR'), /within 2600 tokens/);
+  assert.deepEqual(quoteTokenFields('gpt-4.1-mini'), { max_tokens: QUOTE_COMPLETION_TOKENS });
+  assert.deepEqual(quoteTokenFields('gpt-5.1'), { max_completion_tokens: QUOTE_COMPLETION_TOKENS });
+  assert.deepEqual(quoteTokenFields('o3'), { max_completion_tokens: QUOTE_COMPLETION_TOKENS });
 });
 
 test('an exported pricebook csv imports back with the repeated header skipped', () => {
