@@ -13,13 +13,13 @@ import type { Mode, VisualBrief } from '../shared/types';
 import { GLOSSARY_TEXT } from '../shared/glossary';
 import { AUTO_BODY_DENT_LABOR } from '../shared/prompts';
 import { quoteBreakerFailure, quoteBreakerOpen, quoteBreakerSuccess } from './breaker';
-import { logError } from './log';
+import { logError, logWarn } from './log';
 import { catalogDataBlock, loadRateCard } from './pricebook';
 import { modelCostNanos, quotingBudgetOpen, recordSpendNanos } from './spend';
 
 export const QUOTE_MODEL = 'gpt-4.1-mini';
 export const QUOTE_TIMEOUT_MS = 45_000;
-export const QUOTE_COMPLETION_TOKENS = 1_200;
+export const QUOTE_COMPLETION_TOKENS = 2_600;
 
 /** Newer reasoning models reject max_tokens. Chat models still take max_tokens. */
 export function quoteTokenFields(model: string): { max_tokens?: number; max_completion_tokens?: number } {
@@ -41,6 +41,7 @@ export function quoteSystemPrompt(mode: Mode, catalog: string): string {
     'Confidence values are integers. Always say on-site verification is required.',
     'Include lockout/tagout safety notes for electrical HVAC work.',
     'Call out missing photos as exclusions. Do not invent measurements that were not in the call.',
+    'Keep every field concise so a large multi-item quote finishes as complete JSON within 2600 tokens: one short sentence per list item, at most 6 items in each array, at most 8 procedure steps, and only the line codes this job needs.',
     'Return JSON with keys: primaryCause, primaryConfidence, primaryEvidence, alternates[{cause,confidence,evidence}], jobSummary[], urgencyNote, remarks, safetyNotes[], truckLoad[], procedure[], exclusions[], permitNotes[], confirmQuestions[], greeting, whatWeSaw, whatsWrong[], included[], notIncluded[], priceChangers[], arrivalWindow, safetyTips[], smsSummary, lines[{code,description,qty,scenario,notes}].',
   ].join('\n');
 }
@@ -694,12 +695,18 @@ async function analyzeWithOpenAI(brief: VisualBrief, businessName: string, fallb
     }
     const body = JSON.parse(bodyText) as {
       usage?: { prompt_tokens?: number; completion_tokens?: number };
-      choices?: { message?: { content?: string } }[];
+      choices?: { finish_reason?: string; message?: { content?: string } }[];
     };
     const promptTokens = body.usage?.prompt_tokens ?? 2_000;
     const completionTokens = body.usage?.completion_tokens ?? 800;
     await recordSpendNanos(modelCostNanos(promptTokens, completionTokens), new Date(), tenantId);
-    const content = body.choices?.[0]?.message?.content;
+    const choice = body.choices?.[0];
+    if (choice?.finish_reason === 'length') {
+      logWarn(
+        `quote JSON truncated: finish_reason=length (completion budget ${QUOTE_COMPLETION_TOKENS} tokens). The model stopped before the quote finished.`,
+      );
+    }
+    const content = choice?.message?.content;
     if (!content) return null;
     const parsed = analysisFromModel(JSON.parse(content) as unknown, brief, businessName, fallback, card);
     if (!parsed) return null;
