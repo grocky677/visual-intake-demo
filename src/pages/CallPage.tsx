@@ -9,7 +9,7 @@ import { createCallMixer } from '../lib/callMix';
 import { readLiveKey } from '../lib/key';
 import { useCallSession } from '../session/useCallSession';
 import { DEFAULT_BUSINESS_NAME } from '../../shared/clean';
-import { MODES } from '../../shared/modes';
+import { MODES, businessModelLabel, preCallHelper } from '../../shared/modes';
 import { resolveCedarProvider } from '../../shared/provider';
 import { INTAKE, missingIntake, type Intake } from '../../shared/intake';
 import { requiredShots } from '../../shared/crm';
@@ -95,7 +95,7 @@ export function CallPage() {
 
   useEffect(() => {
     if (!info) return;
-    document.title = `${businessName} · ${info.label}`;
+    document.title = `${businessModelLabel(info.id)} · ${businessName}`;
   }, [info, businessName]);
 
   if (!hosted && (!mode || !info)) return <Navigate to="/" replace />;
@@ -354,9 +354,10 @@ export function CallPage() {
       <main className={embed ? 'page embed' : 'page'} style={accent ? ({ ['--accent']: accent, ['--gold']: accent, ['--pine']: accent, ['--pine-2']: accent } as CSSProperties) : undefined}>
         <section className="entry-card">
           <Link className="back" to="/">All modes</Link>
-          <p className="kicker">{info.label}</p>
           {logoUrl ? <img className="tenant-logo" alt="" src={logoUrl} /> : null}
-          <h1 className="serif" data-testid="business-name">{businessName}</h1>
+          <p className="entry-business" data-testid="business-name">{businessName}</p>
+          <h1 className="serif trade-headline" data-testid="trade-headline">{businessModelLabel(activeMode)}</h1>
+          <p className="trade-helper" data-testid="trade-helper">{preCallHelper(activeMode)}</p>
           <p className="lede">A live visual call for dispatch. The camera stays in the browser.</p>
           <ol className="checklist">
             {info.shots.map((shot) => (

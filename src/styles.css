@@ -121,6 +121,26 @@ h1.serif, h2.serif { font-weight: 300; }
 }
 
 .entry-card { display: grid; gap: 8px; }
+.entry-business {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 1.2;
+  color: var(--gold);
+}
+.entry-card h1.trade-headline {
+  font-size: clamp(40px, 7vw, 60px);
+  line-height: 0.98;
+  letter-spacing: -0.03em;
+}
+.trade-helper {
+  margin: 0;
+  max-width: 36rem;
+  font-size: 16px;
+  line-height: 1.4;
+  color: var(--muted);
+}
 .back { font-size: 14px; text-decoration: none; color: var(--muted); }
 .field { display: grid; gap: 6px; margin: 12px 0; font-size: 14px; font-weight: 600; }
 .field em { font-style: normal; font-weight: 500; color: var(--muted); }
@@ -823,6 +843,10 @@ select, textarea { width: 100%; background: #171614; color: var(--champagne); bo
 .consent-banner.invalid { border-color: #9b2c2c; }
 .btn.awaiting-choice:disabled { cursor: not-allowed; }
 .error-banner { scroll-margin: 88px 0 28px; }
+@media (max-width: 640px) {
+  /* The electrical banner is absolutely positioned for the live call. On the pre-call page it wraps, so keep the trade headline below it. */
+  .page:has([data-testid="electrical-safety"]) { padding-top: 108px; }
+}
 @media (max-width: 480px) {
   .consent-banner { padding: 12px 10px; }
   .consent-choice { gap: 6px; }
