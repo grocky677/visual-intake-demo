@@ -51,6 +51,7 @@ export function QuotePage() {
                   <p>{quote.customer.whatWeSaw}</p>
                   <p className="quote-range">{formatRange(quote.lowCents ?? 0, quote.highCents ?? 0)}</p>
                   <p className="fine">A range, not a single price. The technician confirms it on site. Catalog {quote.catalogVersion || 'on file'}.</p>
+                  {quote.disclaimer && <p className="note" data-testid="quote-disclaimer">{quote.disclaimer}</p>}
                   {quote.scheduledAt ? (
                     <p data-testid="booked-window">You are booked for {formatWhen(quote.scheduledAt)}.</p>
                   ) : (

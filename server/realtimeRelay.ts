@@ -1,7 +1,7 @@
 import { WebSocket } from 'ws';
 import { cleanIntake } from '../shared/intake';
 import { TURN_DETECTION_LADDER, cleanResumeContext, realtimeSession } from '../shared/prompts';
-import { isMode } from '../shared/types';
+import { isMode, type Mode } from '../shared/types';
 import { redact } from './redact';
 
 type Options = {
@@ -29,7 +29,7 @@ export function attachRealtimeRelay(browser: WebSocket, options: Options): void 
   let ready = false;
   let closed = false;
   let attempt = 0;
-  let sessionArgs: { mode: 'hvac' | 'auto-body'; businessName: string; resumeContext: string; intake: ReturnType<typeof cleanIntake> } | null = null;
+  let sessionArgs: { mode: Mode; businessName: string; resumeContext: string; intake: ReturnType<typeof cleanIntake> } | null = null;
   const pending: string[] = [];
   const key = options.apiKey();
   const shapes = [

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { VisualBrief } from '../shared/types';
+import { DEMO_OWNER_EMAIL, DEMO_OWNER_PASSWORD } from './auth';
 
 test('sqlite keeps jobs, consent, spend, photos, and audits across a restart', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vi-persist-'));
@@ -99,16 +100,22 @@ test('a public quote link books a window and the health route reports sqlite', a
     assert.equal(health.status, 200);
     assert.equal(healthBody.ok, true);
     assert.equal(healthBody.db, 'sqlite');
-    const listed = (await (await fetch(`${base}/api/briefs/demo-hvac-capacitor`)).json()) as VisualBrief;
+    const login = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: DEMO_OWNER_EMAIL, password: DEMO_OWNER_PASSWORD }),
+    });
+    const cookie = (login.headers.get('set-cookie') || '').split(';')[0];
+    const listed = (await (await fetch(`${base}/api/briefs/demo-hvac-capacitor`, { headers: { Cookie: cookie } })).json()) as VisualBrief;
     const quote = (await (await fetch(`${base}/api/public/quotes/${listed.shareToken}`)).json()) as { approved: boolean; lowCents: number };
     assert.equal(quote.approved, true);
     assert.ok(quote.lowCents > 0);
     const probe = await fetch(`${base}/api/probe`);
     assert.equal(probe.status, 200);
-    const integrations = (await (await fetch(`${base}/api/integrations/status`)).json()) as { serviceTitan: boolean; livekit: boolean };
+    const integrations = (await (await fetch(`${base}/api/integrations/status`, { headers: { Cookie: cookie } })).json()) as { serviceTitan: boolean; livekit: boolean };
     assert.equal(integrations.serviceTitan, false);
     assert.equal(integrations.livekit, false);
-    const pulled = (await (await fetch(`${base}/api/integrations/pricebook/pull`, { method: 'POST' })).json()) as { configured: boolean };
+    const pulled = (await (await fetch(`${base}/api/integrations/pricebook/pull`, { method: 'POST', headers: { Cookie: cookie } })).json()) as { configured: boolean };
     assert.equal(pulled.configured, false);
   } finally {
     await new Promise((resolve) => server.close(resolve));

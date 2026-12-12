@@ -52,6 +52,8 @@ export type StartArgs = {
   intake?: Intake | null;
   consentAt?: number | null;
   recordingOptOut?: boolean;
+  consentChoice?: 'yes' | 'no';
+  tenantSlug?: string;
 };
 
 function mediaError(error: unknown): string {
@@ -181,6 +183,7 @@ export function useCallSession() {
   const intakeRef = useRef<Intake | null>(null);
   const consentAtRef = useRef<number | null>(null);
   const optOutRef = useRef(false);
+  const slugRef = useRef('');
   const latencyRef = useRef<number | null>(null);
   const userEndedRef = useRef<number | null>(null);
   const realtimeStartedRef = useRef(0);
@@ -611,6 +614,7 @@ export function useCallSession() {
     intakeRef.current = args.intake ?? null;
     consentAtRef.current = args.consentAt ?? null;
     optOutRef.current = Boolean(args.recordingOptOut);
+    slugRef.current = args.tenantSlug || '';
     latencyRef.current = null;
     userEndedRef.current = null;
     realtimeStartedRef.current = 0;
@@ -893,7 +897,7 @@ export function useCallSession() {
         for (let attempt = 0; attempt < 4 && !uploaded; attempt += 1) {
           try {
             if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1500 * attempt));
-            await uploadRecording(saved.id, recording);
+            await uploadRecording(saved.id, recording, saved.intakeToken || '', slugRef.current);
             uploaded = true;
           } catch (error) {
             console.info('[visual-intake] recording upload attempt ' + (attempt + 1) + ' failed: ' + (error instanceof Error ? error.message : 'unknown'));
@@ -940,6 +944,8 @@ export function useCallSession() {
       intake: intakeRef.current ?? undefined,
       consentAt: consentAtRef.current,
       recordingOptOut: optOutRef.current,
+      consentChoice: optOutRef.current ? 'no' : 'yes',
+      tenantSlug: slugRef.current || undefined,
       latencyMs: latencyRef.current,
     };
     teardownMedia();

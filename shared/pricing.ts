@@ -1,3 +1,4 @@
+import { extraRateCard } from './templates';
 import type { Mode } from './types';
 
 /** Bump when a rate, tax rule, or code changes. Stored on every quote audit row. */
@@ -92,6 +93,11 @@ export type RateCard = {
   /** 2500 = 25% parts markup. */
   partsMarkupBps: number;
   parts: Record<string, PartRate>;
+  /** Present when the card was loaded from a tenant pricebook. */
+  catalogVersion?: string;
+  pricebookVersion?: number;
+  minQuoteCents?: number;
+  maxQuoteCents?: number;
 };
 
 export const HVAC_RATE_CARD: RateCard = {
@@ -136,7 +142,15 @@ export const AUTO_RATE_CARD: RateCard = {
 };
 
 export function rateCardFor(mode: Mode): RateCard {
-  return mode === 'hvac' ? HVAC_RATE_CARD : AUTO_RATE_CARD;
+  if (mode === 'hvac') return HVAC_RATE_CARD;
+  if (mode === 'auto-body') return AUTO_RATE_CARD;
+  return extraRateCard(mode);
+}
+
+/** Version 1 starter books keep the historical catalog label so existing audits still match. */
+export function catalogLabel(version: number, reviewed: boolean): string {
+  if (version <= 1 && !reviewed) return CATALOG_VERSION;
+  return String(version);
 }
 
 export function knownCodes(card: RateCard): Set<string> {

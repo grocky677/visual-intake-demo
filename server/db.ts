@@ -412,7 +412,7 @@ const EXTRA_COLUMNS: [string, string][] = [
   ['latency_ms', 'INTEGER'],
 ];
 
-async function columnNames(db: Sql, table: string): Promise<Set<string>> {
+export async function columnNames(db: Sql, table: string): Promise<Set<string>> {
   if (db.kind === 'sqlite') {
     const rows = await db.all<{ name: string }>(`PRAGMA table_info(${table})`);
     return new Set(rows.map((row) => row.name));
@@ -448,6 +448,8 @@ export async function migrate(db: Sql): Promise<void> {
   for (const [name, ddl] of shotAdds) {
     if (!shots.has(name)) await db.exec(`ALTER TABLE snapshots ADD COLUMN ${name} ${columnType(db.kind, ddl)}`);
   }
+  const { applyTenantSchema } = await import('./schemaTenant');
+  await applyTenantSchema(db);
 }
 
 let opening: Promise<Sql> | null = null;

@@ -10,11 +10,11 @@ import { databaseStatus } from './db';
 import { integrationStatus, livekitToken, pullPricebook, pushEstimate, serviceM8WebhookSecret, serviceTitanWebhookSecret, verifyHmac } from './integrations';
 import { addNote, bookPublic, crmSummary, decideApproval, editEstimate, ensureQuote, freshActivity, publicQuote, sendCustomerQuote, updateCrm } from './jobs';
 import { trackRequest } from './lifecycle';
-import { rateLimit } from './limit';
+import { rateLimitTenant } from './limit';
+import { isPublicApi, tenantOf } from './access';
 import { logError } from './log';
-import { mediaDriver } from './media';
-import { quoteQueueDepth } from './store';
-import { findRecording, saveRecording, saveRecordingPart, sendRecording } from './recording';
+import { mediaDriver, readObject } from './media';
+import { findRecording, saveRecording, saveRecordingPart, sendBytes, sendRecording } from './recording';
 import { redact } from './redact';
 import {
   TURN_DETECTION_LADDER,
@@ -24,13 +24,22 @@ import {
   type TurnDetection,
 } from '../shared/prompts';
 import { structureBrief } from './structure';
+import { resolveAuth } from './auth';
+import { demoSlugForMode } from '../shared/tenant';
+import { recordingDecision } from '../shared/recordingConsent';
+import { emitTenantEvent } from './hooks';
+import { REALTIME_NANOS_PER_MINUTE, recordSpendNanos } from './spend';
+import { capReached, noteTestCall, tenantById, tenantBySlug, updateTenant } from './tenants';
+import { applyFramePolicy, mountTenantApi } from './tenantHttp';
 import {
   createBrief,
   createJoinLink,
   deleteBrief,
   getBrief,
   getBusinessName,
+  intakeTokenOk,
   listBriefs,
+  quoteQueueDepth,
   readSnapshot,
   redeemJoinLink,
   setBusinessName,
@@ -60,15 +69,31 @@ app.use(express.json({
     (req as RawRequest).rawBody = Buffer.from(buf);
   },
 }));
-app.use('/api', (req, res, next) => {
-  if (req.path === '/health' || req.path === '/probe') {
-    next();
-    return;
+app.use(async (req, res, next) => {
+  try {
+    await applyFramePolicy(req, res);
+  } catch {
+    /* framing headers are best-effort */
   }
-  const hit = rateLimit(req.ip || 'local');
-  if (!hit.ok) {
-    res.setHeader('Retry-After', String(hit.retryAfter));
-    res.status(429).json({ error: 'Too many requests. Try again shortly.' });
+  next();
+});
+app.use('/api', async (req, res, next) => {
+  if (req.path !== '/health' && req.path !== '/probe') {
+    const slug = (/\/tenants\/([a-z0-9-]+)/.exec(req.path) || [])[1] || '';
+    const hit = rateLimitTenant(req.ip || 'local', slug);
+    if (!hit.ok) {
+      res.setHeader('Retry-After', String(hit.retryAfter));
+      res.status(429).json({ error: 'Too many requests. Try again shortly.' });
+      return;
+    }
+  }
+  try {
+    res.locals.auth = await resolveAuth(req);
+  } catch {
+    res.locals.auth = null;
+  }
+  if (!isPublicApi(req) && !res.locals.auth) {
+    res.status(401).json({ error: 'Sign in required.' });
     return;
   }
   next();
@@ -78,11 +103,16 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 }
 
-async function configPayload() {
+async function configPayload(tenantId: string) {
+  const scoped = tenantId ? await tenantById(tenantId) : null;
+  const tenant = scoped || (await tenantBySlug(demoSlugForMode('hvac')));
+  const business = tenant;
   return {
     openaiConfigured: Boolean(process.env.OPENAI_API_KEY?.trim()),
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-    businessName: await getBusinessName(),
+    businessName: business?.name || (await getBusinessName()),
+    accentColor: business?.accentColor || '#c9ad72',
+    logoUrl: business?.logoUrl || '',
     liveModel: process.env.GEMINI_LIVE_MODEL || 'gemini-4-live',
     realtimeModel: process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1',
     realtimeVoice: resolveRealtimeVoice(),
@@ -152,7 +182,7 @@ app.get('/api/probe', async (_req, res) => {
 });
 
 app.get('/api/config', async (_req, res) => {
-  res.json(await configPayload());
+  res.json(await configPayload(tenantOf(res)));
 });
 
 app.put('/api/settings', async (req, res) => {
@@ -160,12 +190,13 @@ app.put('/api/settings', async (req, res) => {
     res.status(400).json({ error: 'Enter a business name.' });
     return;
   }
-  await setBusinessName(req.body.businessName);
-  res.json(await configPayload());
+  const name = await setBusinessName(req.body.businessName);
+  await updateTenant(tenantOf(res), { name });
+  res.json(await configPayload(tenantOf(res)));
 });
 
 app.get('/api/crm/summary', async (_req, res) => {
-  res.json(await crmSummary());
+  res.json(await crmSummary(tenantOf(res)));
 });
 
 app.get('/api/briefs', async (req, res) => {
@@ -174,7 +205,7 @@ app.get('/api/briefs', async (req, res) => {
   const status = typeof req.query.status === 'string' && isStatus(req.query.status) ? req.query.status : '';
   const stage = typeof req.query.stage === 'string' && isStage(req.query.stage) ? req.query.stage : '';
   const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 80) : '';
-  res.json(await listBriefs({ mode, urgency, status, stage, q }));
+  res.json(await listBriefs({ mode, urgency, status, stage, q }, tenantOf(res)));
 });
 
 type SessionAttempt = { turnDetection: TurnDetection; transcription: boolean };
@@ -186,19 +217,28 @@ const SESSION_ATTEMPTS: SessionAttempt[] = [
 let acceptedAttempt = 0;
 
 app.post('/api/realtime/session', async (req, res) => {
-  const pasted = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
-  const key = (pasted.startsWith('sk-') ? pasted : '') || process.env.OPENAI_API_KEY?.trim() || '';
+  const key = process.env.OPENAI_API_KEY?.trim() || '';
   if (!key) {
-    res.status(400).json({ error: 'No OpenAI API key is set. Add one in Settings or set OPENAI_API_KEY on the server.' });
+    res.status(400).json({ error: 'No OpenAI API key is set. Add OPENAI_API_KEY on the server.' });
     return;
   }
   if (!isMode(req.body?.mode)) {
-    res.status(400).json({ error: 'Choose HVAC or auto body.' });
+    res.status(400).json({ error: 'Choose a trade.' });
+    return;
+  }
+  const slug = typeof req.body?.tenantSlug === 'string' && req.body.tenantSlug ? req.body.tenantSlug : demoSlugForMode(req.body.mode);
+  const tenant = await tenantBySlug(slug);
+  if (!tenant) {
+    res.status(404).json({ error: 'Unknown business.' });
+    return;
+  }
+  if (tenant.status !== 'active' || (await capReached(tenant))) {
+    res.status(403).json({ error: 'Video quotes are paused right now.' });
     return;
   }
   const voice = resolveRealtimeVoice();
   const model = process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1';
-  const businessName = typeof req.body?.businessName === 'string' ? req.body.businessName : await getBusinessName();
+  const businessName = tenant.name;
   const resumeContext = cleanResumeContext(req.body?.resumeContext);
   const intake = cleanIntake(req.body.mode, req.body?.intake);
   try {
@@ -241,12 +281,15 @@ app.post('/api/realtime/session', async (req, res) => {
         return;
       }
       acceptedAttempt = index;
+      const minutes = Math.max(1, Math.min(tenant.maxMinutesPerCall, 15));
+      await recordSpendNanos(REALTIME_NANOS_PER_MINUTE * minutes, new Date(), tenant.id, 0, minutes);
       res.setHeader('Cache-Control', 'no-store');
       res.json({
         value: data.value,
         expiresAt: data.expires_at ?? null,
         model,
         voice,
+        maxMinutes: tenant.maxMinutesPerCall,
         turnDetection: attempt.turnDetection.type,
         transcription: attempt.transcription,
         resumed: Boolean(resumeContext),
@@ -265,13 +308,21 @@ app.post(
   '/api/briefs/:id/recording',
   express.raw({ type: () => true, limit: '200mb' }),
   async (req, res) => {
-    if (!(await getBrief(req.params.id))) {
-      res.status(404).json({ error: 'Brief not found.' });
+    const slug = typeof req.query.slug === 'string' ? req.query.slug : demoSlugForMode('hvac');
+    const tenant = await tenantBySlug(slug);
+    const token = req.get('x-intake-token') || (typeof req.query.token === 'string' ? req.query.token : '');
+    if (!tenant || !(await intakeTokenOk(req.params.id, token, tenant.id))) {
+      res.status(401).json({ error: 'Recording upload was not authorized.' });
       return;
     }
     const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     const mime = typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : 'video/webm';
     const saved = saveRecording(req.params.id, body, mime);
+    if (saved) {
+      const ext = saved.mime.includes('mp4') ? 'mp4' : 'webm';
+      const { storeObject } = await import('./media');
+      await storeObject(`t/${tenant.id}/recordings/${req.params.id}.${ext}`, saved.mime, body);
+    }
     if (!saved) {
       res.status(400).json({ error: 'The recording was empty.' });
       return;
@@ -281,8 +332,11 @@ app.post(
 );
 
 app.post('/api/briefs/:id/recording/part', express.raw({ type: () => true, limit: '8mb' }), async (req, res) => {
-  if (!(await getBrief(req.params.id))) {
-    res.status(404).json({ error: 'Brief not found.' });
+  const slug = typeof req.query.slug === 'string' ? req.query.slug : demoSlugForMode('hvac');
+  const tenant = await tenantBySlug(slug);
+  const token = req.get('x-intake-token') || (typeof req.query.token === 'string' ? req.query.token : '');
+  if (!tenant || !(await intakeTokenOk(req.params.id, token, tenant.id))) {
+    res.status(401).json({ error: 'Recording upload was not authorized.' });
     return;
   }
   const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
@@ -299,18 +353,31 @@ app.post('/api/briefs/:id/recording/part', express.raw({ type: () => true, limit
   res.status(201).json({ ok: true, complete: true, mime: saved.mime, url: `/api/briefs/${req.params.id}/recording` });
 });
 
-app.get('/api/briefs/:id/recording', (req, res) => {
-  const found = findRecording(req.params.id);
-  if (!found) {
+app.get('/api/briefs/:id/recording', async (req, res) => {
+  const tenantId = tenantOf(res);
+  const brief = await getBrief(req.params.id, tenantId);
+  if (!brief) {
     res.status(404).json({ error: 'No walkthrough video for this brief.' });
     return;
   }
-  sendRecording(req, res, found.file, found.mime);
+  const found = findRecording(req.params.id);
+  if (found) {
+    sendRecording(req, res, found.file, found.mime);
+    return;
+  }
+  const webm = await readObject(`t/${tenantId}/recordings/${req.params.id}.webm`);
+  const mp4 = webm ? null : await readObject(`t/${tenantId}/recordings/${req.params.id}.mp4`);
+  const bytes = webm || mp4;
+  if (!bytes) {
+    res.status(404).json({ error: 'No walkthrough video for this brief.' });
+    return;
+  }
+  sendBytes(req, res, bytes, webm ? 'video/webm' : 'video/mp4');
 });
 
 app.get('/api/briefs/:id/snapshots/:index', async (req, res) => {
   const index = Number(req.params.index);
-  const bytes = await readSnapshot(req.params.id, index);
+  const bytes = await readSnapshot(req.params.id, index, tenantOf(res));
   if (!bytes) {
     res.status(404).json({ error: 'Snapshot not found.' });
     return;
@@ -320,7 +387,7 @@ app.get('/api/briefs/:id/snapshots/:index', async (req, res) => {
 });
 
 app.get('/api/briefs/:id', async (req, res) => {
-  const brief = await getBrief(req.params.id);
+  const brief = await getBrief(req.params.id, tenantOf(res));
   if (!brief) {
     res.status(404).json({ error: 'Brief not found.' });
     return;
@@ -329,10 +396,30 @@ app.get('/api/briefs/:id', async (req, res) => {
 });
 
 app.post('/api/briefs', async (req, res) => {
-  const secret = typeof req.body?.apiKey === 'string' ? req.body.apiKey : '';
+  const secret = '';
   try {
     if (!isMode(req.body?.mode)) {
-      res.status(400).json({ error: 'Choose HVAC or auto body.' });
+      res.status(400).json({ error: 'Choose a trade.' });
+      return;
+    }
+    const choice = req.body?.consentChoice === 'yes' || req.body?.consentChoice === 'no' ? req.body.consentChoice : null;
+    const decision = recordingDecision(choice, Date.now());
+    if (!decision) {
+      res.status(400).json({ error: 'Choose Yes or No for recording consent.' });
+      return;
+    }
+    const slug = typeof req.body?.tenantSlug === 'string' && req.body.tenantSlug ? req.body.tenantSlug : demoSlugForMode(req.body.mode);
+    const tenant = await tenantBySlug(slug);
+    if (!tenant) {
+      res.status(404).json({ error: 'Unknown business.' });
+      return;
+    }
+    if (tenant.status !== 'active') {
+      res.status(403).json({ error: 'This business is not taking video quotes yet.' });
+      return;
+    }
+    if (await capReached(tenant)) {
+      res.status(403).json({ error: 'Video quotes are paused for today.' });
       return;
     }
     const transcript = parseTranscript(req.body.transcript);
@@ -357,11 +444,9 @@ app.post('/api/briefs', async (req, res) => {
       transcript: intake && intakeText ? [{ role: 'user', text: intake.problem.replace(/[.\s]+$/, '') + ' (' + intake.duration.toLowerCase() + ').', at: Date.now() }, ...transcript] : transcript,
       snapshotLabels: snapshots.map((shot) => shot.label),
       images: snapshots,
-      apiKey: secret,
       practice: Boolean(req.body.practice),
     });
     const createdAt = Date.now();
-    const consentAt = typeof req.body.consentAt === 'number' && Number.isFinite(req.body.consentAt) ? req.body.consentAt : null;
     const brief = await createBrief({
       id: randomUUID(),
       mode: req.body.mode,
@@ -386,14 +471,17 @@ app.post('/api/briefs', async (req, res) => {
       activity: freshActivity(createdAt),
       quote: null,
       safetyAlerts: [],
-      consentAt,
-      recordingOptOut: Boolean(req.body.recordingOptOut),
+      consentAt: decision.consentAt,
+      recordingOptOut: decision.recordingOptOut,
       qualityScore: typeof req.body.qualityScore === 'number' ? req.body.qualityScore : captureQualityScore(req.body.mode, snapshots.map((shot) => shot.label)),
       latencyMs: typeof req.body.latencyMs === 'number' && Number.isFinite(req.body.latencyMs) ? Math.round(req.body.latencyMs) : null,
-    });
-    const quoted = await ensureQuote(brief.id);
+    }, tenant.id);
+    await recordSpendNanos(0, new Date(), tenant.id, 1, 0);
+    await noteTestCall(tenant.id);
+    void emitTenantEvent(tenant.id, 'call.completed', { briefId: brief.id, mode: brief.mode });
+    const quoted = await ensureQuote(brief.id, false, tenant.id);
     console.log(`brief created ${brief.id} ${brief.mode} ${brief.urgency} ${brief.source}`);
-    res.status(201).json(quoted ?? brief);
+    res.status(201).json({ ...(quoted ?? brief), intakeToken: brief.intakeToken });
   } catch (error) {
     console.error(redact(error instanceof Error ? error.message : 'brief create failed', secret));
     res.status(500).json({ error: 'Could not save the visual brief.' });
@@ -405,7 +493,7 @@ app.patch('/api/briefs/:id', async (req, res) => {
     res.status(400).json({ error: 'Unknown status.' });
     return;
   }
-  const brief = await updateStatus(req.params.id, req.body.status);
+  const brief = await updateStatus(req.params.id, req.body.status, tenantOf(res));
   if (!brief) {
     res.status(404).json({ error: 'Brief not found.' });
     return;
@@ -414,7 +502,7 @@ app.patch('/api/briefs/:id', async (req, res) => {
 });
 
 app.post('/api/briefs/:id/quote', async (req, res) => {
-  const brief = await ensureQuote(req.params.id, true);
+  const brief = await ensureQuote(req.params.id, true, tenantOf(res));
   if (!brief) {
     res.status(404).json({ error: 'Brief not found.' });
     return;
@@ -423,7 +511,7 @@ app.post('/api/briefs/:id/quote', async (req, res) => {
 });
 
 app.patch('/api/briefs/:id/estimate', async (req, res) => {
-  const result = await editEstimate(req.params.id, req.body);
+  const result = await editEstimate(req.params.id, req.body, tenantOf(res));
   if (!result.ok) {
     res.status(result.status).json({ error: result.error });
     return;
@@ -432,7 +520,7 @@ app.patch('/api/briefs/:id/estimate', async (req, res) => {
 });
 
 app.post('/api/briefs/:id/approval', async (req, res) => {
-  const result = await decideApproval(req.params.id, req.body);
+  const result = await decideApproval(req.params.id, req.body, tenantOf(res));
   if (!result.ok) {
     res.status(result.status).json({ error: result.error });
     return;
@@ -441,7 +529,7 @@ app.post('/api/briefs/:id/approval', async (req, res) => {
 });
 
 app.patch('/api/briefs/:id/crm', async (req, res) => {
-  const result = await updateCrm(req.params.id, req.body);
+  const result = await updateCrm(req.params.id, req.body, tenantOf(res));
   if (!result.ok) {
     res.status(result.status).json({ error: result.error });
     return;
@@ -450,7 +538,7 @@ app.patch('/api/briefs/:id/crm', async (req, res) => {
 });
 
 app.post('/api/briefs/:id/notes', async (req, res) => {
-  const result = await addNote(req.params.id, req.body);
+  const result = await addNote(req.params.id, req.body, tenantOf(res));
   if (!result.ok) {
     res.status(result.status).json({ error: result.error });
     return;
@@ -459,7 +547,7 @@ app.post('/api/briefs/:id/notes', async (req, res) => {
 });
 
 app.delete('/api/briefs/:id', async (req, res) => {
-  if (!(await deleteBrief(req.params.id))) {
+  if (!(await deleteBrief(req.params.id, tenantOf(res)))) {
     res.status(404).json({ error: 'Brief not found.' });
     return;
   }
@@ -487,7 +575,7 @@ app.post('/api/public/quotes/:token/book', async (req, res) => {
 
 app.post('/api/briefs/:id/send', async (req, res) => {
   const origin = `${req.protocol}://${req.get('host')}`;
-  const result = await sendCustomerQuote(req.params.id, origin);
+  const result = await sendCustomerQuote(req.params.id, origin, tenantOf(res));
   if (!result.ok) {
     res.status(result.status).json({ error: result.error });
     return;
@@ -496,13 +584,13 @@ app.post('/api/briefs/:id/send', async (req, res) => {
 });
 
 app.get('/api/briefs/:id/audits', async (req, res) => {
-  const brief = await getBrief(req.params.id);
+  const brief = await getBrief(req.params.id, tenantOf(res));
   if (!brief) {
     res.status(404).json({ error: 'Brief not found.' });
     return;
   }
   const { listQuoteAudits } = await import('./store');
-  res.json(await listQuoteAudits(req.params.id));
+  res.json(await listQuoteAudits(req.params.id, tenantOf(res)));
 });
 
 app.post('/api/join-links', async (req, res) => {
@@ -510,7 +598,7 @@ app.post('/api/join-links', async (req, res) => {
     res.status(400).json({ error: 'Choose HVAC or auto body.' });
     return;
   }
-  const link = await createJoinLink(req.body.mode);
+  const link = await createJoinLink(req.body.mode, '', tenantOf(res));
   res.status(201).json(link);
 });
 
@@ -532,7 +620,7 @@ app.post('/api/integrations/pricebook/pull', async (_req, res) => {
 });
 
 app.post('/api/integrations/estimates/:id/push', async (req, res) => {
-  const brief = await getBrief(req.params.id);
+  const brief = await getBrief(req.params.id, tenantOf(res));
   if (!brief) {
     res.status(404).json({ error: 'Brief not found.' });
     return;
@@ -572,6 +660,8 @@ app.post('/api/integrations/servicem8/webhook', (req, res) => {
   if (!webhookOk(serviceM8WebhookSecret(), req, res)) return;
   res.json({ ok: true, vendor: 'servicem8' });
 });
+
+mountTenantApi(app);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Not found' });

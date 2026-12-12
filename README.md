@@ -65,6 +65,21 @@ Every new estimate stays in Pending Boss Approval until a lead tech approves it.
 
 The share card edits the business name and copies the HVAC and auto body links.
 
+## Businesses, pricebooks, and the website widget
+
+Each shop is a tenant. `/`, `/call/hvac`, `/call/auto-body`, and `/embed/hvac` stay on the seeded active `noblezu-demo` business, which carries the HVAC and auto body starter pricebooks. `/b/noblezu-auto-demo` is the auto body starter. New shops are added at `/admin`.
+
+Owners sign in at `/login` and see only their calls, pricebook, embed kit, and usage. The live voice stays `cedar`. The 74px white Photo button, the electrical safety banner, and the Yes/No recording question are not editable. Tenants can change the business name, logo, and one accent color. Prices are integer cents.
+
+Outside production, when `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD` are unset, the database bootstraps:
+
+- super-admin `admin@noblezu.demo` / `DemoAdmin-noblezu-2026`
+- demo owner `owner@noblezu.demo` / `DemoOwner-noblezu-2026`
+
+Those passwords are not seeded when `NODE_ENV=production`. Set the env vars (or `SUPER_ADMIN_TOKEN`) before relying on the desk in production. The embed notes are in `docs/embed-matrix.md`.
+
+To roll back: deploy the previous release. The migration only adds tables and nullable-default columns on the existing Postgres database, and it does not add a Render service. The previous release ignores the new tables. A local SQLite file under `DATA_DIR` can be deleted to start fresh.
+
 Briefs, quotes, consent timestamps, daily spend, keyframe bytes, and the quote audit trail live in Postgres when `DATABASE_URL` is set. With no `DATABASE_URL`, the same schema is created in SQLite under `DATA_DIR` (default `./data`) so local development and tests do not need a database server. Photo files are also cached on disk. Set `DATA_ENCRYPTION_KEY` to seal snapshots and recordings at rest. Twilio, SMTP, S3 or Cloudflare R2, LiveKit, ServiceTitan, and ServiceM8 stay off until their environment variables are set.
 
 ## Deploy on Render

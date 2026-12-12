@@ -352,6 +352,7 @@ function headlineFor(mode: Mode, fields: Record<string, string>, urgency: Urgenc
     const bits = [fields.issueType === 'General visual triage' ? '' : fields.issueType, fields.errorCode ? `code ${fields.errorCode}` : '', fields.brand].filter(Boolean);
     return bits.slice(0, 3).join(' · ') || 'HVAC visual walkthrough';
   }
+  if (mode !== 'auto-body') return fields.issueType || 'Service visual walkthrough';
   const bits = [fields.affectedPanels, fields.damageTypes, fields.make].filter(Boolean);
   return bits.slice(0, 3).join(' · ') || 'Auto body visual walkaround';
 }
@@ -401,7 +402,12 @@ export function buildLocalBrief(input: {
   snapshotLabels: string[];
 }): LocalBrief {
   const userText = userTextOf(input.transcript);
-  const fields = input.mode === 'hvac' ? hvacFields(userText) : autoFields(userText);
+  const fields =
+    input.mode === 'hvac'
+      ? hvacFields(userText)
+      : input.mode === 'auto-body'
+        ? autoFields(userText)
+        : { issueType: clip(userText, 160) || 'Service request' };
   const urgency = urgencyFromUserText(input.mode, userText);
   const who = input.customerName.trim() || (input.mode === 'hvac' ? 'The homeowner' : 'The customer');
   const said = userText

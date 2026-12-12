@@ -1,8 +1,10 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AdminPage } from './pages/AdminPage';
 import { CallPage } from './pages/CallPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { HomePage } from './pages/HomePage';
 import { JoinPage } from './pages/JoinPage';
+import { LoginPage } from './pages/LoginPage';
 import { QuotePage } from './pages/QuotePage';
 
 export function App() {
@@ -12,6 +14,9 @@ export function App() {
         <Route path="/" element={<HomePage />} />
         <Route path="/call/:mode" element={<CallPage />} />
         <Route path="/embed/:mode" element={<CallPage />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/admin" element={<AdminPage />} />
+        <Route path="/b/:slug" element={<CallPage />} />
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/quote/:token" element={<QuotePage />} />
         <Route path="/q/:token" element={<QuotePage />} />

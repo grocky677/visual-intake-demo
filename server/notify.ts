@@ -11,6 +11,11 @@ export function deliveryConfig(): { webhook: boolean; twilio: boolean; smtp: boo
   };
 }
 
+export async function sendOwnerMail(to: string, subject: string, body: string): Promise<string> {
+  if (!deliveryConfig().smtp || !to) return 'skipped';
+  return postSmtp(to, subject, body);
+}
+
 export async function deliverQuote(input: {
   toPhone: string;
   toEmail: string;

@@ -31,7 +31,7 @@ export function HomePage() {
           {MODE_LIST.map((mode) => (
             <article key={mode.id} className="mode-card">
               <p className="kicker">{mode.label}</p>
-              <h2 className="serif">{mode.id === 'hvac' ? 'Show the system.' : 'Walk the damage.'}</h2>
+              <h2 className="serif">{mode.headline}</h2>
               <p>{mode.summary}</p>
               <ul className="shots">
                 {mode.shots.map((shot) => (

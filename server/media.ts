@@ -1,9 +1,15 @@
 import { createHash, createHmac } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DEMO_TENANT_ID } from '../shared/tenant';
 import { seal } from './crypto';
 import { dataDir } from './db';
 import { getMedia, putMedia } from './store';
+
+function tenantFromMediaKey(key: string): string {
+  const match = /^t\/([0-9a-f-]{36})\//i.exec(key);
+  return match?.[1] || DEMO_TENANT_ID;
+}
 
 export type MediaDriver = 'local' | 'postgres' | 's3';
 
@@ -24,7 +30,7 @@ export async function storeObject(key: string, mime: string, bytes: Buffer): Pro
   const driver = mediaDriver();
   if (driver === 's3') return { driver, stored: await putS3(key, mime, bytes) };
   if (driver === 'postgres') {
-    await putMedia(key, mime, bytes);
+    await putMedia(key, mime, bytes, tenantFromMediaKey(key));
     return { driver, stored: true };
   }
   const safe = key.replace(/[^a-zA-Z0-9._/-]/g, '_');
@@ -37,7 +43,7 @@ export async function storeObject(key: string, mime: string, bytes: Buffer): Pro
 export async function readObject(key: string): Promise<Buffer | null> {
   const driver = mediaDriver();
   if (driver === 'postgres') {
-    const found = await getMedia(key);
+    const found = await getMedia(key, tenantFromMediaKey(key));
     return found?.bytes ?? null;
   }
   if (driver === 's3') return null;

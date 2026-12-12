@@ -549,6 +549,9 @@ export function JobWorkspace({
                 >
                   Save line items
                 </button>
+                {job.quote.overMax && (
+                  <p className="safety-banner" data-testid="over-max">Over your own maximum</p>
+                )}
                 <label className="field">
                   <span>Approver</span>
                   <input value={approver} placeholder="Lead tech name" onChange={(event) => setApprover(event.target.value)} />

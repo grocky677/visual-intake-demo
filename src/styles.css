@@ -604,6 +604,10 @@ h1 em, h2 em { font-style: italic; font-weight: 400; color: var(--gold); }
 .badge-mode, .pill-new_call, .pill-sent, .pill-scheduled { background: rgba(232, 227, 216, 0.08); color: var(--champagne); }
 .safety-banner { background: #9b2330; color: #fff; font-weight: 650; }
 .ft.capture { width: 74px; height: 74px; background: #fff; color: #111; }
+.tenant-logo { height: 48px; width: auto; display: block; margin-bottom: 8px; }
+select, textarea { width: 100%; background: #171614; color: var(--champagne); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 18px; align-items: center; }
+.qr-card svg { width: 160px; height: 160px; background: #fff; }
 .mini-pill.cc[aria-pressed="true"] { background: #fff; color: #111; }
 .photo-toast { background: rgba(232, 227, 216, 0.96); color: #111110; border: 1px solid var(--gold); }
 

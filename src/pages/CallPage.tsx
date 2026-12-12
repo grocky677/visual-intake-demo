@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
-import { getConfig } from '../api';
 import { SettingsModal } from '../components/SettingsModal';
 import { Shell } from '../components/Shell';
 import { formatElapsed } from '../format';
@@ -15,7 +14,7 @@ import { resolveCedarProvider } from '../../shared/provider';
 import { INTAKE, missingIntake, type Intake } from '../../shared/intake';
 import { requiredShots } from '../../shared/crm';
 import { frameCoach } from '../../shared/frameQuality';
-import { URGENCY_LABEL, isMode } from '../../shared/types';
+import { URGENCY_LABEL, isMode, type Mode } from '../../shared/types';
 import {
   RECORDING_NO_DETAIL,
   RECORDING_NO_LABEL,
@@ -27,16 +26,23 @@ import {
   type RecordingChoice,
 } from '../../shared/recordingConsent';
 
+const ELECTRICAL_BANNER = 'Electrical safety: do not touch, test, or replace the fuse, wiring, or control board. Keep the furnace panel closed. If you smell gas, leave the area and call your gas utility.';
+
 export function CallPage() {
   const params = useParams();
-  const mode = isMode(params.mode) ? params.mode : null;
+  const location = useLocation();
+  const hosted = location.pathname.startsWith('/b/');
+  const slug = hosted ? params.slug || '' : 'noblezu-demo';
+  const routeMode = isMode(params.mode) ? params.mode : null;
+  const [tenantMode, setTenantMode] = useState<Mode | null>(null);
+  const mode = routeMode || tenantMode;
   const session = useCallSession();
   const info = mode ? MODES[mode] : null;
   const [businessName, setBusinessName] = useState(DEFAULT_BUSINESS_NAME);
   const [openaiConfigured, setOpenaiConfigured] = useState(false);
-  const [geminiConfigured, setGeminiConfigured] = useState(false);
-  const [liveModel, setLiveModel] = useState('gemini-4-live');
-  const [realtimeModel, setRealtimeModel] = useState('gpt-realtime-2.1');
+  const geminiConfigured = false;
+  const liveModel = 'gemini-4-live';
+  const realtimeModel = 'gpt-realtime-2.1';
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [configLoaded, setConfigLoaded] = useState(false);
@@ -48,25 +54,72 @@ export function CallPage() {
   const [entryError, setEntryError] = useState('');
   const [captions, setCaptions] = useState(false);
   const [recordingChoice, setRecordingChoice] = useState<RecordingChoice | null>(null);
+  const [accent, setAccent] = useState('');
+  const [logoUrl, setLogoUrl] = useState('');
+  const [consentText, setConsentText] = useState('');
+  const [disclaimer, setDisclaimer] = useState('');
+  const [gate, setGate] = useState<'open' | 'soon' | 'paused' | 'loading'>('loading');
+  const [phone, setPhone] = useState('');
   const [confirmEnd, setConfirmEnd] = useState(false);
-  const location = useLocation();
   const embed = location.pathname.startsWith('/embed/');
 
   useEffect(() => {
-    if (!info) return;
-    document.title = `${info.label} · Visual Intake`;
-    void getConfig()
-      .then((config) => {
-        setBusinessName(config.businessName);
-        setOpenaiConfigured(config.openaiConfigured);
-        setGeminiConfigured(config.geminiConfigured);
-        setLiveModel(config.liveModel);
-        setRealtimeModel(config.realtimeModel);
+    let cancel = false;
+    void fetch(`/api/public/tenants/${encodeURIComponent(slug)}/widget-config`)
+      .then(async (response) => (response.ok ? response.json() : null))
+      .then((config: { name?: string; openaiConfigured?: boolean; accentColor?: string; logoUrl?: string; consentText?: string; disclaimer?: string; trade?: string; status?: string; capReached?: boolean; phone?: string } | null) => {
+        if (cancel || !config) {
+          if (!cancel) setGate('open');
+          return;
+        }
+        setBusinessName(config.name || DEFAULT_BUSINESS_NAME);
+        setOpenaiConfigured(Boolean(config.openaiConfigured));
+        setAccent(config.accentColor || '');
+        setLogoUrl(config.logoUrl || '');
+        setConsentText(config.consentText || '');
+        setDisclaimer(config.disclaimer || '');
+        setPhone(config.phone || '');
+        if (!routeMode && isMode(config.trade)) setTenantMode(config.trade);
+        if (config.status === 'draft' || config.status === 'paused') setGate('soon');
+        else if (config.capReached) setGate('paused');
+        else setGate('open');
         setConfigLoaded(true);
       })
-      .catch(() => undefined);
-  }, [info]);
+      .catch(() => {
+        if (!cancel) setGate('open');
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [slug, routeMode]);
 
+  useEffect(() => {
+    if (!info) return;
+    document.title = `${businessName} · ${info.label}`;
+  }, [info, businessName]);
+
+  if (!hosted && (!mode || !info)) return <Navigate to="/" replace />;
+  if (hosted && gate === 'loading') {
+    return (
+      <Shell>
+        <main className="page"><p className="fine">Loading…</p></main>
+      </Shell>
+    );
+  }
+  if (hosted && (gate === 'soon' || gate === 'paused')) {
+    return (
+      <Shell>
+        <main className="page">
+          <section className="entry-card">
+            <h1 className="serif" data-testid="business-name">{businessName}</h1>
+            <p className="lede" data-testid="closed-message">
+              {gate === 'paused' ? `Video quotes are paused for today — call us at ${phone || 'the shop'}` : `Opening soon — call us at ${phone || 'the shop'}`}
+            </p>
+          </section>
+        </main>
+      </Shell>
+    );
+  }
   if (!mode || !info) return <Navigate to="/" replace />;
   const activeMode = mode;
 
@@ -112,6 +165,8 @@ export function CallPage() {
       intake,
       consentAt: decision.consentAt,
       recordingOptOut: decision.recordingOptOut,
+      consentChoice: recordingChoice ?? undefined,
+      tenantSlug: slug,
     });
   }
 
@@ -174,6 +229,7 @@ export function CallPage() {
           </p>
         )}
         {session.degraded && <p className="safety-banner calm">Live voice dropped. The camera is still on. Photos and notes will save when you end the call.</p>}
+        {activeMode === 'hvac' && <p className="safety-banner" data-testid="electrical-safety">{ELECTRICAL_BANNER}</p>}
         {session.safety && <p className="safety-banner">{session.safety}</p>}
         {session.micBlocked && <p className="safety-banner calm">Microphone is blocked. The camera still records the walkthrough.</p>}
         {(session.liveStatus === 'reconnecting' || session.liveStatus === 'offline') && (
@@ -295,10 +351,11 @@ export function CallPage() {
         )
       }
     >
-      <main className={embed ? 'page embed' : 'page'}>
+      <main className={embed ? 'page embed' : 'page'} style={accent ? ({ ['--accent']: accent, ['--gold']: accent, ['--pine']: accent, ['--pine-2']: accent } as CSSProperties) : undefined}>
         <section className="entry-card">
           <Link className="back" to="/">All modes</Link>
           <p className="kicker">{info.label}</p>
+          {logoUrl ? <img className="tenant-logo" alt="" src={logoUrl} /> : null}
           <h1 className="serif" data-testid="business-name">{businessName}</h1>
           <p className="lede">A live visual call for dispatch. The camera stays in the browser.</p>
           <ol className="checklist">
@@ -385,6 +442,7 @@ export function CallPage() {
               role="group"
               aria-labelledby="recording-question"
             >
+              {consentText && <p data-testid="consent-text">{consentText}</p>}
               <p id="recording-question" className="consent-question">{RECORDING_QUESTION}</p>
               <p className="consent-note">{RECORDING_NOTE}</p>
               <div className="consent-choice">
@@ -429,6 +487,8 @@ export function CallPage() {
                     : 'Choose Yes or No to start. Nothing is selected yet.'}
               </p>
             </div>
+            {activeMode === 'hvac' && <p className="safety-banner" data-testid="electrical-safety">{ELECTRICAL_BANNER}</p>}
+            {disclaimer && <p className="note" data-testid="disclaimer">{disclaimer}</p>}
             <p className="fine">Live voice assistant (calm male voice). The server key stays off the page.</p>
             {(entryError || session.error) && (
               <p className="error-banner" data-testid="entry-error">

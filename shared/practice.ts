@@ -55,6 +55,27 @@ export function practiceSteps(mode: Mode, businessName: string): PracticeStep[] 
     ];
   }
 
+  if (mode !== 'auto-body') {
+    const label = mode.replace('-', ' ');
+    return [
+      {
+        id: 'overview',
+        label: 'Overview',
+        caption: `Hi, I'm the visual intake assistant for ${name}. We'll film the ${label} problem so a technician can prepare. This is not a binding price and not a repair lesson. Start with a wide, well-lit shot of the area.`,
+      },
+      {
+        id: 'close',
+        label: 'Close-up',
+        caption: 'Move in on the problem and hold still. If there is a model sticker you can reach safely, show that next.',
+      },
+      {
+        id: 'done',
+        label: 'Closing',
+        caption: 'That gives the team a starting point. End the call when you are ready and the shop will review the frames.',
+      },
+    ];
+  }
+
   return [
     {
       id: 'corner',
