@@ -30,8 +30,7 @@ export function HomePage() {
         <div className="mode-grid">
           {MODE_LIST.map((mode) => (
             <article key={mode.id} className="mode-card">
-              <p className="kicker">{mode.label}</p>
-              <h2 className="serif">{mode.headline}</h2>
+              <h2 className="serif" data-testid={`trade-card-${mode.id}`}>{mode.label}</h2>
               <p>{mode.summary}</p>
               <ul className="shots">
                 {mode.shots.map((shot) => (
