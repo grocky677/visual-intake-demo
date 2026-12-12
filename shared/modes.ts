@@ -18,11 +18,10 @@ export const MODES: Record<Mode, ModeInfo> = {
     path: '/call/hvac',
     summary: 'Thermostat, equipment, the data plate, and any leak or ice — so the technician rolls with the right context.',
     shots: [
-      'Thermostat screen and any error code',
-      'Indoor furnace or air handler, panels closed',
-      'Outdoor condenser, if you can reach it safely',
-      'Model and serial data plate',
-      'Visible water, ice, or damage',
+      'Data plate / model and serial',
+      'Wide shot of the unit',
+      'Close-up of the issue, wiring, or capacitor',
+      'Thermostat or error code',
     ],
     safety:
       'Visual dispatch and triage only. This call never gives a binding price, and it will not walk you through electrical, refrigerant, or gas-line repairs. If you smell gas, leave the area and call your gas utility.',
@@ -34,10 +33,10 @@ export const MODES: Record<Mode, ModeInfo> = {
     path: '/call/auto-body',
     summary: 'A lit walkaround, close-ups of the damage, and the VIN — estimate prep, not a final number.',
     shots: [
-      'A slow walkaround in even light',
-      'Close-ups of dents, scratches, or paint damage',
-      'Interior only if it is part of the job',
-      'VIN sticker on the driver door jamb',
+      'Wide vehicle angle',
+      'Close-up of the damage',
+      'Adjacent panel or gap',
+      'VIN on the door jamb',
     ],
     safety:
       'Estimate prep only. The frames help the shop get ready. Nothing said on this call is a binding quote.',

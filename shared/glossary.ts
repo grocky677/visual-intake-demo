@@ -1,0 +1,77 @@
+/** Trade terms for the live session, the transcriber, and the quoting prompt. No prices. */
+export const HVAC_KEYTERMS = [
+  'Carrier',
+  'Trane',
+  'Lennox',
+  'Goodman',
+  'Rheem',
+  'York',
+  'Bryant',
+  'Daikin',
+  'Mitsubishi',
+  'American Standard',
+  'SEER',
+  'SEER2',
+  'R-410A',
+  'R-32',
+  'R-22',
+  'capacitor',
+  'dual-run capacitor',
+  'contactor',
+  'compressor',
+  'condenser',
+  'evaporator',
+  'TXV',
+  'blower motor',
+  'hot surface igniter',
+  'flame sensor',
+  'heat exchanger',
+  'pressure switch',
+  'condensate',
+  'P-trap',
+  'GFCI',
+  'disconnect',
+  'data plate',
+  'air handler',
+  'mini-split',
+  'heat pump',
+  'furnace',
+  'thermostat',
+  'error code',
+  'short cycling',
+] as const;
+
+export const AUTO_KEYTERMS = [
+  'bumper cover',
+  'fender',
+  'quarter panel',
+  'hood',
+  'rocker panel',
+  'R&I',
+  'R&R',
+  'blend',
+  'OEM',
+  'aftermarket',
+  'ADAS',
+  'calibration',
+  'clear coat',
+  'paint transfer',
+  'panel gap',
+  'VIN',
+  'door jamb',
+  'dent',
+  'crease',
+  'scrape',
+] as const;
+
+export const TRADE_KEYTERMS = [...HVAC_KEYTERMS, ...AUTO_KEYTERMS];
+
+export const GLOSSARY_TEXT = [
+  'Trades glossary. Use these words when you hear them. Do not invent a model number.',
+  'HVAC brands: Carrier, Trane, Lennox, Goodman, Rheem, York, Bryant, Daikin, Mitsubishi, American Standard.',
+  'HVAC parts: SEER and SEER2 are efficiency ratings. R-410A, R-32, and R-22 are refrigerants. A capacitor (often a dual-run can) starts the compressor and the outdoor fan. A contactor is the relay that sends power to the condenser. The compressor pumps refrigerant. The condenser is the outdoor coil. The evaporator is the indoor coil. A TXV meters refrigerant. A blower motor moves air. An igniter lights the burners. A flame sensor proves flame. Also: heat exchanger, pressure switch, condensate drain, P-trap, GFCI, outdoor disconnect, data plate, air handler, mini-split, heat pump, furnace, thermostat, error code, short cycling.',
+  'Auto body: bumper cover, fender, quarter panel, hood, rocker. R&I means remove and install. R&R means remove and replace. A blend paints into the next panel so the color matches. OEM is the original part. Aftermarket is a non-original part. ADAS calibration is the camera and radar aim after a repair. Also: clear coat, paint transfer, panel gap, VIN on the door jamb, dent, crease, scrape.',
+].join(' ');
+
+/** Short hint for the speech transcriber. Kept compact so the session shape stays compatible. */
+export const TRANSCRIPTION_PROMPT = TRADE_KEYTERMS.join(', ');

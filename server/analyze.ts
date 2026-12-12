@@ -8,6 +8,9 @@ import {
   type QuoteLineInput,
 } from '../shared/pricing';
 import type { Mode, VisualBrief } from '../shared/types';
+import { GLOSSARY_TEXT } from '../shared/glossary';
+import { breakerFailure, breakerOpen, breakerSuccess } from './breaker';
+import { logError } from './log';
 import { modelCostNanos, quotingBudgetOpen, recordSpendNanos } from './spend';
 
 export const QUOTE_MODEL = 'gpt-4.1-mini';
@@ -439,13 +442,24 @@ function autoAnalysis(brief: VisualBrief, business: string): Analysis {
   };
 }
 
+/** "No burnt smell" is not a burnt fuse. A humming condenser is a capacitor job. */
+export function classifyHvac(blob: string): 'fuse' | 'capacitor' | 'general' {
+  const cleaned = blob.replace(/\bno\s+burnt\s+smell\b/g, ' ').replace(/\bno\s+burn(?:t|ed)(?:\s+smell)?\b/g, ' ');
+  const capacitor =
+    /capacitor|humming|hums|not spinning|hard start/.test(blob) || (/cool/.test(blob) && /outdoor|condenser|hum/.test(blob));
+  const positiveFuse = /fuse|scorch|burnt|burned|\b3\s?a\b/.test(cleaned) && /heat|furnace|blower|no heat/.test(cleaned);
+  if (capacitor && !/fuse|scorch|\b3\s?a\b/.test(cleaned)) return 'capacitor';
+  if (positiveFuse) return 'fuse';
+  if (capacitor) return 'capacitor';
+  return 'general';
+}
+
 export function analyzeDeterministic(brief: VisualBrief, businessName: string): Analysis {
   const blob = textOf(brief);
   if (brief.mode === 'auto-body') return autoAnalysis(brief, businessName);
-  if (/fuse|scorch|burnt|burned|3\s?a/.test(blob) && /heat|furnace|blower|thermostat|no heat/.test(blob)) return fuseAnalysis(brief, businessName);
-  if (/capacitor|humming|hums|not spinning|hard start/.test(blob) || (/cool/.test(blob) && /outdoor|condenser|hum/.test(blob))) {
-    return capacitorAnalysis(brief, businessName);
-  }
+  const kind = classifyHvac(blob);
+  if (kind === 'fuse') return fuseAnalysis(brief, businessName);
+  if (kind === 'capacitor') return capacitorAnalysis(brief, businessName);
   return hvacGeneral(brief, businessName);
 }
 
@@ -590,7 +604,7 @@ function catalogPrompt(mode: Mode): string {
 
 async function analyzeWithOpenAI(brief: VisualBrief, businessName: string, fallback: Analysis): Promise<Analysis | null> {
   const key = process.env.OPENAI_API_KEY?.trim() || '';
-  if (!key || !quotingBudgetOpen()) return null;
+  if (!key || breakerOpen('openai-quote') || !(await quotingBudgetOpen())) return null;
   const model = process.env.OPENAI_QUOTE_MODEL?.trim() || QUOTE_MODEL;
   const payload = {
     mode: brief.mode,
@@ -620,6 +634,7 @@ async function analyzeWithOpenAI(brief: VisualBrief, businessName: string, fallb
             role: 'system',
             content: [
               'You are a service-trade quoting analyst for HVAC and auto body.',
+              GLOSSARY_TEXT,
               'Select the diagnosis, scope, and line items. Never output prices, dollar amounts, totals, tax, or hourly rates.',
               'The server prices every line from a rate card. If you include a price it will be ignored.',
               `Use only these codes: ${catalogPrompt(brief.mode)}.`,
@@ -638,7 +653,8 @@ async function analyzeWithOpenAI(brief: VisualBrief, businessName: string, fallb
     });
     const bodyText = await response.text();
     if (!response.ok) {
-      console.error(`quote model failed (${response.status})`);
+      breakerFailure('openai-quote');
+      logError(`quote model failed (${response.status})`);
       return null;
     }
     const body = JSON.parse(bodyText) as {
@@ -647,14 +663,16 @@ async function analyzeWithOpenAI(brief: VisualBrief, businessName: string, fallb
     };
     const promptTokens = body.usage?.prompt_tokens ?? 2_000;
     const completionTokens = body.usage?.completion_tokens ?? 800;
-    recordSpendNanos(modelCostNanos(promptTokens, completionTokens));
+    await recordSpendNanos(modelCostNanos(promptTokens, completionTokens));
     const content = body.choices?.[0]?.message?.content;
     if (!content) return null;
     const parsed = analysisFromModel(JSON.parse(content) as unknown, brief, businessName, fallback);
     if (!parsed) return null;
+    breakerSuccess('openai-quote');
     return { ...parsed, model };
   } catch (error) {
-    console.error(error instanceof Error ? error.message : 'quote model failed');
+    breakerFailure('openai-quote');
+    logError(error instanceof Error ? error.message : 'quote model failed');
     return null;
   }
 }

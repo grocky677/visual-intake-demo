@@ -1,5 +1,6 @@
 import type { Mode, Urgency } from './types';
-import type { PriceTotals, QuoteLineInput } from './pricing';
+import type { PriceTotals, QuoteLineInput, QuoteMathAudit } from './pricing';
+import type { LineEvidence } from './evidence';
 
 export const STAGES = [
   'new_call',
@@ -90,6 +91,9 @@ export type JobQuote = {
   customer: CustomerCopy;
   lines: QuoteLineInput[];
   priced: PriceTotals;
+  catalogVersion?: string;
+  mathAudit?: QuoteMathAudit;
+  evidence?: LineEvidence[];
 };
 
 export function isStage(value: unknown): value is CrmStage {
@@ -114,7 +118,12 @@ export function collectSafetyAlerts(brief: {
   fields: Record<string, string>;
   transcript: { text: string }[];
 }): string[] {
-  const text = [brief.headline, brief.summary, ...Object.values(brief.fields), ...brief.transcript.map((line) => line.text)].join('\n');
+  const text = [brief.headline, brief.summary, ...Object.values(brief.fields), ...brief.transcript.map((line) => line.text)]
+    .join('\n')
+    .replace(/\bno\s+burnt\s+smell\b/gi, ' ')
+    .replace(/\bno\s+burn(?:t|ed)(?:\s+smell)?\b/gi, ' ')
+    .replace(/\bno\s+smoke\b/gi, ' ')
+    .replace(/\bno\s+sparks?\b/gi, ' ');
   const alerts: string[] = [];
   if (/burnt|burned|scorch|blown fuse|sparking|electrical burn|3\s?a fuse/i.test(text)) {
     alerts.push('Electrical burn or blown fuse. Lockout/tagout and power off before any board or wiring work.');
@@ -134,24 +143,37 @@ export function collectSafetyAlerts(brief: {
 export type MissedShot = { label: string; pattern: RegExp };
 
 export const HVAC_SHOTS: MissedShot[] = [
-  { label: 'thermostat front and base wiring', pattern: /thermostat/i },
-  { label: 'data plate (serial and manufacture date)', pattern: /plate|serial|data label/i },
-  { label: 'control board, fuse holder, and fuse', pattern: /board|fuse/i },
-  { label: 'air filter', pattern: /filter/i },
-  { label: 'breaker panel', pattern: /breaker|panel/i },
-  { label: 'blower and wiring', pattern: /blower/i },
+  { label: 'Data plate / model and serial', pattern: /plate|serial|data label/i },
+  { label: 'Wide shot of the unit', pattern: /wide|outdoor|condenser|furnace|air handler|indoor unit/i },
+  { label: 'Close-up of the issue, wiring, or capacitor', pattern: /close|wiring|capacitor|issue|damage|board|fuse/i },
+  { label: 'Thermostat or error code', pattern: /thermostat|error/i },
 ];
 
 export const AUTO_SHOTS: MissedShot[] = [
-  { label: 'full vehicle in daylight', pattern: /full|vehicle|walk/i },
-  { label: 'close-up of each damaged panel', pattern: /damage|bumper|fender|door|close/i },
-  { label: 'VIN on the door jamb', pattern: /vin/i },
+  { label: 'Wide vehicle angle', pattern: /wide|walkaround|full vehicle|vehicle angle/i },
+  { label: 'Close-up of the damage', pattern: /close|damage|dent|scratch|scrape|bumper|fender/i },
+  { label: 'Adjacent panel or gap', pattern: /gap|adjacent/i },
+  { label: 'VIN on the door jamb', pattern: /vin|jamb/i },
 ];
 
+export function requiredShots(mode: Mode): MissedShot[] {
+  return mode === 'hvac' ? HVAC_SHOTS : AUTO_SHOTS;
+}
+
 export function missedShotLabels(mode: Mode, labels: string[]): string[] {
-  const shots = mode === 'hvac' ? HVAC_SHOTS : AUTO_SHOTS;
   const blob = labels.join(' | ');
-  return shots.filter((shot) => !shot.pattern.test(blob)).map((shot) => shot.label);
+  return requiredShots(mode)
+    .filter((shot) => !shot.pattern.test(blob))
+    .map((shot) => shot.label);
+}
+
+/** 0–100 from how many required shots were captured. */
+export function captureQualityScore(mode: Mode, labels: string[]): number {
+  const shots = requiredShots(mode);
+  if (!shots.length) return 0;
+  const blob = labels.join(' | ');
+  const hit = shots.filter((shot) => shot.pattern.test(blob)).length;
+  return Math.round((hit / shots.length) * 100);
 }
 
 export function urgencySentence(urgency: Urgency): string {

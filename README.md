@@ -65,11 +65,11 @@ Every new estimate stays in Pending Boss Approval until a lead tech approves it.
 
 The share card edits the business name and copies the HVAC and auto body links.
 
-Briefs, quotes, and JPEGs live in SQLite plus files under `DATA_DIR` (default `./data`).
+Briefs, quotes, consent timestamps, daily spend, keyframe bytes, and the quote audit trail live in Postgres when `DATABASE_URL` is set. With no `DATABASE_URL`, the same schema is created in SQLite under `DATA_DIR` (default `./data`) so local development and tests do not need a database server. Photo files are also cached on disk. Set `DATA_ENCRYPTION_KEY` to seal snapshots and recordings at rest. Twilio, SMTP, S3 or Cloudflare R2, LiveKit, ServiceTitan, and ServiceM8 stay off until their environment variables are set.
 
 ## Deploy on Render
 
-`render.yaml` defines a Node web service on the starter plan with a 1 GB disk mounted at `/var/data`. Disks are single-instance and replace zero-downtime deploys with a short swap. Only files under that mount survive a restart, so `DATA_DIR` is set to `/var/data`.
+`render.yaml` defines one Node web service on the starter plan and a Basic Postgres database. `DATABASE_URL` is wired from that database. The service binds `0.0.0.0` and uses `PORT`.
 
 Add `GEMINI_API_KEY` in the Dashboard (the blueprint leaves it unset). Render terminates TLS, so an iPhone can open the `onrender.com` URL directly.
 
@@ -78,7 +78,7 @@ npm ci --include=dev && npm run build
 npm start
 ```
 
-Health check: `GET /api/health`.
+Health check: `GET /healthz` (and `GET /api/health`). Both report the server and the database. `GET /api/probe` is the synthetic check.
 
 ## Safety
 

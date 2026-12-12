@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ActivityEvent, JobQuote } from '../shared/crm';
 import { analyzeDeterministic } from './analyze';
-import { priceQuote, rateCardFor } from '../shared/pricing';
+import { CATALOG_VERSION, mathAudit, priceQuote, rateCardFor } from '../shared/pricing';
 import type { TranscriptLine, VisualBrief } from '../shared/types';
 
 export type DemoSeed = Omit<VisualBrief, 'snapshots' | 'hasRecording' | 'recordingUrl'> & {
@@ -50,6 +50,8 @@ function quoteFrom(brief: VisualBrief, businessName: string, at: number): JobQuo
     customer: analysis.customer,
     lines: analysis.lines,
     priced,
+    catalogVersion: CATALOG_VERSION,
+    mathAudit: mathAudit(priced, at),
   };
 }
 

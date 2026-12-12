@@ -2,7 +2,10 @@ import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { originAllowed, attachRelay } from './relay';
 import { attachRealtimeRelay } from './realtimeRelay';
-import { closeDb, getBusinessName } from './store';
+import { inflightRequests, waitForDrain } from './lifecycle';
+import { logInfo } from './log';
+import { startQuoteWorker, stopQuoteWorker } from './queue';
+import { businessNameNow, closeDb, openDb } from './store';
 import { createApp } from './app';
 
 const app = createApp();
@@ -37,7 +40,7 @@ realtimeSockets.on('connection', (socket, request) => {
   attachRealtimeRelay(socket, {
     apiKey: () => process.env.OPENAI_API_KEY?.trim() || '',
     model: () => process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1',
-    businessName: getBusinessName,
+    businessName: businessNameNow,
   });
 });
 let liveSessions = 0;
@@ -56,23 +59,42 @@ sockets.on('connection', (socket, request) => {
     liveSessions = Math.max(0, liveSessions - 1);
   });
   attachRelay(socket, {
-    businessName: getBusinessName,
+    businessName: businessNameNow,
     serverApiKey: () => process.env.GEMINI_API_KEY || '',
   });
 });
 
 const port = Number(process.env.PORT) || 3000;
-server.listen(port, '0.0.0.0', () => {
-  console.log(`Visual Intake listening on http://0.0.0.0:${port}`);
-});
+let stopping = false;
+const stopWorker = startQuoteWorker();
 
-function shutdown(): void {
-  server.close(() => {
-    closeDb();
-    process.exit(0);
+async function main(): Promise<void> {
+  await openDb();
+  server.listen(port, '0.0.0.0', () => {
+    logInfo(`Visual Intake listening on http://0.0.0.0:${port}`);
   });
-  setTimeout(() => process.exit(0), 5000).unref();
 }
 
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
+function shutdown(signal: string): void {
+  if (stopping) return;
+  stopping = true;
+  logInfo(`received ${signal}, draining`);
+  stopWorker();
+  stopQuoteWorker();
+  for (const socket of sockets.clients) socket.close(1001, 'draining');
+  for (const socket of realtimeSockets.clients) socket.close(1001, 'draining');
+  server.close(() => {
+    void closeDb().finally(() => process.exit(0));
+  });
+  void waitForDrain(8_000, inflightRequests).finally(() => {
+    setTimeout(() => process.exit(0), 1000).unref();
+  });
+}
+
+void main().catch((error) => {
+  logInfo(error instanceof Error ? error.message : 'server failed to start');
+  process.exit(1);
+});
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

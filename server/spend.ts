@@ -1,12 +1,9 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { openDatabase } from './db';
+import { closeDatabase } from './db';
 
 /** gpt-4.1-mini: $0.40 / 1M input tokens, $1.60 / 1M output tokens. Stored in nano-dollars. */
 const INPUT_NANOS_PER_TOKEN = 400;
 const OUTPUT_NANOS_PER_TOKEN = 1_600;
-
-let spendDb: DatabaseSync | null = null;
 
 export type SpendView = {
   capNanos: number;
@@ -18,27 +15,8 @@ export type SpendView = {
   day: string;
 };
 
-function dataDir(): string {
-  return process.env.DATA_DIR || path.join(process.cwd(), 'data');
-}
-
-function database(): DatabaseSync {
-  if (spendDb) return spendDb;
-  fs.mkdirSync(dataDir(), { recursive: true });
-  const db = new DatabaseSync(path.join(dataDir(), 'visual-intake.sqlite'), { timeout: 3000 });
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS openai_spend (
-      day TEXT PRIMARY KEY,
-      nanos INTEGER NOT NULL
-    );
-  `);
-  spendDb = db;
-  return db;
-}
-
-export function closeSpendDb(): void {
-  spendDb?.close();
-  spendDb = null;
+export async function closeSpendDb(): Promise<void> {
+  await closeDatabase();
 }
 
 export function quoteCapNanos(): number {
@@ -58,11 +36,12 @@ export function utcDay(now = new Date()): string {
   return now.toISOString().slice(0, 10);
 }
 
-export function spendView(now = new Date()): SpendView {
+export async function spendView(now = new Date()): Promise<SpendView> {
   const capNanos = quoteCapNanos();
   const day = utcDay(now);
-  const row = database().prepare('SELECT nanos FROM openai_spend WHERE day = ?').get(day) as { nanos: number } | undefined;
-  const spentNanos = row?.nanos ?? 0;
+  const db = await openDatabase();
+  const row = await db.get<{ nanos: number }>('SELECT nanos FROM openai_spend WHERE day = ?', [day]);
+  const spentNanos = Number(row?.nanos ?? 0);
   const remainingNanos = Math.max(0, capNanos - spentNanos);
   return {
     capNanos,
@@ -75,19 +54,20 @@ export function spendView(now = new Date()): SpendView {
   };
 }
 
-export function recordSpendNanos(nanos: number, now = new Date()): SpendView {
+export async function recordSpendNanos(nanos: number, now = new Date()): Promise<SpendView> {
   const amount = Number.isFinite(nanos) ? Math.max(0, Math.trunc(nanos)) : 0;
   const day = utcDay(now);
-  database()
-    .prepare(
-      `INSERT INTO openai_spend (day, nanos) VALUES (?, ?)
-       ON CONFLICT(day) DO UPDATE SET nanos = nanos + excluded.nanos`,
-    )
-    .run(day, amount);
+  const db = await openDatabase();
+  await db.run(
+    `INSERT INTO openai_spend (day, nanos) VALUES (?, ?)
+     ON CONFLICT(day) DO UPDATE SET nanos = nanos + excluded.nanos`,
+    [day, amount],
+  );
   return spendView(now);
 }
 
 /** Hard stop once today's recorded spend has reached the cap. */
-export function quotingBudgetOpen(now = new Date()): boolean {
-  return spendView(now).remainingNanos > 0;
+export async function quotingBudgetOpen(now = new Date()): Promise<boolean> {
+  const view = await spendView(now);
+  return view.remainingNanos > 0;
 }

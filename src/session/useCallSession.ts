@@ -6,6 +6,9 @@ import { startMic } from '../lib/mic';
 import { createCallMixer, type CallMixer } from '../lib/callMix';
 import { createCallAudio, startRealtimeCall, type LiveStatus, type RealtimeCall } from '../lib/openaiRealtime';
 import { startWalkthrough, type RecorderHandle } from '../lib/recorder';
+import { CALL_AUDIO_CONSTRAINTS, measureLatency, shouldRollSession } from '../../shared/callMedia';
+import { missedShotLabels } from '../../shared/crm';
+import { assessFrame, frameCoach, type FrameHint } from '../../shared/frameQuality';
 import type { RelayServerMessage } from '../../shared/live';
 import type { Intake } from '../../shared/intake';
 import { practiceSteps, type PracticeStep } from '../../shared/practice';
@@ -15,7 +18,7 @@ import type { CreateBriefInput, Mode, TranscriptLine, VisualBrief } from '../../
 type Engine = 'practice' | 'openai' | 'gemini';
 type Phase = 'idle' | 'starting' | 'live' | 'ending' | 'done';
 type Indicator = 'connecting' | 'speaking' | 'listening';
-type Shot = { label: string; dataUrl: string; kind: 'manual' | 'auto' | 'step' };
+type Shot = { label: string; dataUrl: string; kind: 'manual' | 'auto' | 'step'; at: number; quality?: string; score?: number };
 type Facing = 'user' | 'environment';
 
 type RecHandle = {
@@ -47,6 +50,8 @@ export type StartArgs = {
   mixer?: CallMixer;
   /** Answers from the pre-call form. */
   intake?: Intake | null;
+  consentAt?: number | null;
+  recordingOptOut?: boolean;
 };
 
 function mediaError(error: unknown): string {
@@ -82,11 +87,26 @@ function capShots(prev: Shot[], shot: Shot): Shot[] {
   return prev;
 }
 
+function sampleFrame(video: HTMLVideoElement | null) {
+  if (!video || video.readyState < 2 || video.videoWidth === 0) return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 48;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  try {
+    ctx.drawImage(video, 0, 0, 64, 48);
+    return assessFrame(ctx.getImageData(0, 0, 64, 48).data, 64, 48);
+  } catch {
+    return null;
+  }
+}
+
 async function openStream(facing: Facing): Promise<MediaStream> {
   const video = { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } };
   try {
     return await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+      audio: CALL_AUDIO_CONSTRAINTS,
       video,
     });
   } catch (error) {
@@ -159,6 +179,15 @@ export function useCallSession() {
   const recordingBlobRef = useRef<Blob | null>(null);
   const savedBriefRef = useRef<VisualBrief | null>(null);
   const intakeRef = useRef<Intake | null>(null);
+  const consentAtRef = useRef<number | null>(null);
+  const optOutRef = useRef(false);
+  const latencyRef = useRef<number | null>(null);
+  const userEndedRef = useRef<number | null>(null);
+  const realtimeStartedRef = useRef(0);
+  const lastCoachRef = useRef(0);
+  const notesFallbackRef = useRef(false);
+  const torchRef = useRef(false);
+  const hintTimer = useRef(0);
   const teardownRef = useRef<() => void>(() => undefined);
 
   const [phase, setPhase] = useState<Phase>('idle');
@@ -183,6 +212,9 @@ export function useCallSession() {
   const [brief, setBrief] = useState<VisualBrief | null>(null);
   const [flash, setFlash] = useState(false);
   const [photoNote, setPhotoNote] = useState('');
+  const [frameHint, setFrameHint] = useState<FrameHint>('ok');
+  const [torchOn, setTorchOn] = useState(false);
+  const [degraded, setDegraded] = useState(false);
   const photoNoteTimer = useRef(0);
 
   function pushTranscript(line: TranscriptLine) {
@@ -195,10 +227,11 @@ export function useCallSession() {
     });
   }
 
-  function addShot(shot: Shot) {
+  function addShot(shot: Omit<Shot, 'at'> & { at?: number }) {
     lastShotRef.current = Date.now();
+    const full: Shot = { ...shot, at: shot.at ?? Date.now() };
     setSnapshots((prev) => {
-      const next = capShots(prev, shot);
+      const next = capShots(prev, full);
       snapshotsRef.current = next;
       return next;
     });
@@ -213,6 +246,7 @@ export function useCallSession() {
     window.clearInterval(elapsedTimer.current);
     window.clearInterval(frameTimer.current);
     window.clearInterval(keyTimer.current);
+    window.clearInterval(hintTimer.current);
     clearPracticeTimer();
     window.clearTimeout(speakFallback.current);
     window.clearTimeout(speakUi.current);
@@ -522,9 +556,10 @@ export function useCallSession() {
     };
     recognition.onerror = () => undefined;
     recognition.onend = () => {
-      if (phaseRef.current !== 'live' || engineRef.current !== 'practice' || recRef.current !== recognition) return;
+      if (phaseRef.current !== 'live' || recRef.current !== recognition) return;
+      if (engineRef.current !== 'practice' && !notesFallbackRef.current) return;
       window.setTimeout(() => {
-        if (phaseRef.current !== 'live' || engineRef.current !== 'practice') return;
+        if (phaseRef.current !== 'live' || (engineRef.current !== 'practice' && !notesFallbackRef.current)) return;
         try {
           recognition.start();
         } catch {
@@ -574,6 +609,16 @@ export function useCallSession() {
     setLiveStatus('');
     savedBriefRef.current = null;
     intakeRef.current = args.intake ?? null;
+    consentAtRef.current = args.consentAt ?? null;
+    optOutRef.current = Boolean(args.recordingOptOut);
+    latencyRef.current = null;
+    userEndedRef.current = null;
+    realtimeStartedRef.current = 0;
+    notesFallbackRef.current = false;
+    torchRef.current = false;
+    setTorchOn(false);
+    setFrameHint('ok');
+    setDegraded(false);
     setSaveError('');
     setBrief(null);
     phaseRef.current = 'starting';
@@ -627,7 +672,7 @@ export function useCallSession() {
         mixer.addMic(stream);
         mixer.resume();
       }
-      if (videoRef.current) recorderRef.current = startWalkthrough(videoRef.current, stream, mixer?.track ?? null);
+      if (videoRef.current && !optOutRef.current) recorderRef.current = startWalkthrough(videoRef.current, stream, mixer?.track ?? null);
       if (args.engine === 'practice') {
         startRecognition();
         goToStep(0);
@@ -643,6 +688,7 @@ export function useCallSession() {
           audioContext: getAudioContext(),
           mixInput: mixerRef.current?.input ?? null,
           forceWebSocket: new URLSearchParams(location.search).get('transport') === 'ws',
+          recordingOptOut: optOutRef.current,
           onRemoteStream: (remote) => mixerRef.current?.setRemote(remote),
           grabImage: () => grabFrame(videoRef.current, 768, 0.75),
           getResumeContext: buildResumeContext,
@@ -659,6 +705,7 @@ export function useCallSession() {
                 setAssistantCaption(assistantBuf.current);
               }
             } else if (finished) {
+              userEndedRef.current = Date.now();
               userBuf.current = mergeChunk(userBuf.current, text);
               commitUser();
             } else {
@@ -668,16 +715,29 @@ export function useCallSession() {
           },
           onTool: (label) => captureStep(label),
           onState: (state) => {
-            if (state === 'speaking') speakStartedAt.current = Date.now();
+            if (state === 'speaking') {
+              speakStartedAt.current = Date.now();
+              const latency = measureLatency(userEndedRef.current, speakStartedAt.current);
+              if (latency != null) latencyRef.current = latency;
+              userEndedRef.current = null;
+            }
             setIndicator(state);
           },
           onStatus: (next) => {
             setLiveStatus(next);
-            if (next === 'live') setIndicator('listening');
+            if (next === 'live') {
+              if (!realtimeStartedRef.current) realtimeStartedRef.current = Date.now();
+              setIndicator('listening');
+            }
             else setIndicator('connecting');
             if (next === 'live') mixerRef.current?.resume();
           },
-          onFatal: (message) => setLiveWarning(message),
+          onFatal: (message) => {
+            setLiveWarning(message + ' Photos and notes will still save when you end the call.');
+            setDegraded(true);
+            notesFallbackRef.current = true;
+            if (!recRef.current) startRecognition();
+          },
           log: (message) => console.info('[visual-intake] ' + message),
         });
       } else {
@@ -690,8 +750,34 @@ export function useCallSession() {
         if (Date.now() - lastShotRef.current < 4000) return;
         const frame = grabFrame(videoRef.current, 960, 0.72);
         if (!frame) return;
-        addShot({ label: 'Keyframe', dataUrl: frame, kind: 'auto' });
+        const score = sampleFrame(videoRef.current);
+        const quality = score?.hint ?? 'ok';
+        const sharpness = score?.sharpness ?? 0;
+        setSnapshots((prev) => {
+          const last = prev[prev.length - 1];
+          const fresh = last && last.kind === 'auto' && Date.now() - last.at < 15000;
+          if (fresh && sharpness <= (last.score ?? 0)) return prev;
+          const shot: Shot = { label: 'Keyframe', dataUrl: frame, kind: 'auto', at: Date.now(), quality, score: sharpness };
+          const next = fresh ? prev.slice(0, -1).concat(shot) : capShots(prev, shot);
+          snapshotsRef.current = next;
+          lastShotRef.current = Date.now();
+          return next;
+        });
+        if (openaiRef.current && shouldRollSession(realtimeStartedRef.current, Date.now())) {
+          realtimeStartedRef.current = Date.now();
+          openaiRef.current.roll();
+        }
       }, 12000);
+      window.clearInterval(hintTimer.current);
+      hintTimer.current = window.setInterval(() => {
+        const score = sampleFrame(videoRef.current);
+        if (!score) return;
+        setFrameHint(score.hint);
+        if (score.hint !== 'ok' && Date.now() - lastCoachRef.current > 25000) {
+          lastCoachRef.current = Date.now();
+          openaiRef.current?.nudge(frameCoach(score.hint) + ' Say it in one short sentence.');
+        }
+      }, 2000);
     } catch (err) {
       teardownMedia();
       phaseRef.current = 'idle';
@@ -749,8 +835,11 @@ export function useCallSession() {
       setLiveWarning('Hold on — the camera frame is not ready yet.');
       return;
     }
-    addShot({ label: 'Customer photo', dataUrl: frame, kind: 'manual' });
-    showPhotoNote('Photo saved');
+    const score = sampleFrame(videoRef.current);
+    addShot({ label: 'Customer photo', dataUrl: frame, kind: 'manual', quality: score?.hint });
+    const coach = score ? frameCoach(score.hint) : '';
+    showPhotoNote(coach || 'Photo saved');
+    if (coach) openaiRef.current?.nudge(coach + ' Say it in one short sentence.');
     openaiRef.current?.sendFrameNow();
     setFlash(true);
     window.setTimeout(() => setFlash(false), 180);
@@ -845,13 +934,36 @@ export function useCallSession() {
       customerName: nameRef.current,
       customerPhone: phoneRef.current,
       transcript: transcriptRef.current,
-      snapshots: snapshotsRef.current.map((shot) => ({ label: shot.label, dataUrl: shot.dataUrl })),
+      snapshots: snapshotsRef.current.map((shot) => ({ label: shot.label, dataUrl: shot.dataUrl, capturedAt: shot.at, quality: shot.quality })),
       practice: engineRef.current === 'practice',
       apiKey: engineRef.current === 'gemini' ? keyRef.current : undefined,
       intake: intakeRef.current ?? undefined,
+      consentAt: consentAtRef.current,
+      recordingOptOut: optOutRef.current,
+      latencyMs: latencyRef.current,
     };
     teardownMedia();
     void submitPending();
+  }
+
+  async function toggleTorch() {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track) return;
+    const next = !torchRef.current;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: next }] } as unknown as MediaTrackConstraints);
+      torchRef.current = next;
+      setTorchOn(next);
+      if (next) openaiRef.current?.nudge('The flashlight is on. Ask them to hold the label steady and tap Photo. One short sentence.');
+    } catch {
+      setLiveWarning('This phone did not turn the flashlight on. Use another light if you can.');
+    }
+  }
+
+  function nudgeMissing() {
+    const missing = missedShotLabels(modeRef.current, snapshotsRef.current.map((shot) => shot.label));
+    if (!missing.length) return;
+    openaiRef.current?.nudge('The caller is about to hang up and these required shots are still missing: ' + missing.join(', ') + '. Ask for one of them in a single calm sentence.');
   }
 
   function reset() {
@@ -911,10 +1023,16 @@ export function useCallSession() {
     brief,
     flash,
     photoNote,
+    frameHint,
+    torchOn,
+    degraded,
+    missingShots: missedShotLabels(callMode, snapshots.map((shot) => shot.label)),
     safety: safetyBanner(callMode, spoken),
     start,
     flipCamera,
     toggleMute,
+    toggleTorch,
+    nudgeMissing,
     capture,
     nextStep,
     endCall,

@@ -1,5 +1,8 @@
 import type { Mode } from './types';
 
+/** Bump when a rate, tax rule, or code changes. Stored on every quote audit row. */
+export const CATALOG_VERSION = '2026.12.1';
+
 /** Quantity and money stay in integers so totals tie out to the penny. */
 export type LineKind = 'diagnostic' | 'labor' | 'part' | 'fee';
 export type LineScenario = 'base' | 'contingent';
@@ -28,6 +31,30 @@ export type PricedLine = QuoteLineInput & {
   unitHighCents: number;
   lowCents: number;
   highCents: number;
+};
+
+export type QuoteMathAudit = {
+  catalogVersion: string;
+  computedAt: number;
+  taxRateBps: number;
+  creditDiagnosticFee: boolean;
+  lines: {
+    code: string;
+    kind: string;
+    scenario: string;
+    qtyHundredths: number;
+    priceSource: string;
+    unitLowCents: number;
+    unitHighCents: number;
+    lowCents: number;
+    highCents: number;
+  }[];
+  subtotalLowCents: number;
+  subtotalHighCents: number;
+  taxLowCents: number;
+  taxHighCents: number;
+  grandLowCents: number;
+  grandHighCents: number;
 };
 
 export type PriceTotals = {
@@ -326,6 +353,32 @@ export function blankLine(card: RateCard, code = 'LABOR'): QuoteLineInput {
     creditsTowardRepair: choice.kind === 'diagnostic',
     notes: '',
     priceSource: 'card',
+  };
+}
+
+export function mathAudit(priced: PriceTotals, computedAt = Date.now()): QuoteMathAudit {
+  return {
+    catalogVersion: CATALOG_VERSION,
+    computedAt,
+    taxRateBps: priced.taxRateBps,
+    creditDiagnosticFee: priced.creditDiagnosticFee,
+    lines: priced.lines.map((line) => ({
+      code: line.code,
+      kind: line.kind,
+      scenario: line.scenario,
+      qtyHundredths: line.qtyHundredths,
+      priceSource: line.priceSource,
+      unitLowCents: line.unitLowCents,
+      unitHighCents: line.unitHighCents,
+      lowCents: line.lowCents,
+      highCents: line.highCents,
+    })),
+    subtotalLowCents: priced.subtotalLowCents,
+    subtotalHighCents: priced.subtotalHighCents,
+    taxLowCents: priced.taxLowCents,
+    taxHighCents: priced.taxHighCents,
+    grandLowCents: priced.grandLowCents,
+    grandHighCents: priced.grandHighCents,
   };
 }
 

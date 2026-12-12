@@ -18,6 +18,8 @@ export type SnapshotMeta = {
   index: number;
   label: string;
   url: string;
+  capturedAt?: number | null;
+  quality?: string;
 };
 
 export type VisualBrief = {
@@ -46,6 +48,11 @@ export type VisualBrief = {
   activity: ActivityEvent[];
   quote: JobQuote | null;
   safetyAlerts: string[];
+  consentAt?: number | null;
+  recordingOptOut?: boolean;
+  shareToken?: string;
+  qualityScore?: number | null;
+  latencyMs?: number | null;
 };
 
 export type CreateBriefInput = {
@@ -53,10 +60,14 @@ export type CreateBriefInput = {
   customerName?: string;
   customerPhone?: string;
   transcript?: TranscriptLine[];
-  snapshots?: { label?: string; dataUrl?: string }[];
+  snapshots?: { label?: string; dataUrl?: string; capturedAt?: number; quality?: string }[];
   practice?: boolean;
   apiKey?: string;
   intake?: Intake;
+  consentAt?: number | null;
+  recordingOptOut?: boolean;
+  qualityScore?: number | null;
+  latencyMs?: number | null;
 };
 
 export type AppConfig = {
