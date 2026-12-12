@@ -16,6 +16,16 @@ import { INTAKE, missingIntake, type Intake } from '../../shared/intake';
 import { requiredShots } from '../../shared/crm';
 import { frameCoach } from '../../shared/frameQuality';
 import { URGENCY_LABEL, isMode } from '../../shared/types';
+import {
+  RECORDING_NO_DETAIL,
+  RECORDING_NO_LABEL,
+  RECORDING_NOTE,
+  RECORDING_QUESTION,
+  RECORDING_YES_DETAIL,
+  RECORDING_YES_LABEL,
+  recordingDecision,
+  type RecordingChoice,
+} from '../../shared/recordingConsent';
 
 export function CallPage() {
   const params = useParams();
@@ -37,8 +47,7 @@ export function CallPage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [entryError, setEntryError] = useState('');
   const [captions, setCaptions] = useState(false);
-  const [consent, setConsent] = useState(false);
-  const [optOut, setOptOut] = useState(false);
+  const [recordingChoice, setRecordingChoice] = useState<RecordingChoice | null>(null);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const location = useLocation();
   const embed = location.pathname.startsWith('/embed/');
@@ -64,13 +73,18 @@ export function CallPage() {
   function onStart() {
     const intake: Intake = { problem: problem.trim(), duration, extras };
     const missing = missingIntake(activeMode, intake);
-    if (missing.length || !consent) {
+    const decision = recordingDecision(recordingChoice, Date.now());
+    if (missing.length || !decision) {
       setFormTried(true);
       setEntryError(
-        !consent
-          ? 'Please confirm you understand this call may be recorded before starting.'
+        !decision
+          ? 'Please choose Yes or No for recording before starting.'
           : 'Please fill in ' + missing.join(', ') + ' before starting the call.',
       );
+      window.setTimeout(() => {
+        const target = document.querySelector(!decision ? '[data-testid="consent-banner"]' : '[data-testid="entry-error"]');
+        target?.scrollIntoView({ block: 'center' });
+      }, 0);
       return;
     }
     // Everything that unlocks sound has to happen here, inside the tap and before any await.
@@ -96,8 +110,8 @@ export function CallPage() {
       audioEl,
       mixer,
       intake,
-      consentAt: Date.now(),
-      recordingOptOut: optOut,
+      consentAt: decision.consentAt,
+      recordingOptOut: decision.recordingOptOut,
     });
   }
 
@@ -365,21 +379,69 @@ export function CallPage() {
                 ),
               )}
             </div>
-            <div className={`consent-banner${formTried && !consent ? ' invalid' : ''}`} data-testid="consent-banner">
-              <strong>This call is recorded to prepare your estimate.</strong>
-              <p>We announce recording on every call. You can continue without a saved recording and still take photos.</p>
-              <label>
-                <input data-testid="consent-check" type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
-                I understand this call may be recorded to prepare my estimate. <em>required</em>
-              </label>
-              <label>
-                <input data-testid="consent-opt-out" type="checkbox" checked={optOut} onChange={(event) => setOptOut(event.target.checked)} />
-                Continue without saving a recording
-              </label>
+            <div
+              className={`consent-banner${formTried && !recordingChoice ? ' invalid' : ''}`}
+              data-testid="consent-banner"
+              role="group"
+              aria-labelledby="recording-question"
+            >
+              <p id="recording-question" className="consent-question">{RECORDING_QUESTION}</p>
+              <p className="consent-note">{RECORDING_NOTE}</p>
+              <div className="consent-choice">
+                <label className={`consent-option yes${recordingChoice === 'yes' ? ' selected' : ''}`}>
+                  <input
+                    data-testid="consent-yes"
+                    type="radio"
+                    name="recording-consent"
+                    value="yes"
+                    checked={recordingChoice === 'yes'}
+                    onChange={() => setRecordingChoice('yes')}
+                  />
+                  <span className="consent-mark" aria-hidden="true" />
+                  <span className="consent-copy">
+                    <em>Recommended</em>
+                    <strong>{RECORDING_YES_LABEL}</strong>
+                    <small>{RECORDING_YES_DETAIL}</small>
+                  </span>
+                </label>
+                <label className={`consent-option no${recordingChoice === 'no' ? ' selected' : ''}`}>
+                  <input
+                    data-testid="consent-no"
+                    type="radio"
+                    name="recording-consent"
+                    value="no"
+                    checked={recordingChoice === 'no'}
+                    onChange={() => setRecordingChoice('no')}
+                  />
+                  <span className="consent-mark" aria-hidden="true" />
+                  <span className="consent-copy">
+                    <em>Call continues</em>
+                    <strong>{RECORDING_NO_LABEL}</strong>
+                    <small>{RECORDING_NO_DETAIL}</small>
+                  </span>
+                </label>
+              </div>
+              <p className="consent-hint" id="consent-hint" data-testid="consent-hint">
+                {recordingChoice === 'yes'
+                  ? 'The greeting will say this call is recorded.'
+                  : recordingChoice === 'no'
+                    ? 'The greeting will say you chose not to save a recording.'
+                    : 'Choose Yes or No to start. Nothing is selected yet.'}
+              </p>
             </div>
             <p className="fine">Live voice assistant (calm male voice). The server key stays off the page.</p>
-            {(entryError || session.error) && <p className="error-banner">{entryError || session.error}</p>}
-            <button type="submit" className="btn btn-primary big" data-testid="start-call" disabled={session.phase === 'starting'}>
+            {(entryError || session.error) && (
+              <p className="error-banner" data-testid="entry-error">
+                {entryError || session.error}
+              </p>
+            )}
+            <button
+              type="submit"
+              className={`btn btn-primary big${recordingChoice ? '' : ' awaiting-choice'}`}
+              data-testid="start-call"
+              disabled={session.phase === 'starting' || !recordingChoice}
+              aria-describedby="consent-hint"
+            >
               {session.phase === 'starting' ? 'Opening camera…' : 'Start live visual call'}
             </button>
           </form>
