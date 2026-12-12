@@ -185,6 +185,12 @@ export async function capReached(tenant: TenantRecord): Promise<boolean> {
   return Number(row?.call_count ?? 0) >= tenant.maxCallsPerDay;
 }
 
+const GO_LIVE_KEYS = ['pricebookReviewed', 'consentConfirmed', 'testCallCompleted'] as const;
+
+export function incompleteGoLive(checklist: ChecklistState): string[] {
+  return GO_LIVE_KEYS.filter((key) => !checklist[key]);
+}
+
 export async function publicTenantConfig(slug: string) {
   const tenant = await tenantBySlug(slug);
   if (!tenant) return null;
@@ -196,7 +202,7 @@ export async function publicTenantConfig(slug: string) {
     trade: tenant.tradeTemplate,
     status: tenant.status,
     phone: tenant.phone,
-    email: tenant.email,
+    accent: tenant.accentColor,
     accentColor: tenant.accentColor,
     logoUrl: tenant.logoUrl,
     consentText: tenant.consentText,
@@ -210,9 +216,6 @@ export async function publicTenantConfig(slug: string) {
     spanishLabel: tenant.widget.spanishLabel,
     spanishEnabled: tenant.widget.spanishEnabled,
     hours: tenant.widget.hours,
-    lastWidgetPingAt: tenant.lastWidgetPingAt,
-    lastWidgetOrigin: tenant.lastWidgetOrigin,
-    checklist: tenant.checklist,
   };
 }
 
@@ -396,7 +399,7 @@ export async function noteTestCall(tenantId: string): Promise<void> {
 }
 
 export async function notePricebookReviewed(tenantId: string): Promise<void> {
-  const tenant = peekTenant(tenantId);
+  const tenant = peekTenant(tenantId) ?? (await tenantById(tenantId));
   if (!tenant) return;
   await updateTenant(tenantId, { checklist: { ...tenant.checklist, pricebookReviewed: true } });
 }

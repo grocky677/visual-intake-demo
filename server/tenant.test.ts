@@ -146,7 +146,25 @@ test('furnace replacement and car dent run end to end with tenant isolation', as
       return { version: saved.body.version, catalogVersion: saved.body.catalogVersion, items: current.body.items };
     }
 
+    async function acknowledgeGoLive(trade: 'hvac' | 'auto-body') {
+      const current = await json<Record<string, unknown>>(`${base}/api/pricebook?trade=${trade}`);
+      assert.equal(current.status, 200);
+      const reviewed = await json(`${base}/api/pricebook`, { method: 'PUT', body: JSON.stringify(current.body) });
+      assert.equal(reviewed.status, 200, JSON.stringify(reviewed.body));
+      const consent = await json(`${base}/api/settings/profile`, {
+        method: 'PUT',
+        body: JSON.stringify({ consentText: 'We use this recording only to prepare your estimate.' }),
+      });
+      assert.equal(consent.status, 200, JSON.stringify(consent.body));
+      const called = await json(`${base}/api/settings/profile`, {
+        method: 'PUT',
+        body: JSON.stringify({ checklist: { testCallCompleted: true } }),
+      });
+      assert.equal(called.status, 200, JSON.stringify(called.body));
+    }
+
     await login('furnace-owner@example.com', 'Furnace-owner-2026');
+    await acknowledgeGoLive('hvac');
     const opened = await json(`${base}/api/settings/status`, { method: 'POST', body: JSON.stringify({ status: 'active' }) });
     assert.equal(opened.status, 200);
     const hvacBook = await customize('hvac', { diagnostic: 12_000, hourly: 15_000, markup: 3_000, tax: 875, max: 100 });
@@ -217,6 +235,7 @@ test('furnace replacement and car dent run end to end with tenant isolation', as
     assert.match(pub.body.disclaimer || '', /electrical|gas|binding|repair/i);
 
     await login('dent-owner@example.com', 'Dent-owner-2026');
+    await acknowledgeGoLive('auto-body');
     const dentOpen = await json(`${base}/api/settings/status`, { method: 'POST', body: JSON.stringify({ status: 'active' }) });
     assert.equal(dentOpen.status, 200);
     const hidden = await json<{ error?: string }>(`${base}/api/briefs/${furnace.body.id}`);

@@ -64,8 +64,13 @@ export const HVAC_FOCUS = [
   'Required shots before goodbye: data plate with model and serial, a wide shot of the unit, a close-up of the issue or the wiring or the capacitor, and the thermostat or any error code.',
 ].join(' ');
 
+/** Quoting reminder: a large dent is body metal work plus paint, not refinish hours alone. */
+export const AUTO_BODY_DENT_LABOR =
+  'Major dents and panel damage require body labor hours (dent pull, R&I, and panel repair) in addition to paint and refinish labor. Do not quote a large dent with refinish hours only.';
+
 export const AUTO_FOCUS = [
   'Niche: auto body and detailing.',
+  AUTO_BODY_DENT_LABOR,
   'Key views to see and capture: a slow, well-lit walkaround starting at the front driver-side corner; close-ups of each damaged area with one angled shot that shows depth; the bumper, lights, and panel gaps near the damage; the interior only if they say it is part of the job; and the VIN sticker on the driver door jamb.',
   'What to look for in frames: dents, creases, scrapes, scratches through the clear coat, bumper cracks or tabs pulled loose, paint transfer, broken or cracked lights, uneven panel gaps, misaligned doors or hood, rust, and any fluid under the car.',
   'Questions to ask naturally, one at a time: the year, make, model, trim, and color; how the damage happened; whether they are going through insurance or paying out of pocket, and the claim number if they have one; any warning lights, drivability issues, or anything unsafe to drive; whether the doors, hood, and trunk open and close normally; any other damage or prior repairs; and their preferred timeline. This is estimate prep, not a repair method.',

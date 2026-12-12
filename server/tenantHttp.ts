@@ -6,7 +6,7 @@ import { inputToCents } from '../shared/pricing';
 import { qrSvg } from '../shared/qr';
 import { DEMO_SLUG, demoSlugForMode, ensureContrast, normalizeSlug, slugError } from '../shared/tenant';
 import { isMode } from '../shared/types';
-import { requireAdmin, tenantOf } from './access';
+import { authOf, requireAdmin, tenantOf } from './access';
 import { hashPassword, loginBlocked, loginWithPassword, logout, magicToken, publicUser, redeemMagic, resolveAuth, setViewTenant } from './auth';
 import { openDatabase } from './db';
 import { recordAudit } from './store';
@@ -31,6 +31,7 @@ import {
   frameAncestors,
   listTenants,
   markWidget,
+  incompleteGoLive,
   noteOwnerLogin,
   notePricebookReviewed,
   publicTenantConfig,
@@ -489,8 +490,35 @@ export function mountTenantApi(app: Express): void {
       res.status(400).json({ error: 'Choose draft, active, or paused.' });
       return;
     }
+    const force = req.body?.force === true;
+    let missing: string[] = [];
+    if (status === 'active') {
+      const tenant = await tenantById(tenantId);
+      if (!tenant) {
+        res.status(404).json({ error: 'Business not found.' });
+        return;
+      }
+      missing = incompleteGoLive(tenant.checklist);
+      if (missing.length && !force) {
+        res.status(400).json({ error: 'Finish the go-live checklist before going live.', incomplete: missing });
+        return;
+      }
+      if (missing.length && authOf(res)?.role !== 'super_admin') {
+        res.status(403).json({ error: 'Only a super-admin can force a business live.', incomplete: missing });
+        return;
+      }
+    }
     const saved = await updateTenant(tenantId, { status });
-    await recordAudit({ kind: 'status', message: `Status set to ${status}.`, tenantId });
+    if (status === 'active' && force && missing.length) {
+      await recordAudit({
+        kind: 'status',
+        message: `Super-admin forced status to active with go-live items still open: ${missing.join(', ')}.`,
+        tenantId,
+        data: { force: true, incomplete: missing, status },
+      });
+    } else {
+      await recordAudit({ kind: 'status', message: `Status set to ${status}.`, tenantId, data: { status } });
+    }
     res.json(saved);
   });
 
