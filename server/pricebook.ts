@@ -332,9 +332,9 @@ export function parsePriceCsv(text: string, trade: Mode, current: PricebookDraft
   const seen = new Set<string>();
   let itemRows = 0;
   lines.forEach((line, index) => {
-    if (index === 0 && /record|code/i.test(line) && line.includes(',')) return;
     const cells = splitCsv(line);
     const record = (cells[0] || '').toLowerCase();
+    if (record === 'record') return;
     if (record === 'fee') {
       const field = (cells[1] || '').toLowerCase();
       const raw = cells[2] || '';

@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { cleanBusinessName, cleanPersonName, cleanPhone, DEFAULT_BUSINESS_NAME } from '../shared/clean';
 import { collectSafetyAlerts, isStage, type ActivityEvent, type CrmStage, type JobQuote } from '../shared/crm';
-import { priceQuote } from '../shared/pricing';
+import { priceQuote, type PriceTotals } from '../shared/pricing';
 import { DEMO_TENANT_ID } from '../shared/tenant';
 import type { BriefStatus, Mode, Urgency, VisualBrief } from '../shared/types';
 import { openSealed, seal } from './crypto';
@@ -136,10 +136,26 @@ function parseJson<T>(value: string, fallback: T): T {
   }
 }
 
+function isStoredPriced(value: unknown): value is PriceTotals {
+  if (!value || typeof value !== 'object') return false;
+  const priced = value as Partial<PriceTotals>;
+  return (
+    Array.isArray(priced.lines) &&
+    Number.isInteger(priced.grandLowCents) &&
+    Number.isInteger(priced.grandHighCents) &&
+    Number.isInteger(priced.subtotalLowCents) &&
+    Number.isInteger(priced.subtotalHighCents) &&
+    Number.isInteger(priced.taxLowCents) &&
+    Number.isInteger(priced.taxHighCents)
+  );
+}
+
+/** Saved quotes keep the priced snapshot from the moment they were generated or edited. */
 function hydrateQuote(mode: Mode, raw: unknown, tenantId: string): JobQuote | null {
   if (!raw || typeof raw !== 'object') return null;
   const quote = raw as JobQuote;
   if (!Array.isArray(quote.lines)) return null;
+  if (isStoredPriced(quote.priced)) return { ...quote, priced: quote.priced };
   const card = peekRateCard(tenantId, mode);
   const priced = priceQuote(quote.lines, card, {
     taxRateBps: quote.taxRateBps,

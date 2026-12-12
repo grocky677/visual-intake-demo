@@ -370,9 +370,9 @@ export function blankLine(card: RateCard, code = 'LABOR'): QuoteLineInput {
   };
 }
 
-export function mathAudit(priced: PriceTotals, computedAt = Date.now()): QuoteMathAudit {
+export function mathAudit(priced: PriceTotals, computedAt = Date.now(), catalogVersion = CATALOG_VERSION): QuoteMathAudit {
   return {
-    catalogVersion: CATALOG_VERSION,
+    catalogVersion,
     computedAt,
     taxRateBps: priced.taxRateBps,
     creditDiagnosticFee: priced.creditDiagnosticFee,

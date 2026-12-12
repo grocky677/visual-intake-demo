@@ -74,7 +74,8 @@ export async function ensureQuote(id: string, force = false, tenantId = DEMO_TEN
     taxRateBps: card.taxRateBps,
     creditDiagnosticFee: card.creditDiagnosticFee,
   });
-  const audit = mathAudit(priced, now);
+  const catalogVersion = card.catalogVersion || CATALOG_VERSION;
+  const audit = mathAudit(priced, now, catalogVersion);
   const max = card.maxQuoteCents ?? 0;
   const quote: JobQuote = {
     id: brief.quote?.id || randomUUID(),
@@ -93,7 +94,7 @@ export async function ensureQuote(id: string, force = false, tenantId = DEMO_TEN
     customer: analysis.customer,
     lines: priced.lines,
     priced,
-    catalogVersion: card.catalogVersion || CATALOG_VERSION,
+    catalogVersion,
     mathAudit: audit,
     overMax: max > 0 && priced.grandHighCents > max,
     evidence: groundLines(brief, priced.lines.map((line) => line.code)),
@@ -169,7 +170,8 @@ export type JobResult = { ok: true; brief: VisualBrief } | { ok: false; status: 
 
 export async function editEstimate(id: string, body: unknown, tenantId = DEMO_TENANT_ID): Promise<JobResult> {
   const brief = await getBrief(id, tenantId);
-  if (!brief?.quote) return { ok: false, status: 409, error: 'Generate an estimate before editing it.' };
+  if (!brief) return { ok: false, status: 404, error: 'Brief not found.' };
+  if (!brief.quote) return { ok: false, status: 409, error: 'Generate an estimate before editing it.' };
   const record = asRecord(body);
   const lines = parseLines(record?.lineItems);
   if (!lines) return { ok: false, status: 400, error: 'Line items need a code, description, and quantity.' };
@@ -178,6 +180,7 @@ export async function editEstimate(id: string, body: unknown, tenantId = DEMO_TE
   const creditDiagnosticFee = typeof record?.creditDiagnosticFee === 'boolean' ? record.creditDiagnosticFee : brief.quote.creditDiagnosticFee;
   const now = Date.now();
   const priced = priceQuote(lines, card, { taxRateBps, creditDiagnosticFee });
+  const catalogVersion = card.catalogVersion || CATALOG_VERSION;
   const quote: JobQuote = {
     ...brief.quote,
     lines: priced.lines,
@@ -190,8 +193,8 @@ export async function editEstimate(id: string, body: unknown, tenantId = DEMO_TE
     rejectedAt: null,
     rejectionReason: brief.quote.approvalStatus === 'rejected' ? brief.quote.rejectionReason : '',
     updatedAt: now,
-    catalogVersion: card.catalogVersion || CATALOG_VERSION,
-    mathAudit: mathAudit(priced, now),
+    catalogVersion,
+    mathAudit: mathAudit(priced, now, catalogVersion),
     overMax: (card.maxQuoteCents ?? 0) > 0 && priced.grandHighCents > (card.maxQuoteCents ?? 0),
     evidence: groundLines(brief, priced.lines.map((line) => line.code)),
   };
@@ -213,7 +216,8 @@ export async function editEstimate(id: string, body: unknown, tenantId = DEMO_TE
 
 export async function decideApproval(id: string, body: unknown, tenantId = DEMO_TENANT_ID): Promise<JobResult> {
   const brief = await getBrief(id, tenantId);
-  if (!brief?.quote) return { ok: false, status: 409, error: 'There is no estimate to approve.' };
+  if (!brief) return { ok: false, status: 404, error: 'Brief not found.' };
+  if (!brief.quote) return { ok: false, status: 409, error: 'There is no estimate to approve.' };
   const record = asRecord(body);
   const action = record?.action;
   const approverName = cleanPersonName(typeof record?.approverName === 'string' ? record.approverName : '');
@@ -369,7 +373,8 @@ export async function bookPublic(token: string, slotStart: number): Promise<{ ok
 
 export async function sendCustomerQuote(id: string, origin: string, tenantId = DEMO_TENANT_ID): Promise<JobResult & { delivery?: Awaited<ReturnType<typeof deliverQuote>>; url?: string }> {
   const brief = await getBrief(id, tenantId);
-  if (!brief?.quote) return { ok: false, status: 409, error: 'There is no estimate to send.' };
+  if (!brief) return { ok: false, status: 404, error: 'Brief not found.' };
+  if (!brief.quote) return { ok: false, status: 409, error: 'There is no estimate to send.' };
   if (brief.quote.approvalStatus !== 'approved') {
     return { ok: false, status: 409, error: 'Approve the estimate before it is sent to the customer.' };
   }
