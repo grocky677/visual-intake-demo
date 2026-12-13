@@ -2,14 +2,353 @@ import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import tls from 'node:tls';
 import { bookingWindowLabel } from '../shared/booking';
+import type { EstimateNotification, NoticeChannel, NoticeChannelStatus } from '../shared/booking';
 import { formatVisitDate } from './bookingLink';
-import { logError } from './log';
+import { logError, logInfo } from './log';
+
+/**
+ * Customer email and SMS sent when an owner approves a quote from the dashboard.
+ * The owner AI agent does not import this module and never calls it.
+ */
+
+export type { NoticeChannel, NoticeChannelStatus };
+
+/** One entry in estimate.notifications: an email channel and an SMS channel, each with a status. */
+export type QuoteNotification = EstimateNotification;
+
+export type ApprovalNoticeInput = {
+  businessName: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail: string;
+  total: number;
+  quoteLow: number | null;
+  quoteHigh: number | null;
+  equipment: string;
+  summary: string;
+  /** When set, the email is the branded "Book your visit" message and the SMS carries the link. */
+  bookingUrl?: string;
+  headline?: string;
+};
+
+type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
+
+let fetcher: Fetcher = (url, init) => fetch(url, init);
+
+/** Test hook. Pass null to restore global fetch. */
+export function setQuoteNotificationFetcher(next: Fetcher | null): void {
+  fetcher = next || ((url, init) => fetch(url, init));
+}
+
+export function normalizeUsE164(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\+[1-9]\d{7,14}$/.test(trimmed)) return trimmed;
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length === 10) return `+1${digits}`;
+  if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
+  return null;
+}
+
+function usd(amount: number): string {
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(amount);
+}
+
+export function approvalAmountLabel(input: Pick<ApprovalNoticeInput, 'total' | 'quoteLow' | 'quoteHigh'>): string {
+  const low = input.quoteLow;
+  const high = input.quoteHigh;
+  if (typeof low === 'number' && typeof high === 'number' && low > 0 && high > low) return `${usd(low)}–${usd(high)}`;
+  if (typeof high === 'number' && typeof low === 'number' && low > 0 && high === low) return usd(low);
+  if (input.total > 0) return usd(input.total);
+  return '';
+}
+
+export function buildApprovalCopy(input: ApprovalNoticeInput): { subject: string; message: string } {
+  const business = input.businessName.trim() || 'Your service company';
+  const customer = input.customerName.trim();
+  const amount = approvalAmountLabel(input);
+  const equipment = input.equipment.trim();
+  const summary = input.summary.replace(/\s+/g, ' ').trim();
+  const lines = [
+    'Your quote is approved.',
+    '',
+    customer ? `Hello ${customer},` : 'Hello,',
+    '',
+    `${business} has approved your quote.`,
+    '',
+    'Quote status: Your quote is approved.',
+  ];
+  if (amount) lines.push(`Approved amount: ${amount}.`);
+  if (equipment) lines.push(`Equipment: ${equipment}.`);
+  if (summary) lines.push(`Summary: ${summary}`);
+  lines.push('', `Next step: contact ${business} to schedule the visit. A coordinator will confirm a time with you.`);
+  return {
+    subject: `Your quote from ${business} is approved`,
+    message: lines.join('\n'),
+  };
+}
+
+function newId(): string {
+  return `ntf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function clip(value: string, max: number): string {
+  const clean = value.replace(/\s+/g, ' ').trim();
+  return clean.length <= max ? clean : clean.slice(0, max);
+}
+
+function twilioReady(): { sid: string; token: string; from: string; messagingServiceSid: string } | null {
+  const sid = (process.env.TWILIO_ACCOUNT_SID || '').trim();
+  const token = (process.env.TWILIO_AUTH_TOKEN || '').trim();
+  const from = (process.env.TWILIO_FROM_NUMBER || '').trim();
+  const messagingServiceSid = (process.env.TWILIO_MESSAGING_SERVICE_SID || '').trim();
+  if (!sid || !token || (!from && !messagingServiceSid)) return null;
+  return { sid, token, from, messagingServiceSid };
+}
+
+type MailTransport =
+  | { kind: 'resend'; key: string; from: string }
+  | { kind: 'sendgrid'; key: string; from: string }
+  | { kind: 'smtp'; host: string; port: number; user: string; pass: string; from: string; secure: boolean }
+  | null;
+
+function mailFrom(...keys: string[]): string {
+  for (const key of keys) {
+    const value = (process.env[key] || '').trim();
+    if (value) return value;
+  }
+  return '';
+}
+
+/** The bare address from "Name <a@b.c>" or "a@b.c". SMTP MAIL FROM must never carry a display name. */
+export function bareAddress(raw: string): string {
+  const angled = /<([^<>\s]+)>/.exec(raw);
+  const bare = angled?.[1] || raw;
+  const match = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.exec(bare);
+  return match ? match[0] : '';
+}
+
+function mailTransport(): MailTransport {
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+  if (resendKey) {
+    const from = bareAddress(mailFrom('RESEND_FROM', 'EMAIL_FROM', 'SMTP_FROM'));
+    return from ? { kind: 'resend', key: resendKey, from } : null;
+  }
+  const sendgridKey = (process.env.SENDGRID_API_KEY || '').trim();
+  if (sendgridKey) {
+    const from = bareAddress(mailFrom('SENDGRID_FROM', 'EMAIL_FROM', 'SMTP_FROM'));
+    return from ? { kind: 'sendgrid', key: sendgridKey, from } : null;
+  }
+  const gmailUser = (process.env.GMAIL_USER || '').trim();
+  const gmailPass = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
+  const host = (process.env.SMTP_HOST || '').trim();
+  if (host) {
+    const port = Number(process.env.SMTP_PORT || 587);
+    const user = (process.env.SMTP_USER || (gmailPass ? gmailUser : '')).trim();
+    const pass = process.env.SMTP_PASS || gmailPass;
+    const from = bareAddress(mailFrom('SMTP_FROM', 'EMAIL_FROM', 'GMAIL_USER', 'SMTP_USER'));
+    if (!from) return null;
+    const safePort = Number.isFinite(port) ? port : 587;
+    return { kind: 'smtp', host, port: safePort, user, pass, from, secure: safePort === 465 || process.env.SMTP_SECURE === '1' };
+  }
+  if (gmailUser && gmailPass) {
+    const from = bareAddress(mailFrom('SMTP_FROM', 'EMAIL_FROM')) || bareAddress(gmailUser);
+    return { kind: 'smtp', host: 'smtp.gmail.com', port: 465, user: gmailUser, pass: gmailPass, from, secure: true };
+  }
+  return null;
+}
+
+function emailConfigNote(): string {
+  if ((process.env.RESEND_API_KEY || '').trim() && !mailFrom('RESEND_FROM', 'EMAIL_FROM', 'SMTP_FROM')) {
+    return 'Email is not configured. RESEND_API_KEY is set, but RESEND_FROM or EMAIL_FROM is missing.';
+  }
+  if ((process.env.SENDGRID_API_KEY || '').trim() && !mailFrom('SENDGRID_FROM', 'EMAIL_FROM', 'SMTP_FROM')) {
+    return 'Email is not configured. SENDGRID_API_KEY is set, but SENDGRID_FROM or EMAIL_FROM is missing.';
+  }
+  return 'Email is not configured. Set RESEND_API_KEY, SENDGRID_API_KEY, or Gmail/SMTP credentials (GMAIL_USER and GMAIL_APP_PASSWORD, or SMTP_HOST, SMTP_USER, and SMTP_PASS).';
+}
+
+const TWILIO_NOTE = 'Twilio is not configured. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_FROM_NUMBER or TWILIO_MESSAGING_SERVICE_SID.';
+
+function validEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
+async function readError(response: Response): Promise<string> {
+  try {
+    const text = await response.text();
+    const parsed = text ? JSON.parse(text) as { message?: string; error?: string | { message?: string } } : null;
+    const nested = parsed && typeof parsed.error === 'object' ? parsed.error.message : parsed?.error;
+    const message = parsed?.message || (typeof nested === 'string' ? nested : '');
+    return message ? clip(message, 240) : `HTTP ${response.status}`;
+  } catch {
+    return `HTTP ${response.status}`;
+  }
+}
+
+async function sendTwilio(to: string, body: string): Promise<NoticeChannel> {
+  const config = twilioReady();
+  if (!config) return { to, status: 'not_configured', error: TWILIO_NOTE };
+  try {
+    const auth = Buffer.from(`${config.sid}:${config.token}`).toString('base64');
+    const form = new URLSearchParams({ To: to, Body: body.slice(0, 1400) });
+    if (config.messagingServiceSid) form.set('MessagingServiceSid', config.messagingServiceSid);
+    else form.set('From', config.from);
+    const response = await fetcher(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(config.sid)}/Messages.json`, {
+      method: 'POST',
+      headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form,
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return { to, status: 'failed', error: await readError(response) };
+    const payload = await response.json() as { sid?: string };
+    const providerId = typeof payload.sid === 'string' ? payload.sid : '';
+    return providerId ? { to, status: 'sent', providerId } : { to, status: 'sent', providerId: 'twilio' };
+  } catch (error) {
+    return { to, status: 'failed', error: clip(error instanceof Error ? error.message : 'Twilio request failed.', 240) };
+  }
+}
+
+type OutgoingMail = { subject: string; text: string; html?: string; fromName?: string };
+
+async function sendEmail(to: string, mail: OutgoingMail): Promise<NoticeChannel> {
+  const transport = mailTransport();
+  if (!transport) return { to, status: 'not_configured', error: emailConfigNote() };
+  const fromName = (mail.fromName || 'Jet').replace(/[\r\n"]/g, '').trim() || 'Jet';
+  try {
+    if (transport.kind === 'resend') {
+      const response = await fetcher('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${transport.key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: formatFromHeader(fromName, transport.from), to: [to], subject: mail.subject, text: mail.text, ...(mail.html ? { html: mail.html } : {}) }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) return { to, status: 'failed', error: await readError(response) };
+      const payload = await response.json() as { id?: string };
+      return { to, status: 'sent', providerId: typeof payload.id === 'string' && payload.id ? payload.id : 'resend' };
+    }
+    if (transport.kind === 'sendgrid') {
+      const response = await fetcher('https://api.sendgrid.com/v3/mail/send', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${transport.key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          personalizations: [{ to: [{ email: to }] }],
+          from: { email: transport.from, name: fromName },
+          subject: mail.subject,
+          content: [{ type: 'text/plain', value: mail.text }, ...(mail.html ? [{ type: 'text/html', value: mail.html }] : [])],
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) return { to, status: 'failed', error: await readError(response) };
+      const providerId = response.headers.get('x-message-id') || 'sendgrid';
+      return { to, status: 'sent', providerId };
+    }
+    const messageId = `<${Date.now().toString(36)}.${randomBytes(6).toString('hex')}@${transport.from.split('@')[1] || 'jet'}>`;
+    const built = finalize({ fromName, fromAddress: transport.from, to, subject: mail.subject, text: mail.text, html: mail.html || '', messageId });
+    await smtpSend({ host: transport.host, port: transport.port, secure: transport.secure, user: transport.user, pass: transport.pass, from: transport.from, to, data: built.raw });
+    return { to, status: 'sent', providerId: messageId };
+  } catch (error) {
+    logError('quote email failed');
+    return { to, status: 'failed', error: clip(error instanceof Error ? error.message : 'Email request failed.', 240) };
+  }
+}
+
+async function smsChannel(phone: string, message: string): Promise<NoticeChannel> {
+  if (!phone.trim()) return { to: '', status: 'skipped' };
+  const to = normalizeUsE164(phone);
+  if (!to) return { to: phone.trim().slice(0, 40), status: 'failed', error: 'The phone number could not be converted to E.164.' };
+  return sendTwilio(to, message);
+}
+
+async function emailChannel(email: string, mail: OutgoingMail): Promise<NoticeChannel> {
+  const to = email.trim().toLowerCase();
+  if (!to) return { to: '', status: 'skipped' };
+  if (!validEmail(to)) return { to: to.slice(0, 160), status: 'failed', error: 'The email address is not valid.' };
+  return sendEmail(to, mail);
+}
+
+function legacyResult(status: NoticeChannelStatus): 'sent' | 'skipped' | 'error' {
+  if (status === 'sent') return 'sent';
+  if (status === 'failed') return 'error';
+  return 'skipped';
+}
+
+function entryFor(
+  event: 'quote_approved' | 'booking_confirmed',
+  businessName: string,
+  subject: string,
+  message: string,
+  email: NoticeChannel,
+  sms: NoticeChannel,
+  bookingUrl?: string,
+): QuoteNotification {
+  const at = new Date().toISOString();
+  return {
+    id: newId(),
+    type: event,
+    event,
+    at,
+    sentAt: at,
+    businessName: businessName.trim() || 'Your service company',
+    subject,
+    message,
+    sms,
+    email,
+    channel: 'email',
+    to: email.to,
+    result: legacyResult(email.status),
+    ...(bookingUrl ? { bookingUrl } : {}),
+  };
+}
+
+export async function sendQuoteApprovalNotice(input: ApprovalNoticeInput): Promise<QuoteNotification> {
+  const business = input.businessName.trim() || 'Your service company';
+  const amount = approvalAmountLabel(input);
+  let mail: OutgoingMail;
+  let smsText: string;
+  if (input.bookingUrl) {
+    const built = buildApprovalMail({
+      to: input.customerEmail,
+      businessName: business,
+      customerName: input.customerName.trim().split(/\s+/)[0] || '',
+      approvedAmount: input.total,
+      amountLabel: amount,
+      equipment: input.equipment.trim(),
+      headline: (input.headline || '').trim(),
+      summary: input.summary.replace(/\s+/g, ' ').trim(),
+      bookingUrl: input.bookingUrl,
+    });
+    mail = { subject: built.subject, text: built.text, html: built.html, fromName: built.fromName };
+    smsText = `${business}: your quote is approved${amount ? ` (${amount})` : ''}. Book your visit: ${input.bookingUrl}`;
+  } else {
+    const copy = buildApprovalCopy(input);
+    mail = { subject: copy.subject, text: copy.message, fromName: emailFromName(business) };
+    smsText = copy.message;
+  }
+  const [sms, email] = await Promise.all([
+    smsChannel(input.customerPhone, smsText),
+    emailChannel(input.customerEmail, mail),
+  ]);
+  logInfo(`quote approval notice sms=${sms.status} email=${email.status}`);
+  return entryFor('quote_approved', business, mail.subject, mail.text, email, sms, input.bookingUrl);
+}
+
+/** Booking confirmation: email only. SMS is recorded as skipped. */
+export async function sendBookingConfirmationNotice(input: BookingMailInput): Promise<QuoteNotification> {
+  const built = buildBookingMail(input);
+  const email = await emailChannel(input.to, { subject: built.subject, text: built.text, html: built.html, fromName: built.fromName });
+  const sms: NoticeChannel = { to: '', status: 'skipped' };
+  logInfo(`booking confirmation notice email=${email.status}`);
+  return entryFor('booking_confirmed', input.businessName, built.subject, built.text, email, sms, input.bookingUrl);
+}
 
 export type ApprovalMailInput = {
   to: string;
   businessName: string;
   customerName: string;
   approvedAmount: number;
+  /** Optional preformatted amount, e.g. a range. */
+  amountLabel?: string;
   equipment: string;
   headline: string;
   summary: string;
@@ -32,14 +371,10 @@ export type BuiltMail = {
   raw: string;
 };
 
-type SmtpResult = { result: 'sent' | 'skipped' | 'error'; subject: string };
-
 export function envelopeAddress(): string {
-  const raw = (process.env.GMAIL_USER || process.env.SMTP_FROM || process.env.SMTP_USER || '').trim();
-  const angled = /<([^<>\s]+)>/.exec(raw);
-  const bare = angled?.[1] || raw;
-  const match = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.exec(bare);
-  return match ? match[0] : '';
+  const transport = mailTransport();
+  if (transport) return transport.from;
+  return bareAddress((process.env.GMAIL_USER || process.env.SMTP_FROM || process.env.EMAIL_FROM || process.env.SMTP_USER || '').trim());
 }
 
 export function emailFromName(businessName: string): string {
@@ -95,7 +430,7 @@ function shell(body: string): string {
 export function buildApprovalMail(input: ApprovalMailInput, fromAddress = envelopeAddress()): BuiltMail {
   const fromName = emailFromName(input.businessName);
   const subject = `Book your visit - ${input.businessName}`;
-  const amount = formatDollars(input.approvedAmount);
+  const amount = input.amountLabel || formatDollars(input.approvedAmount);
   const lines = [
     greeting(input.customerName),
     '',
@@ -150,13 +485,27 @@ export function buildBookingMail(input: BookingMailInput, fromAddress = envelope
   return finalize({ fromName, fromAddress, to: input.to, subject, text: lines.join('\n'), html });
 }
 
-function finalize(input: Omit<BuiltMail, 'raw'>): BuiltMail {
-  const boundary = `jet_${randomBytes(12).toString('hex')}`;
-  const headers = [
+function dotStuff(raw: string): string {
+  return raw.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n').split('\r\n').map((line) => (line.startsWith('.') ? `.${line}` : line)).join('\r\n');
+}
+
+function finalize(input: Omit<BuiltMail, 'raw'> & { messageId?: string }): BuiltMail {
+  const { messageId, ...rest } = input;
+  const top = [
     `From: ${formatFromHeader(input.fromName, input.fromAddress)}`,
     `To: ${input.to.replace(/[\r\n]/g, '')}`,
     `Subject: ${encodeHeader(input.subject)}`,
+    `Date: ${new Date().toUTCString()}`,
+    ...(messageId ? [`Message-ID: ${messageId}`] : []),
     'MIME-Version: 1.0',
+  ];
+  if (!input.html) {
+    const raw = dotStuff([...top, 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: 8bit', '', input.text, ''].join('\r\n'));
+    return { ...rest, raw };
+  }
+  const boundary = `jet_${randomBytes(12).toString('hex')}`;
+  const lines = [
+    ...top,
     `Content-Type: multipart/alternative; boundary="${boundary}"`,
     '',
     `--${boundary}`,
@@ -172,51 +521,11 @@ function finalize(input: Omit<BuiltMail, 'raw'>): BuiltMail {
     `--${boundary}--`,
     '',
   ];
-  const raw = headers.join('\r\n').replace(/\r\n/g, '\n').replace(/\n/g, '\r\n').split('\r\n').map((line) => (line.startsWith('.') ? `.${line}` : line)).join('\r\n');
-  return { ...input, raw };
+  return { ...rest, raw: dotStuff(lines.join('\r\n')) };
 }
 
 export function quoteMailConfigured(): boolean {
-  return Boolean(process.env.SMTP_HOST?.trim() && envelopeAddress());
-}
-
-export async function sendApprovalEmail(input: ApprovalMailInput): Promise<SmtpResult> {
-  const fromAddress = envelopeAddress();
-  const built = buildApprovalMail(input, fromAddress);
-  const result = await transmit(built);
-  return { result, subject: built.subject };
-}
-
-export async function sendBookingEmail(input: BookingMailInput): Promise<SmtpResult> {
-  const fromAddress = envelopeAddress();
-  const built = buildBookingMail(input, fromAddress);
-  const result = await transmit(built);
-  return { result, subject: built.subject };
-}
-
-async function transmit(message: BuiltMail): Promise<'sent' | 'skipped' | 'error'> {
-  if (!quoteMailConfigured() || !message.to || !message.fromAddress) return 'skipped';
-  const host = process.env.SMTP_HOST?.trim() || '';
-  const port = Number(process.env.SMTP_PORT || 587);
-  const user = (process.env.SMTP_USER || (process.env.GMAIL_APP_PASSWORD ? process.env.GMAIL_USER : '') || '').trim();
-  const pass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '';
-  const secure = port === 465 || process.env.SMTP_SECURE === '1';
-  try {
-    await smtpSend({
-      host,
-      port: Number.isFinite(port) ? port : 587,
-      secure,
-      user,
-      pass,
-      from: message.fromAddress,
-      to: message.to,
-      data: message.raw,
-    });
-    return 'sent';
-  } catch {
-    logError('quote email failed');
-    return 'error';
-  }
+  return mailTransport() !== null;
 }
 
 type LineReader = {

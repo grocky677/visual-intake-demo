@@ -29,13 +29,34 @@ export type EstimateBooking = {
   history: BookingHistoryEntry[];
 };
 
-export type EstimateNotification = {
-  type: 'quote_approved' | 'booking_confirmed';
-  channel: 'email';
-  at: string;
+export type NoticeChannelStatus = 'sent' | 'skipped' | 'not_configured' | 'failed';
+
+export type NoticeChannel = {
   to: string;
-  result: string;
+  status: NoticeChannelStatus;
+  providerId?: string;
+  error?: string;
+};
+
+/**
+ * One customer notice on an estimate. email and sms each carry their own status and providerId.
+ * channel/to/result mirror the email channel for older readers.
+ */
+export type EstimateNotification = {
+  id: string;
+  type: 'quote_approved' | 'booking_confirmed';
+  event: 'quote_approved' | 'booking_confirmed';
+  at: string;
+  sentAt: string;
+  businessName: string;
   subject: string;
+  message: string;
+  email: NoticeChannel;
+  sms: NoticeChannel;
+  channel: 'email';
+  to: string;
+  result: 'sent' | 'skipped' | 'error';
+  bookingUrl?: string;
 };
 
 export type PublicBookingView = {

@@ -28,6 +28,8 @@ export type VisualBrief = {
   createdAt: number;
   customerName: string;
   customerPhone: string;
+  /** Optional address captured on the pre-call form. Not a database column. */
+  customerEmail?: string;
   urgency: Urgency;
   status: BriefStatus;
   headline: string;
@@ -65,6 +67,8 @@ export type CreateBriefInput = {
   mode: Mode;
   customerName?: string;
   customerPhone?: string;
+  customerEmail?: string;
+  email?: string;
   transcript?: TranscriptLine[];
   snapshots?: { label?: string; dataUrl?: string; capturedAt?: number; quality?: string }[];
   practice?: boolean;

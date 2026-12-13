@@ -18,7 +18,7 @@ import {
   type StoredEstimate,
 } from './dashboardEstimates';
 import { rateLimit } from './limit';
-import { sendBookingEmail } from './quoteNotifications';
+import { sendBookingConfirmationNotice } from './quoteNotifications';
 
 type Stored = StoredEstimate;
 
@@ -102,32 +102,19 @@ export function mountBookingRoutes(app: Express): void {
     const businessName = businessNameFor(row.ownerId, row.trade);
     const url = bookingPageUrl(row.ownerId, row.trade, booking.token);
     const to = row.email || email.email;
-    let mailed: { result: string; subject: string } = { result: 'skipped', subject: '' };
-    try {
-      mailed = await sendBookingEmail({
-        to,
-        businessName,
-        customerName: customerFirstName(row.customerName),
-        approvedAmount: row.total,
-        equipment: row.equipment,
-        headline: row.issueTitle,
-        summary: row.issueSummary,
-        bookingUrl: url,
-        date: booking.date,
-        window: booking.window,
-        notes: booking.notes,
-      });
-    } catch {
-      mailed = { result: 'error', subject: '' };
-    }
-    const notification: EstimateNotification = {
-      type: 'booking_confirmed',
-      channel: 'email',
-      at: new Date().toISOString(),
+    const notification: EstimateNotification = await sendBookingConfirmationNotice({
       to,
-      result: mailed.result,
-      subject: mailed.subject,
-    };
+      businessName,
+      customerName: customerFirstName(row.customerName),
+      approvedAmount: row.total,
+      equipment: row.equipment,
+      headline: row.issueTitle,
+      summary: row.issueSummary,
+      bookingUrl: url,
+      date: booking.date,
+      window: booking.window,
+      notes: booking.notes,
+    });
     const saved = saveCustomerBooking(row.id, booking, { email: email.email, phone: phone.phone }, notification);
     if (!saved) {
       res.status(404).json({ ok: false, error: 'This booking link is not valid.' });
