@@ -7,6 +7,9 @@ export const helper = 'Stay on the ground.';
 export const standaloneHeadline = 'Roofing';
 export const callBanner = '';
 
+export const safety =
+  'Visual estimate only. Stay safely on the ground or indoors. Never climb onto the roof or a ladder for this call.';
+
 export const mode = {
   id: 'roofing' as const,
   label: 'Roofing',
@@ -16,7 +19,7 @@ export const mode = {
   path: '/call/roofing',
   summary: 'Ground-level photos of the roof and any interior stain. Nobody climbs from this call.',
   shots: ['Ground-level roof overview', 'Close-up of missing material', 'Interior stain if any'],
-  safety: 'Stay off the roof and off ladders. This call is estimate prep, not a binding price.',
+  safety,
 };
 
 export const clientMode = {

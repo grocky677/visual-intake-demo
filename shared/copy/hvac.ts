@@ -14,7 +14,7 @@ const shotList = [
   'Close-up of the issue, wiring, or capacitor',
   'Thermostat or error code',
 ];
-const safetyText =
+export const safety =
   'Visual dispatch and triage only. This call never gives a binding price, and it will not walk you through electrical, refrigerant, or gas-line repairs. If you smell gas, leave the area and call your gas utility.';
 
 export const mode = {
@@ -26,7 +26,7 @@ export const mode = {
   path: '/call/hvac',
   summary: 'Thermostat, equipment, the data plate, and any leak or ice — so the technician rolls with the right context.',
   shots: shotList,
-  safety: safetyText,
+  safety,
 };
 
 /** Shown on the one-trade site. Omits the combined business-model line. */
@@ -38,7 +38,7 @@ export const clientMode = {
   path: '/call/hvac',
   summary: 'Thermostat, equipment, the data plate, and any leak or ice — so the technician rolls with the right context.',
   shots: shotList,
-  safety: safetyText,
+  safety,
 };
 
 export const intake: IntakeConfig = {

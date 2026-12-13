@@ -123,6 +123,25 @@ test('GET / is archived and the public API stays open to the trade sites', async
     assert.notEqual(ownTrade.status, 410);
     assert.doesNotMatch(ownTrade.text, /own trade/);
     assert.equal(ownTrade.origin, 'https://jet-auto-body.onrender.com');
+
+    const shared = await call('/api/public/tenants/noblezu-demo/widget-config');
+    assert.equal(shared.status, 200);
+    assert.match(shared.text, /refrigerant/);
+    assert.match(shared.text, /gas utility/);
+
+    const plumbing = await call('/api/public/tenants/noblezu-demo/widget-config', {
+      origin: 'https://jet-plumbing.onrender.com',
+    });
+    assert.equal(plumbing.status, 200);
+    assert.match(plumbing.text, /pressurized pipes/);
+    assert.match(plumbing.text, /main water valve/);
+    assert.doesNotMatch(plumbing.text, /refrigerant|gas utility/);
+
+    const roofing = await call('/api/public/tenants/noblezu-demo/widget-config', {
+      origin: 'https://jet-roofing.onrender.com',
+    });
+    assert.match(roofing.text, /Never climb onto the roof/);
+    assert.doesNotMatch(roofing.text, /refrigerant|gas utility/);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

@@ -7,6 +7,9 @@ export const helper = 'Show us the device. Leave the panel closed.';
 export const standaloneHeadline = 'Electrical';
 export const callBanner = '';
 
+export const safety =
+  'Visual estimate only. Never open a live breaker panel cover or touch exposed wiring. If you smell burning or see sparks, shut off power if it is safe and call emergency services.';
+
 export const mode = {
   id: 'electrical' as const,
   label: 'Electrical',
@@ -16,7 +19,7 @@ export const mode = {
   path: '/call/electrical',
   summary: 'The dead outlet or device, from a safe distance. The panel stays closed.',
   shots: ['Wide shot of the area', 'The device or outlet', 'Breaker door from a safe distance'],
-  safety: 'Do not open the panel or touch bare wires. If you smell burning or see sparks, leave and call emergency services.',
+  safety,
 };
 
 export const clientMode = {

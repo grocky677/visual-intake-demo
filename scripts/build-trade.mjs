@@ -74,4 +74,37 @@ if (!bundle.includes(api)) {
   console.error('Built JavaScript does not call ' + api);
   process.exit(1);
 }
+
+const COPY_FILE = {
+  hvac: 'hvac.ts',
+  plumbing: 'plumbing.ts',
+  roofing: 'roofing.ts',
+  electrical: 'electrical.ts',
+  'appliance-repair': 'appliance.ts',
+  'auto-body': 'autoBody.ts',
+};
+
+function safetyLine(name) {
+  const source = readFileSync(path.join('shared', 'copy', COPY_FILE[name]), 'utf8');
+  const match = source.match(/export const safety =\s*'([^']+)'/);
+  if (!match) {
+    console.error('Missing safety disclaimer export in ' + COPY_FILE[name]);
+    process.exit(1);
+  }
+  return match[1];
+}
+
+const safety = safetyLine(slug);
+if (!bundle.includes(safety)) {
+  console.error('Built JavaScript is missing the ' + slug + ' safety disclaimer');
+  process.exit(1);
+}
+if (slug !== 'hvac') {
+  const hvacSafety = safetyLine('hvac');
+  if (bundle.includes(hvacSafety) || /refrigerant|gas utility/i.test(bundle)) {
+    console.error('Built ' + slug + ' JavaScript still contains the HVAC safety disclaimer');
+    process.exit(1);
+  }
+}
+console.log('Disclaimer: ' + safety);
 console.log('Built ' + slug + ' into dist-trade/ with API ' + api);

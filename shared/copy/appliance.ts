@@ -7,6 +7,9 @@ export const helper = 'Show us the sticker and the symptom.';
 export const standaloneHeadline = 'Appliance Repair';
 export const callBanner = '';
 
+export const safety =
+  'Visual estimate only. This call will not walk you through live electrical, gas-line, or high-voltage repairs. Unplug the appliance or leave the panels closed during the call.';
+
 export const mode = {
   id: 'appliance-repair' as const,
   label: 'Appliance Repair',
@@ -16,7 +19,7 @@ export const mode = {
   path: '/call/appliance-repair',
   summary: 'The appliance, the model sticker, and what it is doing — prep for the technician, not a repair guide.',
   shots: ['The appliance', 'Model sticker', 'Error code or problem area'],
-  safety: 'Do not bypass a safety switch or open a sealed system. Nothing on this call is a binding price.',
+  safety,
 };
 
 export const clientMode = {

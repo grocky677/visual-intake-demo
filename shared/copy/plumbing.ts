@@ -7,6 +7,9 @@ export const helper = 'Show us the leak.';
 export const standaloneHeadline = 'Plumbing';
 export const callBanner = '';
 
+export const safety =
+  'Visual estimate only. This call will not walk you through opening pressurized pipes or gas water heater repairs. If there is active flooding, shut off the main water valve.';
+
 export const mode = {
   id: 'plumbing' as const,
   label: 'Plumbing',
@@ -16,7 +19,7 @@ export const mode = {
   path: '/call/plumbing',
   summary: 'The fixture, the shutoff, and the leak — so the plumber arrives with the right parts.',
   shots: ['Wide shot of the fixture', 'Close-up of the leak', 'Shutoff valve', 'Brand or model sticker'],
-  safety: 'Visual intake only. Do not solder, glue, or open a wall from instructions on this call. Shut the water off if you already know how.',
+  safety,
 };
 
 export const clientMode = {

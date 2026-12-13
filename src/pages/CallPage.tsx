@@ -93,7 +93,8 @@ export function CallPage() {
         setAccent(config.accentColor || '');
         setLogoUrl(config.logoUrl || '');
         setConsentText(config.consentText || '');
-        setDisclaimer(config.disclaimer || '');
+        // The shared demo tenant stores the HVAC disclaimer. A one-trade site uses its own line.
+        if (!STANDALONE) setDisclaimer(config.disclaimer || '');
         setPhone(config.phone || '');
         if (!STANDALONE && !routeMode && isMode(config.trade)) setTenantMode(config.trade);
         if (config.status === 'draft' || config.status === 'paused') setGate('soon');
@@ -138,6 +139,7 @@ export function CallPage() {
   }
   if (!mode || !info) return <Navigate to="/" replace />;
   const activeMode = mode;
+  const shownDisclaimer = STANDALONE ? info.safety : disclaimer;
 
   function onStart() {
     const intake: Intake = { problem: problem.trim(), duration, extras };
@@ -507,7 +509,7 @@ export function CallPage() {
               </p>
             </div>
             {callBanner(activeMode) ? <p className="safety-banner" data-testid="electrical-safety">{callBanner(activeMode)}</p> : null}
-            {disclaimer && <p className="note" data-testid="disclaimer">{disclaimer}</p>}
+            {shownDisclaimer && <p className="note" data-testid="disclaimer">{shownDisclaimer}</p>}
             <p className="fine">Live voice assistant (calm male voice). The server key stays off the page.</p>
             {(entryError || session.error) && (
               <p className="error-banner" data-testid="entry-error">
