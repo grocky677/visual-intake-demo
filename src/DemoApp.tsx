@@ -5,6 +5,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { HomePage } from './pages/HomePage';
 import { JoinPage } from './pages/JoinPage';
 import { LoginPage } from './pages/LoginPage';
+import { BookPage } from './pages/BookPage';
 import { QuotePage } from './pages/QuotePage';
 
 /** The API host's app. The combined trade picker is archived; individual call links still open. */
@@ -21,6 +22,7 @@ export function DemoApp() {
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/quote/:token" element={<QuotePage />} />
         <Route path="/q/:token" element={<QuotePage />} />
+        <Route path="/book/:token" element={<BookPage />} />
         <Route path="/join/:token" element={<JoinPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

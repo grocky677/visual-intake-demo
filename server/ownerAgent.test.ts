@@ -546,12 +546,15 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
     };
     assert.equal(notice.event, 'quote_approved');
     assert.equal(notice.businessName, JAYVER_OWNER_NAME);
-    assert.equal(notice.subject, "Your quote from Jayver's Heating & Cooling is approved");
-    assert.match(notice.message, /Your quote is approved/);
-    assert.match(notice.message, /Nia Furnace/);
+    // Approval now carries the customer booking link, so the email is the branded "Book your visit" message.
+    assert.equal(notice.subject, "Book your visit - Jayver's Heating & Cooling");
+    assert.match(notice.message, /finished your estimate/);
+    assert.match(notice.message, /Hello Nia,/);
     assert.match(notice.message, /\$800/);
     assert.match(notice.message, /Carrier furnace/);
-    assert.match(notice.message, /schedule/i);
+    assert.match(notice.message, /Book your visit:/);
+    assert.match(notice.message, /https:\/\/jet-jayver-hvac\.onrender\.com\/book\//);
+    assert.equal((notice as { type?: string }).type, 'quote_approved');
     assert.equal(notice.sms.status, 'sent');
     assert.equal(notice.sms.to, '+15551234567');
     assert.equal(notice.sms.providerId, 'SM_test_123');
@@ -562,9 +565,12 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
     const emailCall = sent.find((item) => item.url.includes('resend.com'));
     assert.ok(smsCall);
     assert.match(smsCall.body, /To=%2B15551234567/);
-    assert.match(decodeURIComponent(smsCall.body.replace(/\+/g, ' ')), /Your quote is approved/);
+    assert.match(decodeURIComponent(smsCall.body.replace(/\+/g, ' ')), /your quote is approved/);
+    assert.match(decodeURIComponent(smsCall.body.replace(/\+/g, ' ')), /\/book\//);
     assert.ok(emailCall);
     assert.match(emailCall.body, /nia\.furnace@gmail\.com/);
+    assert.match(emailCall.body, /via Jet/);
+    assert.match(emailCall.body, /text|html/);
 
     dash.resetDashboardEstimates();
     const listed = await call(`${base}/api/dashboard/estimates?ownerId=${JAYVER_OWNER_ID}`, { origin: DASHBOARD, token: jayverToken });

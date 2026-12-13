@@ -81,15 +81,49 @@ export function videoExtension(mime: string): string {
   return 'webm';
 }
 
+/** Prefer the bytes that were uploaded over a mismatched Content-Type. */
+export function describeVideo(mime: string, bytes?: Buffer): { ext: string; mime: string } {
+  if (bytes && bytes.length >= 12) {
+    if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+      return { ext: 'webm', mime: 'video/webm' };
+    }
+    if (bytes.subarray(4, 8).toString('ascii') === 'ftyp') {
+      const brand = bytes.subarray(8, 12).toString('ascii');
+      if (brand.startsWith('qt')) return { ext: 'mov', mime: 'video/quicktime' };
+      return { ext: 'mp4', mime: 'video/mp4' };
+    }
+  }
+  const ext = videoExtension(mime);
+  if (ext === 'mp4') return { ext, mime: 'video/mp4' };
+  if (ext === 'mov') return { ext, mime: 'video/quicktime' };
+  return { ext: 'webm', mime: 'video/webm' };
+}
+
 export function writeVideoFile(estimateId: string, bytes: Buffer, mime: string): { ext: string; mime: string } {
   const dir = estimateDir(estimateId);
   fs.mkdirSync(dir, { recursive: true });
   for (const name of fs.readdirSync(dir)) {
     if (name.startsWith('video.')) fs.rmSync(path.join(dir, name));
   }
-  const ext = videoExtension(mime);
-  fs.writeFileSync(path.join(dir, `video.${ext}`), bytes);
-  return { ext, mime: mime || (ext === 'mp4' ? 'video/mp4' : 'video/webm') };
+  const described = describeVideo(mime, bytes);
+  fs.writeFileSync(path.join(dir, `video.${described.ext}`), bytes);
+  return described;
+}
+
+export function deleteEstimateMedia(estimateId: string): void {
+  fs.rmSync(estimateDir(estimateId), { recursive: true, force: true });
+}
+
+export function videoMetaForFile(file: string, fallbackMime: string): { mime: string; filename: string } {
+  const buf = Buffer.alloc(16);
+  const fd = fs.openSync(file, 'r');
+  try {
+    fs.readSync(fd, buf, 0, 16, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  const described = describeVideo(fallbackMime, buf);
+  return { mime: described.mime, filename: `walkthrough.${described.ext}` };
 }
 
 export function writeFrameFiles(estimateId: string, frames: { label: string; bytes: Buffer; timestampSec: number }[]): StoredFrame[] {
@@ -168,12 +202,14 @@ export function publicBaseFor(req: Request): string {
   return 'https://visual-intake-demo.onrender.com';
 }
 
-export function sendVideo(req: Request, res: Response, file: string, mime: string): void {
+export function sendVideo(req: Request, res: Response, file: string, mime: string, filename = 'walkthrough.webm'): void {
   applyPublicCors(req, res);
+  const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '') || 'walkthrough.webm';
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Content-Type', mime || 'video/webm');
+  res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
   res.setHeader('Cache-Control', 'private, max-age=3600');
-  res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range, Content-Length, Content-Type');
+  res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range, Content-Length, Content-Type, Content-Disposition');
   const size = fs.statSync(file).size;
   const method = req.method.toUpperCase();
   const rangeHeader = req.get('range');

@@ -28,6 +28,7 @@ import { prepareFrames } from '../shared/frameSet';
 import { stripPromptLeak } from '../shared/promptLeak';
 import { ingestEstimateMedia, publishBriefEstimate, settleOverview } from './dashboardEstimates';
 import { applyPublicCors, modeFitsOrigin, ownerIdForPost } from './cors';
+import { mountBookingRoutes } from './bookingRoutes';
 import { applyDashboardCors, dashboardCorsMiddleware, mountDashboardApi, requestedOwnerId } from './dashboardEstimates';
 import { mountOwnerAiAgent } from './ownerAiAgent';
 import { runtimeBusinessName } from './siteConfig';
@@ -728,6 +729,7 @@ app.post('/api/integrations/servicem8/webhook', (req, res) => {
 
 mountTenantApi(app);
 mountDashboardApi(app);
+mountBookingRoutes(app);
 mountOwnerAiAgent(app);
 
 app.use('/api', (_req, res) => {
