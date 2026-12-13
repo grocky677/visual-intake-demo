@@ -2,7 +2,7 @@ import type { CrmStage } from '../shared/crm';
 import type { QuoteLineInput } from '../shared/pricing';
 import type { PublicQuote } from '../shared/publicQuote';
 import type { AppConfig, BriefStatus, CreateBriefInput, Mode, Urgency, VisualBrief } from '../shared/types';
-import { apiUrl } from './tradeSite';
+import { apiUrl } from './lib/endpoint';
 
 export type CrmSummary = {
   total: number;

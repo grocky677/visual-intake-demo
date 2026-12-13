@@ -1,4 +1,11 @@
 import { clip } from './clean';
+import { safetyBanner as applianceSafetyBanner } from './copy/appliance';
+import { safetyBanner as autoSafetyBanner } from './copy/autoBody';
+import { safetyBanner as electricalSafetyBanner } from './copy/electrical';
+import { safetyBanner as hvacSafetyBanner } from './copy/hvac';
+import { safetyBanner as plumbingSafetyBanner } from './copy/plumbing';
+import { safetyBanner as roofingSafetyBanner } from './copy/roofing';
+import { activeBurn, coMention, electricalBurn, gasMention } from './safetySignals';
 import type { Mode, TranscriptLine, Urgency } from './types';
 
 const HVAC_BRANDS = [
@@ -116,20 +123,6 @@ const DAMAGES: [RegExp, string][] = [
   [/\bstains?\b/i, 'Stain'],
 ];
 
-const GAS_RE = /\b(smells?(?:\s+of)?\s+gas|gas smell|odor of gas|rotten egg|smell gas)\b/i;
-const CO_RE = /\bcarbon monoxide\b|\bco alarm\b|\bco detector\b/i;
-const BURN_RE = /\b(burning smell|smoke|smoking|sparking|sparks?|flames?)\b/i;
-const NEGATED_BURN_RE = /\b(?:no|not|without|never)\b(?:\s+(?:any|visible|more|a))?\s+(?:smoke|smoking|sparks?|sparking|flames?|fire)(?:\s*(?:,|or|and|nor)\s*(?:no\s+)?(?:smoke|smoking|sparks?|sparking|flames?|fire))*/gi;
-/** A blown or burnt fuse, burn marks, or a burnt smell: an electrical safety flag, even when nothing is smoking right now. */
-const ELECTRICAL_BURN_RE =
-  /\b(?:burnt|burned|blown|blew|charred|scorched|melted|fried)\s+(?:out\s+)?(?:\w+\s+)?(?:fuse|wire|wires|wiring|board|transformer|plastic|connector)\b|\bfuse\b[^.!?\n]{0,24}\b(?:burnt|burned|blown|blew|charred|scorched)\b|\b(?:burnt|burned|burning)\s+(?:plastic\s+|electrical\s+|wire\s+)?(?:smell|odor)\b|\bsmell(?:ed|s)?\s+(?:of\s+|like\s+)?(?:something\s+)?(?:burnt|burning|burned)\b|\bscorch(?:ed|ing)?\b|\bburn marks?\b/i;
-/** Smoke, sparks, flames, or a burning smell that is happening, not one the caller said was absent. */
-function activeBurn(text: string): boolean {
-  return BURN_RE.test(text.replace(NEGATED_BURN_RE, ' '));
-}
-function electricalBurn(text: string): boolean {
-  return ELECTRICAL_BURN_RE.test(text);
-}
 const ACTIVE_LEAK_RE = /\bactive (water )?leak\b|\bwater (is )?(pouring|gushing|flooding)\b|\bflooding\b|\bpouring water\b/i;
 const NO_HEAT_RE = /\b(no|not|isn'?t|won'?t|without|lost)\s+heat(?:ing)?\b|\bno heat\b|\bfurnace (won'?t|doesn'?t|isn'?t|not)\b|\bblowing cold\b|\bheater (is )?(out|dead|broken)\b/i;
 const NO_COOL_RE = /\b(no|not|isn'?t|won'?t|without|lost)\s+(cool(?:ing)?|a\/?c|air)\b|\bno (a\/?c|ac|cooling)\b|\bblowing warm\b|\b(ac|a\/c) (is )?(out|dead|broken)\b/i;
@@ -211,7 +204,7 @@ function hvacEquipment(text: string): string {
 function hvacIssue(text: string): string {
   const noHeat = NO_HEAT_RE.test(text);
   const noCool = NO_COOL_RE.test(text);
-  if (GAS_RE.test(text) || CO_RE.test(text)) return 'Gas odor — safety';
+  if (gasMention(text) || coMention(text)) return 'Gas odor — safety';
   if (activeBurn(text)) return 'Burning, smoke, or sparking';
   if (electricalBurn(text)) return noHeat ? 'No heat — burnt fuse or electrical burn' : 'Burnt fuse or electrical burn';
   if (noHeat && EXTREME_COLD_RE.test(text)) return 'No heat in extreme cold';
@@ -237,7 +230,7 @@ function leakOrIce(text: string): string {
 }
 
 export function urgencyFromUserText(mode: Mode, userText: string): Urgency {
-  if (GAS_RE.test(userText) || CO_RE.test(userText) || activeBurn(userText)) return 'emergency';
+  if (gasMention(userText) || coMention(userText) || activeBurn(userText)) return 'emergency';
   if (mode === 'hvac') {
     if (ACTIVE_LEAK_RE.test(userText)) return 'emergency';
     if ((NO_HEAT_RE.test(userText) && EXTREME_COLD_RE.test(userText)) || (NO_COOL_RE.test(userText) && EXTREME_HOT_RE.test(userText))) {
@@ -265,18 +258,12 @@ export function urgencyFromUserText(mode: Mode, userText: string): Urgency {
 }
 
 export function safetyBanner(mode: Mode, userText: string): string | null {
-  if ((mode === 'hvac' && (GAS_RE.test(userText) || CO_RE.test(userText))) || (mode === 'auto-body' && GAS_RE.test(userText))) {
-    return mode === 'hvac'
-      ? 'Leave the area, avoid light switches, and call your gas utility or emergency services. Do not look for the leak or work on a gas line.'
-      : 'Step away from the vehicle. If you smell fuel, call emergency services. Do not try to repair a fuel leak.';
-  }
-  if (activeBurn(userText)) {
-    return 'If you see smoke, sparks, or flames, leave the area and call emergency services. Do not open panels or try a repair.';
-  }
-  if (mode === 'hvac' && electricalBurn(userText)) {
-    return 'Burnt fuse or burn marks are an electrical safety issue. Do not touch or replace the fuse, wiring, or control board. Keep the panel closed and leave the furnace alone until a technician inspects it. If you see smoke or sparks, leave the area and call emergency services.';
-  }
-  return null;
+  if (mode === 'hvac') return hvacSafetyBanner(userText);
+  if (mode === 'auto-body') return autoSafetyBanner(userText);
+  if (mode === 'plumbing') return plumbingSafetyBanner(userText);
+  if (mode === 'roofing') return roofingSafetyBanner(userText);
+  if (mode === 'electrical') return electricalSafetyBanner(userText);
+  return applianceSafetyBanner(userText);
 }
 
 function isPriceSentence(sentence: string): boolean {

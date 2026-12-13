@@ -1,6 +1,6 @@
-import { greetingInstructions, resumeGreetingInstructions } from '../../shared/prompts';
-import { apiUrl, apiWebSocketUrl } from '../tradeSite';
+import { greetingInstructions, resumeGreetingInstructions } from '../runtimeCopy';
 import type { Intake } from '../../shared/intake';
+import { apiUrl, apiWsUrl } from './endpoint';
 import { floatToPcm16Base64, pcm16Base64ToFloat } from '../../shared/pcm';
 import type { Mode } from '../../shared/types';
 
@@ -522,7 +522,7 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
 
   function connectWs() {
     const id = ++linkSeq;
-    const ws = new WebSocket(apiWebSocketUrl('/api/realtime/ws'));
+    const ws = new WebSocket(apiWsUrl('/api/realtime/ws'));
     const current: Link = { id, kind: 'websocket', pc: null, channel: null, ws, ready: false, opened: false, started: false, cleanup: [] };
     link = current;
     current.cleanup.push(() => {

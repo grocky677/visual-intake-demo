@@ -9,11 +9,19 @@ import { createCallMixer } from '../lib/callMix';
 import { readLiveKey } from '../lib/key';
 import { useCallSession } from '../session/useCallSession';
 import { DEFAULT_BUSINESS_NAME } from '../../shared/clean';
-import { apiUrl, lockedBusinessName, TRADE_SITE_SLUG } from '../tradeSite';
-import { MODES, businessModelLabel, preCallHelper } from '../../shared/modes';
+import type { Intake } from '../../shared/intake';
+import { apiUrl, configuredTrade, lockedBusinessName } from '../lib/endpoint';
 import { resolveCedarProvider } from '../../shared/provider';
-import { INTAKE, missingIntake, type Intake } from '../../shared/intake';
-import { requiredShots } from '../../shared/crm';
+import {
+  INTAKE,
+  MODES,
+  businessModelLabel,
+  callBanner,
+  missingIntake,
+  preCallHelper,
+  requiredShots,
+  tradeHeadline,
+} from '../runtimeCopy';
 import { frameCoach } from '../../shared/frameQuality';
 import { URGENCY_LABEL, isMode, type Mode } from '../../shared/types';
 import {
@@ -27,16 +35,23 @@ import {
   type RecordingChoice,
 } from '../../shared/recordingConsent';
 
-const ELECTRICAL_BANNER = 'Electrical safety: do not touch, test, or replace the fuse, wiring, or control board. Keep the furnace panel closed. If you smell gas, leave the area and call your gas utility.';
+const STANDALONE =
+  import.meta.env.VITE_TRADE_SLUG === 'hvac' ||
+  import.meta.env.VITE_TRADE_SLUG === 'plumbing' ||
+  import.meta.env.VITE_TRADE_SLUG === 'roofing' ||
+  import.meta.env.VITE_TRADE_SLUG === 'electrical' ||
+  import.meta.env.VITE_TRADE_SLUG === 'appliance-repair' ||
+  import.meta.env.VITE_TRADE_SLUG === 'auto-body';
 
 export function CallPage() {
   const params = useParams();
   const location = useLocation();
   const hosted = location.pathname.startsWith('/b/');
   const slug = hosted ? params.slug || '' : 'noblezu-demo';
-  const routeMode = isMode(params.mode) ? params.mode : null;
+  const locked = STANDALONE ? configuredTrade() : null;
+  const routeMode = STANDALONE ? locked : isMode(params.mode) ? params.mode : null;
   const [tenantMode, setTenantMode] = useState<Mode | null>(null);
-  const mode = TRADE_SITE_SLUG || routeMode || tenantMode;
+  const mode = routeMode || tenantMode;
   const session = useCallSession();
   const info = mode ? MODES[mode] : null;
   const lockedName = lockedBusinessName();
@@ -79,9 +94,10 @@ export function CallPage() {
         setAccent(config.accentColor || '');
         setLogoUrl(config.logoUrl || '');
         setConsentText(config.consentText || '');
-        if (!TRADE_SITE_SLUG) setDisclaimer(config.disclaimer || '');
+        // The shared demo tenant stores the HVAC disclaimer. A one-trade site uses its own line.
+        if (!STANDALONE) setDisclaimer(config.disclaimer || '');
         setPhone(config.phone || '');
-        if (!routeMode && isMode(config.trade)) setTenantMode(config.trade);
+        if (!STANDALONE && !routeMode && isMode(config.trade)) setTenantMode(config.trade);
         if (config.status === 'draft' || config.status === 'paused') setGate('soon');
         else if (config.capReached) setGate('paused');
         else setGate('open');
@@ -97,10 +113,9 @@ export function CallPage() {
 
   useEffect(() => {
     if (!info) return;
-    document.title = `${businessModelLabel(info.id)} · ${businessName}`;
+    document.title = `${STANDALONE ? tradeHeadline(info.id) : businessModelLabel(info.id)} · ${businessName}`;
   }, [info, businessName]);
 
-  if (TRADE_SITE_SLUG && routeMode && routeMode !== TRADE_SITE_SLUG) return <Navigate to={`/call/${TRADE_SITE_SLUG}`} replace />;
   if (!hosted && (!mode || !info)) return <Navigate to="/" replace />;
   if (hosted && gate === 'loading') {
     return (
@@ -125,6 +140,7 @@ export function CallPage() {
   }
   if (!mode || !info) return <Navigate to="/" replace />;
   const activeMode = mode;
+  const shownDisclaimer = STANDALONE ? info.safety : disclaimer;
 
   function onStart() {
     const intake: Intake = { problem: problem.trim(), duration, extras };
@@ -232,7 +248,7 @@ export function CallPage() {
           </p>
         )}
         {session.degraded && <p className="safety-banner calm">Live voice dropped. The camera is still on. Photos and notes will save when you end the call.</p>}
-        {activeMode === 'hvac' && <p className="safety-banner" data-testid="electrical-safety">{ELECTRICAL_BANNER}</p>}
+        {callBanner(activeMode) ? <p className="safety-banner" data-testid="electrical-safety">{callBanner(activeMode)}</p> : null}
         {session.safety && <p className="safety-banner">{session.safety}</p>}
         {session.micBlocked && <p className="safety-banner calm">Microphone is blocked. The camera still records the walkthrough.</p>}
         {(session.liveStatus === 'reconnecting' || session.liveStatus === 'offline') && (
@@ -310,7 +326,7 @@ export function CallPage() {
   if (session.phase === 'done') {
     const brief = session.brief;
     return (
-      <Shell action={<Link to="/dashboard">Owner desk</Link>}>
+      <Shell action={STANDALONE ? undefined : <Link to="/dashboard">Owner desk</Link>}>
         <main className="page">
           <section className="done-card">
             <p className="kicker">Visual job brief</p>
@@ -334,9 +350,11 @@ export function CallPage() {
               <button type="button" className="btn btn-primary" onClick={session.reset}>
                 Start another call
               </button>
-              <Link className="btn btn-ghost" to="/dashboard">
-                Open the owner desk
-              </Link>
+              {STANDALONE ? null : (
+                <Link className="btn btn-ghost" to="/dashboard">
+                  Open the owner desk
+                </Link>
+              )}
             </div>
           </section>
         </main>
@@ -356,10 +374,10 @@ export function CallPage() {
     >
       <main className={embed ? 'page embed' : 'page'} style={accent ? ({ ['--accent']: accent, ['--gold']: accent, ['--pine']: accent, ['--pine-2']: accent } as CSSProperties) : undefined}>
         <section className="entry-card">
-          <Link className="back" to="/">All modes</Link>
+          {STANDALONE ? null : <Link className="back" to="/">All modes</Link>}
           {logoUrl ? <img className="tenant-logo" alt="" src={logoUrl} /> : null}
           <p className="entry-business" data-testid="business-name">{businessName}</p>
-          <h1 className="serif trade-headline" data-testid="trade-headline">{businessModelLabel(activeMode)}</h1>
+          <h1 className="serif trade-headline" data-testid="trade-headline">{STANDALONE ? tradeHeadline(activeMode) : businessModelLabel(activeMode)}</h1>
           <p className="trade-helper" data-testid="trade-helper">{preCallHelper(activeMode)}</p>
           <p className="lede">A live visual call for dispatch. The camera stays in the browser.</p>
           <ol className="checklist">
@@ -491,8 +509,8 @@ export function CallPage() {
                     : 'Choose Yes or No to start. Nothing is selected yet.'}
               </p>
             </div>
-            {activeMode === 'hvac' && <p className="safety-banner" data-testid="electrical-safety">{ELECTRICAL_BANNER}</p>}
-            {disclaimer && <p className="note" data-testid="disclaimer">{disclaimer}</p>}
+            {callBanner(activeMode) ? <p className="safety-banner" data-testid="electrical-safety">{callBanner(activeMode)}</p> : null}
+            {shownDisclaimer && <p className="note" data-testid="disclaimer">{shownDisclaimer}</p>}
             <p className="fine">Live voice assistant (calm male voice). The server key stays off the page.</p>
             {(entryError || session.error) && (
               <p className="error-banner" data-testid="entry-error">

@@ -24,7 +24,7 @@ import {
   type TurnDetection,
 } from '../shared/prompts';
 import { structureBrief } from './structure';
-import { applyPublicCors, tradeModeError, ownerIdForPost } from './cors';
+import { applyPublicCors, modeFitsOrigin, ownerIdForPost } from './cors';
 import { applyDashboardCors, dashboardCorsMiddleware, mountDashboardApi, requestedOwnerId } from './dashboardEstimates';
 import { runtimeBusinessName } from './siteConfig';
 import { resolveAuth } from './auth';
@@ -67,8 +67,12 @@ app.use((_req, res, next) => {
   next();
 });
 app.use((req, res, next) => {
+  if (req.path !== '/healthz' && !req.path.startsWith('/api')) {
+    next();
+    return;
+  }
   applyPublicCors(req, res);
-  if (req.method === 'OPTIONS' && req.path.startsWith('/api')) {
+  if (req.method === 'OPTIONS') {
     res.sendStatus(204);
     return;
   }
@@ -233,10 +237,8 @@ app.post('/api/realtime/session', async (req, res) => {
     res.status(400).json({ error: 'Choose a trade.' });
     return;
   }
-  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
-  const locked = tradeModeError(origin, req.body.mode);
-  if (locked) {
-    res.status(400).json({ error: locked });
+  if (!modeFitsOrigin(req.get('origin'), req.body.mode)) {
+    res.status(400).json({ error: 'This site only handles its own trade.' });
     return;
   }
   const key = process.env.OPENAI_API_KEY?.trim() || '';
@@ -421,9 +423,8 @@ app.post('/api/briefs', async (req, res) => {
       return;
     }
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
-    const locked = tradeModeError(origin, req.body.mode);
-    if (locked) {
-      res.status(400).json({ error: locked });
+    if (!modeFitsOrigin(origin, req.body.mode)) {
+      res.status(400).json({ error: 'This site only handles its own trade.' });
       return;
     }
     const ownerId = ownerIdForPost(origin, requestedOwnerId(req.body, req.query.ownerId));
@@ -693,19 +694,49 @@ app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
 
+const ARCHIVED_HTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Archived</title>
+</head>
+<body>
+<p>Archived</p>
+</body>
+</html>
+`;
+
+function sendArchived(_req: Request, res: Response): void {
+  res.status(410).type('html').send(ARCHIVED_HTML);
+}
+
+app.get('/', sendArchived);
+app.head('/', sendArchived);
+app.get('/index.html', sendArchived);
+app.head('/index.html', sendArchived);
+
 const clientDir = path.join(process.cwd(), 'dist', 'client');
 if (fs.existsSync(clientDir)) {
-  app.use(express.static(clientDir));
-  app.get(/^(?!\/api\/).*/, (_req, res) => {
-    res.sendFile(path.join(clientDir, 'index.html'));
+  app.use((req, res, next) => {
+    if (req.path === '/index.html') {
+      sendArchived(req, res);
+      return;
+    }
+    next();
   });
-} else {
-  app.get('/', (_req, res) => {
-    res.status(503).type('text/plain').send('Build the client first: npm run build');
+  app.use(express.static(clientDir, { index: false }));
+  app.get(/^(?!\/api\/).*/, (req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      next();
+      return;
+    }
+    res.sendFile(path.join(clientDir, 'index.html'));
   });
 }
 
 app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
+  if (req.path === '/healthz' || req.path.startsWith('/api')) applyPublicCors(req, res);
   if (req.path.startsWith('/api/dashboard')) applyDashboardCors(req, res);
   const message = error instanceof Error ? error.message : 'Something went wrong.';
   const tooLarge = /entity too large/i.test(message);

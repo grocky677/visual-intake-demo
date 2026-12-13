@@ -28,7 +28,7 @@ npm start
 
 The server binds `0.0.0.0` and uses `PORT` (default `3000`).
 
-Open `/` to pick a mode, or go straight to a customer link. **Practice** is the default when no Gemini key is configured. It speaks a guided script (or shows the captions if the phone is muted), captures real camera frames, and writes a real brief. The owner desk is at `/dashboard`.
+`GET /` on this service is archived (HTTP 410). Open a customer link such as `/call/hvac`, or deploy a one-trade static site with `npm run build:trade`. **Practice** is the default when no Gemini key is configured. It speaks a guided script (or shows the captions if the phone is muted), captures real camera frames, and writes a real brief. The owner desk is at `/dashboard`.
 
 The first launch includes two sample briefs, marked Sample, so the desk is not empty. Their frames are illustrated stand-ins. A practice or live call stores frames from the phone camera. Delete the samples whenever you like.
 
@@ -81,6 +81,16 @@ Those passwords are not seeded when `NODE_ENV=production`. Set the env vars (or 
 To roll back: deploy the previous release. The migration only adds tables and nullable-default columns on the existing Postgres database, and it does not add a Render service. The previous release ignores the new tables. A local SQLite file under `DATA_DIR` can be deleted to start fresh.
 
 Briefs, quotes, consent timestamps, daily spend, keyframe bytes, and the quote audit trail live in Postgres when `DATABASE_URL` is set. With no `DATABASE_URL`, the same schema is created in SQLite under `DATA_DIR` (default `./data`) so local development and tests do not need a database server. Photo files are also cached on disk. Set `DATA_ENCRYPTION_KEY` to seal snapshots and recordings at rest. Twilio, SMTP, S3 or Cloudflare R2, LiveKit, ServiceTitan, and ServiceM8 stay off until their environment variables are set.
+
+## One-trade static sites
+
+`npm run build:trade` reads `TRADE_SLUG` (`hvac`, `plumbing`, `appliance-repair`, or `auto-body`), optional `OWNER_ID` (default `demo`), optional `BUSINESS_NAME`, and `API_BASE_URL` (default `https://visual-intake-demo.onrender.com`). Roofing and electrical are not build targets. It writes a static site to `dist-trade/`. On Render Static Sites, set `publishPath` to `dist-trade` and add a rewrite from `/*` to `/index.html`.
+
+```bash
+TRADE_SLUG=hvac API_BASE_URL=https://visual-intake-demo.onrender.com npm run build:trade
+```
+
+Each site is only that trade. FaceTime sessions, quotes, uploads, and `/api/dashboard/estimates` are sent to `API_BASE_URL`.
 
 ## Deploy on Render
 

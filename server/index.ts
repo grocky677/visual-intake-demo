@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
+import { tradeLockedByOrigin } from './cors';
 import { originAllowed, attachRelay } from './relay';
 import { attachRealtimeRelay } from './realtimeRelay';
 import { inflightRequests, waitForDrain } from './lifecycle';
@@ -42,6 +43,7 @@ realtimeSockets.on('connection', (socket, request) => {
     apiKey: () => process.env.OPENAI_API_KEY?.trim() || '',
     model: () => process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1',
     businessName: () => runtimeBusinessName(businessNameNow()),
+    lockedMode: tradeLockedByOrigin(typeof request.headers.origin === 'string' ? request.headers.origin : undefined),
   });
 });
 let liveSessions = 0;
@@ -62,6 +64,7 @@ sockets.on('connection', (socket, request) => {
   attachRelay(socket, {
     businessName: () => runtimeBusinessName(businessNameNow()),
     serverApiKey: () => process.env.GEMINI_API_KEY || '',
+    lockedMode: tradeLockedByOrigin(typeof request.headers.origin === 'string' ? request.headers.origin : undefined),
   });
 });
 

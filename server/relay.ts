@@ -10,6 +10,7 @@ import { redact } from './redact';
 type RelayOptions = {
   businessName: () => string;
   serverApiKey: () => string;
+  lockedMode?: Mode | null;
 };
 
 const LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -17,6 +18,7 @@ const LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativ
 export function originAllowed(req: IncomingMessage): boolean {
   const origin = req.headers.origin;
   if (!origin) return true;
+  if (Array.isArray(origin)) return false;
   if (isAllowedPublicOrigin(origin)) return true;
   const host = req.headers.host;
   if (!host) return false;
@@ -157,6 +159,10 @@ export function attachRelay(browser: WebSocket, options: RelayOptions): void {
       if (gemini) return;
       if (!isMode(message.mode)) {
         fail('Unknown call mode.');
+        return;
+      }
+      if (options.lockedMode && message.mode !== options.lockedMode) {
+        fail('This call stays on its own trade.');
         return;
       }
       const clientKey = typeof message.apiKey === 'string' ? message.apiKey.trim() : '';

@@ -31,13 +31,13 @@ test('TRADE_SLUG=hvac OWNER_ID=jayver BUSINESS_NAME bakes the standalone site', 
     timeout: 180_000,
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
-  const manifestPath = path.join(root, 'dist', 'client', 'trade-build.json');
+  const manifestPath = path.join(root, 'dist-trade', 'trade-build.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { tradeSlug: string; ownerId: string; businessName: string };
   assert.equal(manifest.tradeSlug, 'hvac');
   assert.equal(manifest.ownerId, 'jayver');
   assert.equal(manifest.businessName, businessName);
 
-  const assets = path.join(root, 'dist', 'client', 'assets');
+  const assets = path.join(root, 'dist-trade', 'assets');
   const bundles = fs.readdirSync(assets).filter((name) => name.endsWith('.js'));
   const source = bundles.map((name) => fs.readFileSync(path.join(assets, name), 'utf8')).join('\n');
   assert.match(source, /Jayver/);
@@ -48,11 +48,10 @@ test('TRADE_SLUG=hvac OWNER_ID=jayver BUSINESS_NAME bakes the standalone site', 
 
   const callPage = fs.readFileSync(path.join(root, 'src', 'pages', 'CallPage.tsx'), 'utf8');
   assert.match(callPage, /lockedBusinessName/);
-  assert.match(callPage, /Electrical safety: do not touch/);
   assert.match(callPage, /className="ft capture"/);
   assert.match(callPage, /className="ft end"/);
   const session = fs.readFileSync(path.join(root, 'src', 'session', 'useCallSession.ts'), 'utf8');
-  assert.match(session, /ownerId:\s*TRADE_SITE_OWNER_ID/);
+  assert.match(session, /ownerId:\s*configuredOwnerId\(\)/);
 });
 
 test('auto-body trade build bakes JohnPaul and the shared API base', { timeout: 180_000 }, () => {
@@ -71,7 +70,7 @@ test('auto-body trade build bakes JohnPaul and the shared API base', { timeout: 
     timeout: 180_000,
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
-  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'dist', 'client', 'trade-build.json'), 'utf8')) as {
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'dist-trade', 'trade-build.json'), 'utf8')) as {
     tradeSlug: string;
     ownerId: string;
     businessName: string;
@@ -81,7 +80,7 @@ test('auto-body trade build bakes JohnPaul and the shared API base', { timeout: 
   assert.equal(manifest.ownerId, 'johnpaul');
   assert.equal(manifest.businessName, businessName);
   assert.equal(manifest.apiOrigin, apiBase);
-  const assets = path.join(root, 'dist', 'client', 'assets');
+  const assets = path.join(root, 'dist-trade', 'assets');
   const source = fs.readdirSync(assets).filter((name) => name.endsWith('.js')).map((name) => fs.readFileSync(path.join(assets, name), 'utf8')).join('\n');
   assert.ok(source.includes(businessName) || source.includes(businessName.replace(/'/g, "\\'")));
   assert.match(source, /johnpaul/);

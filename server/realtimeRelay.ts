@@ -8,6 +8,7 @@ type Options = {
   apiKey: () => string;
   model: () => string;
   businessName: () => string;
+  lockedMode?: Mode | null;
 };
 
 /** Event types a browser may send upstream. Anything else (for example session.update) is dropped so the voice stays cedar. */
@@ -86,7 +87,11 @@ export function attachRealtimeRelay(browser: WebSocket, options: Options): void 
       return;
     }
     if (!isMode(message.mode)) {
-      fail('Choose HVAC or auto body.');
+      fail('Choose a trade.');
+      return;
+    }
+    if (options.lockedMode && message.mode !== options.lockedMode) {
+      fail('This call stays on its own trade.');
       return;
     }
     sessionArgs = {

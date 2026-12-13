@@ -277,14 +277,14 @@ test('jayver estimates stay isolated and login is verified on the server', async
       body: JSON.stringify({ ...quote, mode: 'hvac', sessionId: 'johnpaul-hvac' }),
     });
     assert.equal(johnpaulWrongTrade.status, 400);
-    assert.match(String(johnpaulWrongTrade.body.error), /auto-body/);
+    assert.match(String(johnpaulWrongTrade.body.error), /own trade/);
     const johnpaulRealtime = await call(`${base}/api/realtime/session`, {
       method: 'POST',
       origin: JOHNPAUL_AUTO_ORIGIN,
       body: JSON.stringify({ mode: 'hvac' }),
     });
     assert.equal(johnpaulRealtime.status, 400);
-    assert.match(String(johnpaulRealtime.body.error), /auto-body/);
+    assert.match(String(johnpaulRealtime.body.error), /own trade/);
 
     const jayverSeesPaul = await call(`${base}/api/dashboard/estimates?ownerId=${JOHNPAUL_OWNER_ID}`, { origin: DASHBOARD, token });
     assert.equal(jayverSeesPaul.status, 401);
@@ -320,7 +320,7 @@ test('jayver estimates stay isolated and login is verified on the server', async
       body: JSON.stringify({ ...quote, trade: 'Plumbing', mode: 'plumbing', sessionId: 'wrong-trade' }),
     });
     assert.equal(wrongTrade.status, 400);
-    assert.match(String(wrongTrade.body.error), /hvac/);
+    assert.match(String(wrongTrade.body.error), /own trade/);
 
     const hvacSite = await call(`${base}/api/dashboard/estimates`, {
       method: 'POST',
@@ -335,7 +335,7 @@ test('jayver estimates stay isolated and login is verified on the server', async
       body: JSON.stringify({ mode: 'plumbing' }),
     });
     assert.equal(realtime.status, 400);
-    assert.match(String(realtime.body.error), /hvac/);
+    assert.match(String(realtime.body.error), /own trade/);
 
     const brief = await call(`${base}/api/briefs`, {
       method: 'POST',

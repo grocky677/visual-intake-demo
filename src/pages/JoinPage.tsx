@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import { isMode } from '../../shared/types';
+import { apiUrl } from '../lib/endpoint';
 
 export function JoinPage() {
   const params = useParams();
@@ -10,7 +11,7 @@ export function JoinPage() {
 
   useEffect(() => {
     if (!token) return;
-    void fetch(`/api/join/${encodeURIComponent(token)}/redeem`, { method: 'POST' })
+    void fetch(apiUrl(`/api/join/${encodeURIComponent(token)}/redeem`), { method: 'POST' })
       .then(async (response) => {
         const body = (await response.json()) as { mode?: string; error?: string };
         if (!response.ok || !body.mode) throw new Error(body.error || 'This join link was already used or has expired.');

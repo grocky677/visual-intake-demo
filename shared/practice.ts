@@ -1,4 +1,10 @@
 import { cleanBusinessName } from './clean';
+import { practice as appliancePractice } from './copy/appliance';
+import { practice as autoPractice } from './copy/autoBody';
+import { practice as electricalPractice } from './copy/electrical';
+import { practice as hvacPractice } from './copy/hvac';
+import { practice as plumbingPractice } from './copy/plumbing';
+import { practice as roofingPractice } from './copy/roofing';
 import type { Mode } from './types';
 
 export type PracticeStep = {
@@ -9,108 +15,10 @@ export type PracticeStep = {
 
 export function practiceSteps(mode: Mode, businessName: string): PracticeStep[] {
   const name = cleanBusinessName(businessName);
-  if (mode === 'hvac') {
-    return [
-      {
-        id: 'thermostat',
-        label: 'Thermostat',
-        caption: `Hi, I'm the visual dispatch assistant for ${name}. We'll film a short triage so the technician arrives prepared. This is not a price quote, and I won't guide any electrical, refrigerant, or gas repair. Please fill the frame with your thermostat screen.`,
-      },
-      {
-        id: 'error',
-        label: 'Error code',
-        caption:
-          'If you see an error code, hold steady on it. Tell me what the screen says, and whether the system is set to heat or cool.',
-      },
-      {
-        id: 'indoor',
-        label: 'Indoor unit',
-        caption:
-          'Next, show me the indoor furnace or air handler from the outside. Do not open any panels. A slow pan across the front is enough.',
-      },
-      {
-        id: 'outdoor',
-        label: 'Outdoor unit',
-        caption:
-          'If you can reach the outdoor unit safely, show the top and the sides. Stay off ladders and away from a spinning fan.',
-      },
-      {
-        id: 'plate',
-        label: 'Data plate',
-        caption:
-          'Find the model and serial plate, usually a sticker on the cabinet. Move close and hold still so the characters are readable.',
-      },
-      {
-        id: 'leak',
-        label: 'Leaks and ice',
-        caption:
-          'Last look: any water, ice, rust, or damage. Show me that spot if you see it. If you smell gas, leave the area and call your gas utility. Do not look for the leak yourself.',
-      },
-      {
-        id: 'close',
-        label: 'Closing',
-        caption:
-          'I have what dispatch needs. A technician will review these frames and follow up. I cannot give a binding price from the camera. End the call whenever you are ready.',
-      },
-    ];
-  }
-
-  if (mode !== 'auto-body') {
-    const label = mode.replace('-', ' ');
-    return [
-      {
-        id: 'overview',
-        label: 'Overview',
-        caption: `Hi, I'm the visual intake assistant for ${name}. We'll film the ${label} problem so a technician can prepare. This is not a binding price and not a repair lesson. Start with a wide, well-lit shot of the area.`,
-      },
-      {
-        id: 'close',
-        label: 'Close-up',
-        caption: 'Move in on the problem and hold still. If there is a model sticker you can reach safely, show that next.',
-      },
-      {
-        id: 'done',
-        label: 'Closing',
-        caption: 'That gives the team a starting point. End the call when you are ready and the shop will review the frames.',
-      },
-    ];
-  }
-
-  return [
-    {
-      id: 'corner',
-      label: 'Front corner',
-      caption: `Hi, I'm the visual intake assistant for ${name}. We'll do a well-lit walkaround so the shop can prep an estimate. This will not be a binding quote. Start at the front driver-side corner.`,
-    },
-    {
-      id: 'walk',
-      label: 'Walkaround',
-      caption:
-        'Walk slowly around the whole vehicle at about waist height. Pause anywhere you see a dent, scratch, or paint damage.',
-    },
-    {
-      id: 'closeup',
-      label: 'Damage close-up',
-      caption:
-        'Move in close on the worst panel. Give me a straight-on shot and one from the side so the depth of the damage shows.',
-    },
-    {
-      id: 'interior',
-      label: 'Interior',
-      caption:
-        'If the interior is part of the job, show the seat, dash, or headliner. If this is exterior only, say so and we will move to the VIN.',
-    },
-    {
-      id: 'vin',
-      label: 'VIN sticker',
-      caption:
-        'Open the driver door and show the VIN sticker on the door jamb. Hold steady so each character is readable.',
-    },
-    {
-      id: 'close',
-      label: 'Closing',
-      caption:
-        'That is the walkaround. The shop will review these frames before any number is written. End the call and I will save the brief.',
-    },
-  ];
+  if (mode === 'hvac') return hvacPractice(name);
+  if (mode === 'plumbing') return plumbingPractice(name);
+  if (mode === 'roofing') return roofingPractice(name);
+  if (mode === 'electrical') return electricalPractice(name);
+  if (mode === 'appliance-repair') return appliancePractice(name);
+  return autoPractice(name);
 }

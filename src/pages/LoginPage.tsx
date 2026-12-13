@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Shell } from '../components/Shell';
+import { apiUrl } from '../lib/endpoint';
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -15,7 +16,7 @@ export function LoginPage() {
     setBusy(true);
     setError('');
     const magic = params.get('magic');
-    const response = await fetch(magic ? '/api/auth/magic-redeem' : '/api/auth/login', {
+    const response = await fetch(apiUrl(magic ? '/api/auth/magic-redeem' : '/api/auth/login'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(magic ? { token: magic } : { email, password }),

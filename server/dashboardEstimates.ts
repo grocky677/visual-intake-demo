@@ -5,7 +5,7 @@ import type { JobQuote } from '../shared/crm';
 import { MODES } from '../shared/modes';
 import { DEFAULT_OWNER_ID, normalizeOwnerId } from '../shared/ownerId';
 import type { Mode, VisualBrief } from '../shared/types';
-import { applyPublicCors, DASHBOARD_ORIGIN, modeFromTradeLabel, ownerIdForPost, tradeModeError } from './cors';
+import { DASHBOARD_ORIGIN, applyPublicCors, modeFromTradeLabel, ownerIdForPost, publicCorsMiddleware, publicCorsOrigin, tradeModeError } from './cors';
 import { authorizeOwner, loginOwner, ownerProfile, sessionFromRequest } from './dashboardAuth';
 import { logError, logInfo } from './log';
 import { deliverQuote, deliveryConfig } from './notify';
@@ -88,7 +88,9 @@ export function resetDashboardEstimates(): void {
   memory = null;
 }
 
-export { dashboardCorsOrigin } from './cors';
+export function dashboardCorsOrigin(origin: string | undefined): string {
+  return publicCorsOrigin(origin) ?? '';
+}
 
 export function applyDashboardCors(req: Request, res: Response): void {
   applyPublicCors(req, res);
@@ -651,10 +653,5 @@ export function mountDashboardApi(app: Express): void {
 }
 
 export function dashboardCorsMiddleware(req: Request, res: Response, next: NextFunction): void {
-  applyDashboardCors(req, res);
-  if (req.method === 'OPTIONS') {
-    res.sendStatus(204);
-    return;
-  }
-  next();
+  publicCorsMiddleware(req, res, next);
 }

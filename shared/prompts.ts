@@ -1,6 +1,13 @@
 import { cleanBusinessName } from './clean';
+import { greetingFirst as applianceFirst, niche as applianceNiche } from './copy/appliance';
+import { greetingFirst as autoFirst, niche as autoNiche } from './copy/autoBody';
+import { greetingFirst as electricalFirst, niche as electricalNiche } from './copy/electrical';
+import { greetingFirst as hvacFirst, niche as hvacNiche } from './copy/hvac';
+import { greetingFirst as plumbingFirst, niche as plumbingNiche } from './copy/plumbing';
+import { greetingFirst as roofingFirst, niche as roofingNiche } from './copy/roofing';
+import { greetingFrom, resumeGreetingInstructions as resumed } from './greeting';
 import { requiredShots } from './crm';
-import { GLOSSARY_TEXT, TRANSCRIPTION_PROMPT } from './glossary';
+import { glossaryFor, transcriptionPromptFor } from './glossary';
 import { intakeSummaryText, type Intake } from './intake';
 import { tradeFocus } from './templates';
 import type { Mode } from './types';
@@ -31,14 +38,103 @@ const PATIENCE = [
   'Shops and mechanical rooms are noisy. Wait until the customer has clearly finished. Do not talk over a compressor, a fan, or a shop tool.',
 ].join(' ');
 
-const VISION = [
+const VISION_LEAD = [
   'Look carefully at every camera frame and actually inspect it. Describe what you really see in plain words, specifically and briefly.',
   'If a view is dark, blurry, too far, glared, or pointed the wrong way, say exactly how to fix it, for example "a little closer", "tilt it so the glare comes off the label", "hold still for a second", or "tap the flashlight button at the bottom of the screen". Ask them to tap Photo again after the frame is clear.',
   'The moment a key area is clearly visible, confirm it in one natural sentence and call capture_clear_shot with a short label and a note of what you see. Capture each key area once.',
-  'Never invent details you cannot clearly read, such as model numbers, serial numbers, VINs, or error codes. If you cannot read it, ask them to move closer or read it to you.',
-  'Whenever they show a key item (the furnace or air handler, thermostat, model and serial plate, outdoor unit, filter or vents, breaker labels, or any car damage area, VIN, or odometer), check the frame thoroughly and say what you actually notice, such as rust, leaks, water stains, error lights, loose or burnt wiring, a readable model plate, dents, cracks, scrapes, or panel gaps.',
-  'For every important photo, also ask the customer to take it themselves inside the call, for example: "Hold steady right there and tap the white Photo button at the bottom of your screen so we get a crisp shot of the furnace label." Ask once per photo, then give them a moment.',
+  'Never invent details you cannot clearly read, such as model numbers, serial numbers, or error codes. If you cannot read it, ask them to move closer or read it to you.',
 ].join(' ');
+
+/** Plain name of this call's trade. Used only to keep the session from drifting. */
+export function nicheName(mode: Mode): string {
+  if (mode === 'hvac') return hvacNiche;
+  if (mode === 'auto-body') return autoNiche;
+  if (mode === 'plumbing') return plumbingNiche;
+  if (mode === 'roofing') return roofingNiche;
+  if (mode === 'electrical') return electricalNiche;
+  return applianceNiche;
+}
+
+function greetingFirst(mode: Mode): string {
+  if (mode === 'hvac') return hvacFirst;
+  if (mode === 'auto-body') return autoFirst;
+  if (mode === 'plumbing') return plumbingFirst;
+  if (mode === 'roofing') return roofingFirst;
+  if (mode === 'electrical') return electricalFirst;
+  return applianceFirst;
+}
+
+/** Calm boundary. Same voice as the rest of the call; it does not change the walkthrough. */
+export function tradeLock(mode: Mode): string {
+  const niche = nicheName(mode);
+  return [
+    'Stay on this trade only. This call is only for ' + niche + '.',
+    'If the caller asks about a different kind of work, say once, calmly, that this visit is only for ' + niche + ', and do not quote, diagnose, or give advice for any other trade.',
+    'Then return to this walkthrough.',
+  ].join(' ');
+}
+
+function visionItems(mode: Mode): { items: string; notices: string; photo: string } {
+  if (mode === 'hvac') {
+    return {
+      items: 'the furnace or air handler, thermostat, model and serial plate, outdoor unit, filter or vents, or breaker labels',
+      notices: 'rust, leaks, water stains, error lights, loose or burnt wiring, a readable model plate, ice, or a dirty filter',
+      photo: 'the furnace label',
+    };
+  }
+  if (mode === 'auto-body') {
+    return {
+      items: 'any damage area, the bumper, a panel gap, the VIN, or the odometer',
+      notices: 'dents, cracks, scrapes, paint transfer, or panel gaps',
+      photo: 'the damage',
+    };
+  }
+  if (mode === 'plumbing') {
+    return {
+      items: 'the fixture, the leak, the shutoff valve, or a brand sticker',
+      notices: 'drips, corrosion, a loose supply line, or standing water',
+      photo: 'the leak',
+    };
+  }
+  if (mode === 'roofing') {
+    return {
+      items: 'the roof from the ground, missing material, flashing, or an interior stain',
+      notices: 'missing shingles, lifted flashing, debris, or a ceiling stain',
+      photo: 'the roof from the ground',
+    };
+  }
+  if (mode === 'electrical') {
+    return {
+      items: 'the device or outlet, the switch, or the breaker door from a safe distance with the panel closed',
+      notices: 'a dead device, scorch marks, or a labeled breaker door that stays closed',
+      photo: 'the device',
+    };
+  }
+  return {
+    items: 'the appliance, the model sticker, or the error code',
+    notices: 'an error code, a model sticker, or the part of the machine that is misbehaving',
+    photo: 'the model sticker',
+  };
+}
+
+function vision(mode: Mode): string {
+  const seen = visionItems(mode);
+  const lead = mode === 'auto-body' ? VISION_LEAD.replace('or error codes.', 'VINs, or error codes.') : VISION_LEAD;
+  return [
+    lead,
+    'Whenever they show a key item (' + seen.items + '), check the frame thoroughly and say what you actually notice, such as ' + seen.notices + '.',
+    'For every important photo, also ask the customer to take it themselves inside the call, for example: "Hold steady right there and tap the white Photo button at the bottom of your screen so we get a crisp shot of ' + seen.photo + '." Ask once per photo, then give them a moment.',
+  ].join(' ');
+}
+
+function universal(mode: Mode): string {
+  const niche = nicheName(mode);
+  return [
+    'Universal intake: whatever the customer shows for this visit, figure out what it is, what is wrong, when it started, how it happened, whether it is getting worse, whether anything is unsafe, and when they would like help.',
+    'If they show something unusual within ' + niche + ', look, describe it, ask a sensible follow-up, and capture it.',
+    'Weave the questions into the walkthrough naturally while they move the camera. Skip anything they already told you or that you can clearly see.',
+  ].join(' ');
+}
 
 const SAFETY = [
   'Never quote a price, a dollar amount, or a binding estimate.',
@@ -49,11 +145,21 @@ const SAFETY = [
   'This call is visual dispatch and triage. The technician confirms the diagnosis on site.',
 ].join(' ');
 
-const UNIVERSAL = [
-  'Universal intake: whatever the customer shows, figure out what it is, what is wrong, when it started, how it happened, whether it is getting worse, whether anything is unsafe, and when they would like help.',
-  'If they show something outside the usual list, handle it gracefully: look, describe it, ask a sensible follow-up, and capture it.',
-  'Weave the questions into the walkthrough naturally while they move the camera. Skip anything they already told you or that you can clearly see.',
+const SAFETY_SHARED = [
+  'Never quote a price, a dollar amount, or a binding estimate.',
+  'If the caller reports a gas smell, a fuel smell, smoke, or sparking, tell them to leave the area and contact emergency services or their gas utility. Stop the diagnostic.',
+  'Ask the gas or smoke safety question at most once per call unless the customer reports something new. Do not repeat a question the customer has already answered.',
+  'This call is visual dispatch and triage. The technician confirms the diagnosis on site.',
 ].join(' ');
+
+function safety(mode: Mode): string {
+  if (mode === 'hvac') return SAFETY;
+  if (mode === 'auto-body') return SAFETY_SHARED + ' Do not give body-repair steps. This is estimate prep, not a repair method.';
+  if (mode === 'plumbing') return SAFETY_SHARED + ' Do not tell them to solder, glue, or open a wall.';
+  if (mode === 'roofing') return SAFETY_SHARED + ' Tell them to stay off the roof and off ladders.';
+  if (mode === 'electrical') return SAFETY_SHARED + ' Do not tell them to open the panel or touch bare wires.';
+  return SAFETY_SHARED + ' Do not tell them to bypass a safety switch or open a sealed system.';
+}
 
 export const HVAC_FOCUS = [
   'Niche: heating and cooling (HVAC).',
@@ -95,7 +201,35 @@ export function systemInstruction(mode: Mode, businessName: string): string {
   const name = cleanBusinessName(businessName);
   const focus = mode === 'hvac' ? HVAC_FOCUS : mode === 'auto-body' ? AUTO_FOCUS : tradeFocus(mode);
   const consent = 'Recording: this call is recorded to prepare the estimate. Say that in the greeting. If the customer already opted out of a saved recording, do not claim a recording is being stored.';
-  return [persona(name), consent, PATIENCE, VISION, UNIVERSAL, focus, requiredShotLine(mode), GLOSSARY_TEXT, SAFETY, CLOSING].join('\n\n');
+  return [persona(name), tradeLock(mode), consent, PATIENCE, vision(mode), universal(mode), focus, requiredShotLine(mode), glossaryFor(mode), safety(mode), CLOSING].join('\n\n');
+}
+
+function captureTool(mode: Mode) {
+  const example =
+    mode === 'hvac'
+      ? 'Thermostat, Data plate, or Outdoor unit.'
+      : mode === 'auto-body'
+        ? 'Wide vehicle, Damage close-up, or VIN.'
+        : mode === 'plumbing'
+          ? 'Fixture, Leak, or Shutoff.'
+          : mode === 'roofing'
+            ? 'Roof overview, Missing material, or Interior stain.'
+            : mode === 'electrical'
+              ? 'Device, Outlet, or Breaker door.'
+              : 'Appliance, Model sticker, or Error code.';
+  return {
+    type: 'function' as const,
+    name: 'capture_clear_shot',
+    description: 'Save a still the moment the camera clearly shows a key area for this visit. Call it as you confirm the shot out loud.',
+    parameters: {
+      type: 'object',
+      properties: {
+        label: { type: 'string', description: 'Short frame name, for example ' + example },
+        note: { type: 'string', description: 'One short note about what is visible. No price.' },
+      },
+      required: ['label'],
+    },
+  };
 }
 
 export const CAPTURE_TOOL = {
@@ -174,7 +308,7 @@ export function realtimeSession(mode: Mode, businessName: string, model: string,
     turn_detection: options.turnDetection ?? TURN_DETECTION_LADDER[0],
   };
   if (options.transcription !== false) {
-    input.transcription = { model: 'gpt-4o-mini-transcribe', language: 'en', prompt: TRANSCRIPTION_PROMPT };
+    input.transcription = { model: 'gpt-4o-mini-transcribe', language: 'en', prompt: transcriptionPromptFor(mode) };
   }
   const output: Record<string, unknown> = { voice: LIVE_VOICE };
   if (pcm) {
@@ -186,7 +320,7 @@ export function realtimeSession(mode: Mode, businessName: string, model: string,
     model,
     instructions: parts.join('\n\n'),
     audio: { input, output: output as { voice: string } },
-    tools: [CAPTURE_TOOL],
+    tools: [captureTool(mode)],
     tool_choice: 'auto' as const,
   };
 }
@@ -199,39 +333,22 @@ export function buildRealtimeClientSecret(mode: Mode, businessName: string, _voi
 }
 
 export function greetingInstructions(mode: Mode, businessName: string, recordingOptOut = false): string {
-  const name = cleanBusinessName(businessName);
-  const first =
-    mode === 'hvac'
-      ? 'point the camera at the thermostat screen'
-      : mode === 'auto-body'
-        ? 'start a slow walkaround from the front driver-side corner of the car'
-        : 'point the camera at the problem and hold still';
-  const notice = recordingOptOut
-    ? 'Say that they chose not to save a recording, and you will only keep the photos they take.'
-    : 'Say clearly that this call is recorded to prepare their estimate.';
-  return (
-    'Greet the customer warmly right away in one short, natural sentence: say hi, introduce yourself as the visual intake assistant for ' +
-    name +
-    ", let them know you can see their camera and you're ready to help. " +
-    notice +
-    ' Then tell them the very first thing to do, which is to ' +
-    first +
-    '. Then add that there is no rush. Speak out loud now. Do not wait for them to talk first.'
-  );
+  return greetingFrom(businessName, greetingFirst(mode), nicheName(mode), recordingOptOut);
 }
 
 export function resumeGreetingInstructions(): string {
-  return 'The call just reconnected after a short signal drop. Say only one short, calm line such as "Back with you, go ahead whenever you are ready." Do not greet again or repeat earlier questions. Then wait for them.';
+  return resumed();
 }
 
 export function kickoffText(mode: Mode): string {
+  const lock = ' Stay on ' + nicheName(mode) + ' only.';
   if (mode === 'hvac') {
-    return 'The homeowner just joined the live visual call. Greet them in one or two short sentences and ask them to show the thermostat screen. Do not quote a price.';
+    return 'The homeowner just joined the live visual call. Greet them in one or two short sentences and ask them to show the thermostat screen. Do not quote a price.' + lock;
   }
   if (mode === 'auto-body') {
-    return 'The customer just joined the live visual call. Greet them in one or two short sentences and ask them to start a well-lit walkaround at the front driver-side corner. Do not promise a binding quote.';
+    return 'The customer just joined the live visual call. Greet them in one or two short sentences and ask them to start a well-lit walkaround at the front driver-side corner. Do not promise a binding quote.' + lock;
   }
-  return 'The customer just joined the live visual call. Greet them in one or two short sentences and ask them to point the camera at the problem. Do not quote a price or give repair steps.';
+  return 'The customer just joined the live visual call. Greet them in one or two short sentences and ask them to point the camera at the problem. Do not quote a price or give repair steps.' + lock;
 }
 
 export function liveSetupMessage(mode: Mode, businessName: string, model: string) {
