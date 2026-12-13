@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Shell } from '../components/Shell';
+import { apiUrl } from '../lib/endpoint';
 import { MODES } from '../../shared/modes';
 import { isMode, type Mode } from '../../shared/types';
 
@@ -24,7 +25,7 @@ export function AdminPage() {
 
   useEffect(() => {
     document.title = 'Super-admin · Visual Intake';
-    void fetch('/api/auth/me').then(async (response) => {
+    void fetch(apiUrl('/api/auth/me')).then(async (response) => {
       if (!response.ok) {
         navigate('/login');
         return;
@@ -36,7 +37,7 @@ export function AdminPage() {
   }, [navigate]);
 
   async function load() {
-    const response = await fetch('/api/admin/tenants');
+    const response = await fetch(apiUrl('/api/admin/tenants'));
     if (response.ok) setTenants((await response.json()) as TenantRow[]);
   }
 
@@ -46,7 +47,7 @@ export function AdminPage() {
       setSlugNote('');
       return;
     }
-    const response = await fetch(`/api/admin/slugs/${encodeURIComponent(value.toLowerCase())}`);
+    const response = await fetch(apiUrl(`/api/admin/slugs/${encodeURIComponent(value.toLowerCase())}`));
     const body = (await response.json()) as { available?: boolean; error?: string };
     setSlugNote(body.available ? 'Available' : body.error || 'Not available');
   }
@@ -54,7 +55,7 @@ export function AdminPage() {
   async function onCreate(event: FormEvent) {
     event.preventDefault();
     setError('');
-    const response = await fetch('/api/admin/tenants', {
+    const response = await fetch(apiUrl('/api/admin/tenants'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -81,7 +82,7 @@ export function AdminPage() {
   }
 
   async function viewAs(next: string) {
-    await fetch('/api/admin/view-as', {
+    await fetch(apiUrl('/api/admin/view-as'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ slug: next }),

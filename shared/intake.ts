@@ -1,3 +1,9 @@
+import { intake as applianceIntake } from './copy/appliance';
+import { intake as autoIntake } from './copy/autoBody';
+import { intake as electricalIntake } from './copy/electrical';
+import { intake as hvacIntake } from './copy/hvac';
+import { intake as plumbingIntake } from './copy/plumbing';
+import { intake as roofingIntake } from './copy/roofing';
 import type { Mode } from './types';
 
 /** Answers from the short form the customer fills in before the call. */
@@ -28,60 +34,12 @@ export const DURATION_OPTIONS = ['Just started today', 'A few days', '1–2 week
 
 /** One config per niche. A new niche only needs an entry here. */
 export const INTAKE: Record<Mode, IntakeConfig> = {
-  hvac: {
-    problemLabel: "What's wrong, and what do you need fixed?",
-    problemPlaceholder: 'For example: furnace runs but blows cold air',
-    durationOptions: DURATION_OPTIONS,
-    fields: [
-      { id: 'systemType', label: 'System type', kind: 'choice', options: ['Furnace', 'Central AC', 'Heat pump', 'Mini-split', 'Not sure'], required: true },
-      { id: 'equipment', label: 'Brand and about how old', kind: 'text', placeholder: 'For example: Carrier, about 10 years' },
-    ],
-  },
-  'auto-body': {
-    problemLabel: "What's damaged, and what do you need fixed?",
-    problemPlaceholder: 'For example: rear bumper dent and a cracked taillight',
-    durationOptions: DURATION_OPTIONS,
-    fields: [
-      { id: 'vehicle', label: 'Vehicle (year, make, model)', kind: 'text', placeholder: 'For example: 2019 Toyota Camry', required: true },
-      { id: 'payment', label: 'Paying with', kind: 'choice', options: ['Insurance', 'Out of pocket', 'Not sure yet'], required: true },
-    ],
-  },
-  plumbing: {
-    problemLabel: "What's leaking, clogged, or not working?",
-    problemPlaceholder: 'For example: kitchen sink leaks under the cabinet',
-    durationOptions: DURATION_OPTIONS,
-    fields: [
-      { id: 'fixture', label: 'What fixture', kind: 'choice', options: ['Sink', 'Toilet', 'Tub or shower', 'Water heater', 'Not sure'], required: true },
-      { id: 'water', label: 'Is the water shut off?', kind: 'choice', options: ['Yes', 'No', 'Not sure'], required: true },
-    ],
-  },
-  roofing: {
-    problemLabel: 'What do you see from the ground?',
-    problemPlaceholder: 'For example: missing shingles after the storm, stain on the ceiling',
-    durationOptions: DURATION_OPTIONS,
-    fields: [
-      { id: 'symptom', label: 'What is happening', kind: 'choice', options: ['Active leak', 'Missing shingles', 'Interior stain', 'Not sure'], required: true },
-      { id: 'age', label: 'About how old is the roof', kind: 'text', placeholder: 'For example: about 15 years' },
-    ],
-  },
-  electrical: {
-    problemLabel: "What's not working, from a safe distance?",
-    problemPlaceholder: 'For example: two outlets in the kitchen are dead',
-    durationOptions: DURATION_OPTIONS,
-    fields: [
-      { id: 'device', label: 'What is affected', kind: 'choice', options: ['Outlet', 'Switch', 'Light', 'Breaker', 'Not sure'], required: true },
-      { id: 'burning', label: 'Any burning smell or sparks right now?', kind: 'choice', options: ['No', 'Yes — I left the area', 'Not sure'], required: true },
-    ],
-  },
-  'appliance-repair': {
-    problemLabel: 'What is the appliance doing?',
-    problemPlaceholder: 'For example: dryer tumbles but does not heat',
-    durationOptions: DURATION_OPTIONS,
-    fields: [
-      { id: 'appliance', label: 'Appliance', kind: 'choice', options: ['Washer', 'Dryer', 'Range', 'Refrigerator', 'Dishwasher', 'Other'], required: true },
-      { id: 'brand', label: 'Brand and model if you can see it', kind: 'text', placeholder: 'For example: Whirlpool, model on the door frame' },
-    ],
-  },
+  hvac: hvacIntake,
+  'auto-body': autoIntake,
+  plumbing: plumbingIntake,
+  roofing: roofingIntake,
+  electrical: electricalIntake,
+  'appliance-repair': applianceIntake,
 };
 
 function clean(value: unknown, max: number): string {

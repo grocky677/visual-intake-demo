@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { priceQuote, type QuoteLineInput, type RateCard } from '../../shared/pricing';
 import { MODES } from '../../shared/modes';
 import { isMode, type Mode } from '../../shared/types';
+import { apiUrl } from '../lib/endpoint';
 
 type Draft = {
   trade: Mode;
@@ -37,7 +38,7 @@ export function PricebookPanel() {
   const [diff, setDiff] = useState('');
 
   async function load(trade?: string) {
-    const response = await fetch(`/api/pricebook${trade ? `?trade=${trade}` : ''}`);
+    const response = await fetch(apiUrl(`/api/pricebook${trade ? `?trade=${trade}` : ''}`));
     if (response.ok) setDraft((await response.json()) as Draft);
   }
 
@@ -73,7 +74,7 @@ export function PricebookPanel() {
   if (!draft) return <p className="fine">Loading the pricebook…</p>;
 
   const save = async () => {
-    const response = await fetch('/api/pricebook', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(draft) });
+    const response = await fetch(apiUrl('/api/pricebook'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(draft) });
     const body = (await response.json()) as { error?: string; version?: number; warnings?: { message: string }[] };
     setMessage(response.ok ? `Saved version ${body.version}. ${(body.warnings || []).map((item) => item.message).join(' ')}` : body.error || 'Could not save.');
     if (response.ok) void load(draft.trade);
@@ -146,14 +147,14 @@ export function PricebookPanel() {
       {(draft.warnings || []).map((warning) => <p key={warning.field} className="fine">{warning.message}</p>)}
       <div className="row">
         <button type="button" className="btn btn-primary" onClick={() => void save()}>Save pricebook</button>
-        <a className="btn btn-ghost" href={`/api/pricebook/csv?trade=${draft.trade}`}>Download CSV</a>
-        <a className="btn btn-ghost" href={`/api/pricebook/csv?trade=${draft.trade}&template=1`}>Template</a>
+        <a className="btn btn-ghost" href={apiUrl(`/api/pricebook/csv?trade=${draft.trade}`)}>Download CSV</a>
+        <a className="btn btn-ghost" href={apiUrl(`/api/pricebook/csv?trade=${draft.trade}&template=1`)}>Template</a>
       </div>
       <label className="field">
         <span>CSV import (dry-run until you commit)</span>
         <textarea rows={4} value={csv} onChange={(event) => setCsv(event.target.value)} />
       </label>
-      <button type="button" className="btn btn-ghost" onClick={() => void fetch('/api/pricebook/csv', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csv, trade: draft.trade, commit: false }) }).then(async (response) => setDiff(JSON.stringify(await response.json())))}>Dry-run diff</button>
+      <button type="button" className="btn btn-ghost" onClick={() => void fetch(apiUrl('/api/pricebook/csv'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csv, trade: draft.trade, commit: false }) }).then(async (response) => setDiff(JSON.stringify(await response.json())))}>Dry-run diff</button>
       {diff && <pre className="fine">{diff}</pre>}
       {message && <p className="fine">{message}</p>}
     </section>
@@ -190,7 +191,7 @@ function Wizard({ onDraft }: { onDraft: (draft: Draft) => void }) {
         <label className="field"><span>Max quote</span><input value={max} onChange={(event) => setMax(event.target.value)} /></label>
       </div>
       <label className="field"><span>Top services</span><textarea value={services} onChange={(event) => setServices(event.target.value)} /></label>
-      <button type="button" className="btn btn-ghost" onClick={() => void fetch('/api/pricebook/wizard', {
+      <button type="button" className="btn btn-ghost" onClick={() => void fetch(apiUrl('/api/pricebook/wizard'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -224,7 +225,7 @@ export function EmbedPanel({ slug }: { slug: string }) {
   const [widget, setWidget] = useState({ position: 'right', label: 'Start Live Video Quote', spanishEnabled: false, hours: { days: [1, 2, 3, 4, 5], start: '08:00', end: '18:00' } });
 
   useEffect(() => {
-    void fetch('/api/settings/profile').then(async (response) => {
+    void fetch(apiUrl('/api/settings/profile')).then(async (response) => {
       if (!response.ok) return;
       const body = (await response.json()) as { lastWidgetPingAt?: number | null; lastWidgetOrigin?: string; widget?: typeof widget };
       if (body.widget) setWidget(body.widget);
@@ -233,7 +234,7 @@ export function EmbedPanel({ slug }: { slug: string }) {
   }, []);
 
   async function saveWidget() {
-    await fetch('/api/settings/profile', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ widget }) });
+    await fetch(apiUrl('/api/settings/profile'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ widget }) });
   }
 
   return (
@@ -247,7 +248,7 @@ export function EmbedPanel({ slug }: { slug: string }) {
       <p className="fine">Fallback B — direct link</p>
       <p><a href={link}>{link}</a></p>
       <p className="fine">Fallback C — QR</p>
-      <img alt="QR code for the call page" src={`/api/public/tenants/${slug}/qr.svg`} width={160} height={160} />
+      <img alt="QR code for the call page" src={apiUrl(`/api/public/tenants/${slug}/qr.svg`)} width={160} height={160} />
       <div className="filters">
         {PLATFORMS.map((name) => (
           <article key={name} className="kpi"><span className="kicker">{name}</span><strong className="fine">Paste the script in the footer or a custom HTML block.</strong></article>
@@ -274,7 +275,7 @@ export function EmbedPanel({ slug }: { slug: string }) {
 export function UsagePanel() {
   const [body, setBody] = useState<{ calls?: number; minutes?: number; spentCents?: number; capCents?: number; storageBytes?: number } | null>(null);
   useEffect(() => {
-    void fetch('/api/usage').then(async (response) => {
+    void fetch(apiUrl('/api/usage')).then(async (response) => {
       if (response.ok) setBody(await response.json());
     });
   }, []);

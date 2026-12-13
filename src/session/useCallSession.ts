@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createBrief, uploadRecording } from '../api';
+import { apiUrl, apiWsUrl } from '../lib/endpoint';
 import { getAudioContext, getPlaybackEnd, playPcmBase64, stopPlayback, unlockAudio } from '../lib/audio';
 import { grabFrame } from '../lib/capture';
 import { startMic } from '../lib/mic';
@@ -7,12 +8,11 @@ import { createCallMixer, type CallMixer } from '../lib/callMix';
 import { createCallAudio, startRealtimeCall, type LiveStatus, type RealtimeCall } from '../lib/openaiRealtime';
 import { startWalkthrough, type RecorderHandle } from '../lib/recorder';
 import { CALL_AUDIO_CONSTRAINTS, measureLatency, shouldRollSession } from '../../shared/callMedia';
-import { missedShotLabels } from '../../shared/crm';
+import type { PracticeStep } from '../../shared/practice';
+import { missedShotLabels, practiceSteps, safetyBanner } from '../runtimeCopy';
 import { assessFrame, frameCoach, type FrameHint } from '../../shared/frameQuality';
 import type { RelayServerMessage } from '../../shared/live';
 import type { Intake } from '../../shared/intake';
-import { practiceSteps, type PracticeStep } from '../../shared/practice';
-import { safetyBanner } from '../../shared/triage';
 import type { CreateBriefInput, Mode, TranscriptLine, VisualBrief } from '../../shared/types';
 
 type Engine = 'practice' | 'openai' | 'gemini';
@@ -146,7 +146,8 @@ export function useCallSession() {
   const recRef = useRef<RecHandle | null>(null);
   const phaseRef = useRef<Phase>('idle');
   const engineRef = useRef<Engine>('practice');
-  const modeRef = useRef<Mode>('hvac');
+  const initialMode = (import.meta.env.VITE_TRADE_SLUG || 'hvac') as Mode;
+  const modeRef = useRef<Mode>(initialMode);
   const facingRef = useRef<Facing>('environment');
   const mutedRef = useRef(false);
   const hearingRef = useRef(false);
@@ -195,7 +196,7 @@ export function useCallSession() {
 
   const [phase, setPhase] = useState<Phase>('idle');
   const [runningEngine, setRunningEngine] = useState<Engine>('practice');
-  const [callMode, setCallMode] = useState<Mode>('hvac');
+  const [callMode, setCallMode] = useState<Mode>(initialMode);
   const [facing, setFacing] = useState<Facing>('environment');
   const [muted, setMuted] = useState(false);
   const [micBlocked, setMicBlocked] = useState(false);
@@ -384,8 +385,7 @@ export function useCallSession() {
   }
 
   function connectLive(args: StartArgs) {
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(`${proto}//${location.host}/api/live`);
+    const socket = new WebSocket(apiWsUrl('/api/live'));
     wsRef.current = socket;
     intentionalClose.current = false;
     readyRef.current = false;
@@ -905,7 +905,7 @@ export function useCallSession() {
         }
         if (uploaded) {
           saved.hasRecording = true;
-          saved.recordingUrl = `/api/briefs/${saved.id}/recording`;
+          saved.recordingUrl = apiUrl(`/api/briefs/${saved.id}/recording`);
         } else {
           recordingBlobRef.current = recording;
           setSaveError('The brief saved, but the walkthrough video did not upload. Tap "Try saving again" when you have signal.');

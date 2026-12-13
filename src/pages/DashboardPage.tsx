@@ -5,6 +5,7 @@ import { getConfig, getCrmSummary, listBriefs, saveBusinessName, type CrmSummary
 import { JobWorkspace } from '../components/JobWorkspace';
 import { Shell } from '../components/Shell';
 import { copyText, formatWhen } from '../format';
+import { apiUrl } from '../lib/endpoint';
 import { DEFAULT_BUSINESS_NAME } from '../../shared/clean';
 import { STAGE_LABEL, STAGES, type CrmStage } from '../../shared/crm';
 import { MODES } from '../../shared/modes';
@@ -45,7 +46,7 @@ export function DashboardPage() {
 
   useEffect(() => {
     document.title = 'Owner desk · Visual Intake';
-    void fetch('/api/auth/me').then(async (response) => {
+    void fetch(apiUrl('/api/auth/me')).then(async (response) => {
       if (!response.ok) {
         navigate('/login');
         return;
