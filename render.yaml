@@ -44,6 +44,16 @@ services:
         sync: false
       - key: SUPER_ADMIN_TOKEN
         sync: false
+      - key: JAYVER_LOGIN_EMAIL
+        sync: false
+      - key: JAYVER_LOGIN_PASSWORD_SHA256
+        sync: false
+      - key: JOHNPAUL_LOGIN_EMAIL
+        sync: false
+      - key: JOHNPAUL_LOGIN_PASSWORD_SHA256
+        sync: false
+      - key: DASHBOARD_AUTH_SECRET
+        sync: false
       - key: OPENAI_API_KEY
         sync: false
       - key: GEMINI_API_KEY

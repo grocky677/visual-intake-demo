@@ -9,6 +9,7 @@ import { createCallMixer } from '../lib/callMix';
 import { readLiveKey } from '../lib/key';
 import { useCallSession } from '../session/useCallSession';
 import { DEFAULT_BUSINESS_NAME } from '../../shared/clean';
+import { apiUrl, lockedBusinessName, TRADE_SITE_SLUG } from '../tradeSite';
 import { MODES, businessModelLabel, preCallHelper } from '../../shared/modes';
 import { resolveCedarProvider } from '../../shared/provider';
 import { INTAKE, missingIntake, type Intake } from '../../shared/intake';
@@ -35,10 +36,11 @@ export function CallPage() {
   const slug = hosted ? params.slug || '' : 'noblezu-demo';
   const routeMode = isMode(params.mode) ? params.mode : null;
   const [tenantMode, setTenantMode] = useState<Mode | null>(null);
-  const mode = routeMode || tenantMode;
+  const mode = TRADE_SITE_SLUG || routeMode || tenantMode;
   const session = useCallSession();
   const info = mode ? MODES[mode] : null;
-  const [businessName, setBusinessName] = useState(DEFAULT_BUSINESS_NAME);
+  const lockedName = lockedBusinessName();
+  const [businessName, setBusinessName] = useState(lockedName || DEFAULT_BUSINESS_NAME);
   const [openaiConfigured, setOpenaiConfigured] = useState(false);
   const geminiConfigured = false;
   const liveModel = 'gemini-4-live';
@@ -65,19 +67,19 @@ export function CallPage() {
 
   useEffect(() => {
     let cancel = false;
-    void fetch(`/api/public/tenants/${encodeURIComponent(slug)}/widget-config`)
+    void fetch(apiUrl(`/api/public/tenants/${encodeURIComponent(slug)}/widget-config`))
       .then(async (response) => (response.ok ? response.json() : null))
       .then((config: { name?: string; openaiConfigured?: boolean; accentColor?: string; logoUrl?: string; consentText?: string; disclaimer?: string; trade?: string; status?: string; capReached?: boolean; phone?: string } | null) => {
         if (cancel || !config) {
           if (!cancel) setGate('open');
           return;
         }
-        setBusinessName(config.name || DEFAULT_BUSINESS_NAME);
+        if (!lockedName) setBusinessName(config.name || DEFAULT_BUSINESS_NAME);
         setOpenaiConfigured(Boolean(config.openaiConfigured));
         setAccent(config.accentColor || '');
         setLogoUrl(config.logoUrl || '');
         setConsentText(config.consentText || '');
-        setDisclaimer(config.disclaimer || '');
+        if (!TRADE_SITE_SLUG) setDisclaimer(config.disclaimer || '');
         setPhone(config.phone || '');
         if (!routeMode && isMode(config.trade)) setTenantMode(config.trade);
         if (config.status === 'draft' || config.status === 'paused') setGate('soon');
@@ -91,13 +93,14 @@ export function CallPage() {
     return () => {
       cancel = true;
     };
-  }, [slug, routeMode]);
+  }, [slug, routeMode, lockedName]);
 
   useEffect(() => {
     if (!info) return;
     document.title = `${businessModelLabel(info.id)} · ${businessName}`;
   }, [info, businessName]);
 
+  if (TRADE_SITE_SLUG && routeMode && routeMode !== TRADE_SITE_SLUG) return <Navigate to={`/call/${TRADE_SITE_SLUG}`} replace />;
   if (!hosted && (!mode || !info)) return <Navigate to="/" replace />;
   if (hosted && gate === 'loading') {
     return (

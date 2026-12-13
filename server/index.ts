@@ -5,6 +5,7 @@ import { attachRealtimeRelay } from './realtimeRelay';
 import { inflightRequests, waitForDrain } from './lifecycle';
 import { logInfo } from './log';
 import { startQuoteWorker, stopQuoteWorker } from './queue';
+import { runtimeBusinessName } from './siteConfig';
 import { businessNameNow, closeDb, openDb } from './store';
 import { createApp } from './app';
 
@@ -40,7 +41,7 @@ realtimeSockets.on('connection', (socket, request) => {
   attachRealtimeRelay(socket, {
     apiKey: () => process.env.OPENAI_API_KEY?.trim() || '',
     model: () => process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1',
-    businessName: businessNameNow,
+    businessName: () => runtimeBusinessName(businessNameNow()),
   });
 });
 let liveSessions = 0;
@@ -59,7 +60,7 @@ sockets.on('connection', (socket, request) => {
     liveSessions = Math.max(0, liveSessions - 1);
   });
   attachRelay(socket, {
-    businessName: businessNameNow,
+    businessName: () => runtimeBusinessName(businessNameNow()),
     serverApiKey: () => process.env.GEMINI_API_KEY || '',
   });
 });

@@ -24,7 +24,9 @@ import {
   type TurnDetection,
 } from '../shared/prompts';
 import { structureBrief } from './structure';
-import { applyDashboardCors, dashboardCorsMiddleware, mountDashboardApi } from './dashboardEstimates';
+import { applyPublicCors, tradeModeError, ownerIdForPost } from './cors';
+import { applyDashboardCors, dashboardCorsMiddleware, mountDashboardApi, requestedOwnerId } from './dashboardEstimates';
+import { runtimeBusinessName } from './siteConfig';
 import { resolveAuth } from './auth';
 import { demoSlugForMode } from '../shared/tenant';
 import { recordingDecision } from '../shared/recordingConsent';
@@ -62,6 +64,14 @@ app.use((_req, res, next) => {
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+});
+app.use((req, res, next) => {
+  applyPublicCors(req, res);
+  if (req.method === 'OPTIONS' && req.path.startsWith('/api')) {
+    res.sendStatus(204);
+    return;
+  }
   next();
 });
 app.use('/api/dashboard', dashboardCorsMiddleware);
@@ -112,7 +122,7 @@ async function configPayload(tenantId: string) {
   return {
     openaiConfigured: Boolean(process.env.OPENAI_API_KEY?.trim()),
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-    businessName: business?.name || (await getBusinessName()),
+    businessName: runtimeBusinessName(business?.name || (await getBusinessName())),
     accentColor: business?.accentColor || '#c9ad72',
     logoUrl: business?.logoUrl || '',
     liveModel: process.env.GEMINI_LIVE_MODEL || 'gemini-4-live',
@@ -219,13 +229,19 @@ const SESSION_ATTEMPTS: SessionAttempt[] = [
 let acceptedAttempt = 0;
 
 app.post('/api/realtime/session', async (req, res) => {
+  if (!isMode(req.body?.mode)) {
+    res.status(400).json({ error: 'Choose a trade.' });
+    return;
+  }
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+  const locked = tradeModeError(origin, req.body.mode);
+  if (locked) {
+    res.status(400).json({ error: locked });
+    return;
+  }
   const key = process.env.OPENAI_API_KEY?.trim() || '';
   if (!key) {
     res.status(400).json({ error: 'No OpenAI API key is set. Add OPENAI_API_KEY on the server.' });
-    return;
-  }
-  if (!isMode(req.body?.mode)) {
-    res.status(400).json({ error: 'Choose a trade.' });
     return;
   }
   const slug = typeof req.body?.tenantSlug === 'string' && req.body.tenantSlug ? req.body.tenantSlug : demoSlugForMode(req.body.mode);
@@ -240,7 +256,7 @@ app.post('/api/realtime/session', async (req, res) => {
   }
   const voice = resolveRealtimeVoice();
   const model = process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1';
-  const businessName = tenant.name;
+  const businessName = runtimeBusinessName(tenant.name);
   const resumeContext = cleanResumeContext(req.body?.resumeContext);
   const intake = cleanIntake(req.body.mode, req.body?.intake);
   try {
@@ -404,6 +420,13 @@ app.post('/api/briefs', async (req, res) => {
       res.status(400).json({ error: 'Choose a trade.' });
       return;
     }
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    const locked = tradeModeError(origin, req.body.mode);
+    if (locked) {
+      res.status(400).json({ error: locked });
+      return;
+    }
+    const ownerId = ownerIdForPost(origin, requestedOwnerId(req.body, req.query.ownerId));
     const choice = req.body?.consentChoice === 'yes' || req.body?.consentChoice === 'no' ? req.body.consentChoice : null;
     const decision = recordingDecision(choice, Date.now());
     if (!decision) {
@@ -481,7 +504,7 @@ app.post('/api/briefs', async (req, res) => {
     await recordSpendNanos(0, new Date(), tenant.id, 1, 0);
     await noteTestCall(tenant.id);
     void emitTenantEvent(tenant.id, 'call.completed', { briefId: brief.id, mode: brief.mode });
-    const quoted = await ensureQuote(brief.id, false, tenant.id);
+    const quoted = await ensureQuote(brief.id, false, tenant.id, ownerId);
     console.log(`brief created ${brief.id} ${brief.mode} ${brief.urgency} ${brief.source}`);
     res.status(201).json({ ...(quoted ?? brief), intakeToken: brief.intakeToken });
   } catch (error) {

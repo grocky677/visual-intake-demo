@@ -1,4 +1,5 @@
 import { greetingInstructions, resumeGreetingInstructions } from '../../shared/prompts';
+import { apiUrl, apiWebSocketUrl } from '../tradeSite';
 import type { Intake } from '../../shared/intake';
 import { floatToPcm16Base64, pcm16Base64ToFloat } from '../../shared/pcm';
 import type { Mode } from '../../shared/types';
@@ -521,8 +522,7 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
 
   function connectWs() {
     const id = ++linkSeq;
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(proto + '//' + location.host + '/api/realtime/ws');
+    const ws = new WebSocket(apiWebSocketUrl('/api/realtime/ws'));
     const current: Link = { id, kind: 'websocket', pc: null, channel: null, ws, ready: false, opened: false, started: false, cleanup: [] };
     link = current;
     current.cleanup.push(() => {
@@ -555,7 +555,7 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
 
   async function connectRtc() {
     const id = ++linkSeq;
-    const tokenResponse = await timedFetch('/api/realtime/session', {
+    const tokenResponse = await timedFetch(apiUrl('/api/realtime/session'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       cache: 'no-store',

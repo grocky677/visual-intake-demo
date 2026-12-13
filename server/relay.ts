@@ -4,6 +4,7 @@ import { kickoffText, liveSetupMessage } from '../shared/prompts';
 import type { RelayServerMessage } from '../shared/live';
 import { isMode, type Mode } from '../shared/types';
 import { cleanBusinessName } from '../shared/clean';
+import { isAllowedPublicOrigin } from './cors';
 import { redact } from './redact';
 
 type RelayOptions = {
@@ -16,6 +17,7 @@ const LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativ
 export function originAllowed(req: IncomingMessage): boolean {
   const origin = req.headers.origin;
   if (!origin) return true;
+  if (isAllowedPublicOrigin(origin)) return true;
   const host = req.headers.host;
   if (!host) return false;
   try {

@@ -2,6 +2,7 @@ import type { CrmStage } from '../shared/crm';
 import type { QuoteLineInput } from '../shared/pricing';
 import type { PublicQuote } from '../shared/publicQuote';
 import type { AppConfig, BriefStatus, CreateBriefInput, Mode, Urgency, VisualBrief } from '../shared/types';
+import { apiUrl } from './tradeSite';
 
 export type CrmSummary = {
   total: number;
@@ -24,7 +25,7 @@ export type CrmSummary = {
 };
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
+  const response = await fetch(apiUrl(url), {
     ...init,
     headers: {
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
@@ -126,7 +127,7 @@ export async function uploadRecording(id: string, blob: Blob, intakeToken = '', 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 30_000);
       try {
-        const response = await fetch(`/api/briefs/${id}/recording/part?index=${index}&total=${total}&mime=${encodeURIComponent(mime)}${slug ? `&slug=${encodeURIComponent(slug)}` : ''}`, {
+        const response = await fetch(apiUrl(`/api/briefs/${id}/recording/part?index=${index}&total=${total}&mime=${encodeURIComponent(mime)}${slug ? `&slug=${encodeURIComponent(slug)}` : ''}`), {
           method: 'POST',
           headers: { 'Content-Type': 'application/octet-stream', ...(intakeToken ? { 'X-Intake-Token': intakeToken } : {}) },
           body: part,

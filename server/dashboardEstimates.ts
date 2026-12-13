@@ -3,12 +3,15 @@ import path from 'node:path';
 import type { Express, NextFunction, Request, Response } from 'express';
 import type { JobQuote } from '../shared/crm';
 import { MODES } from '../shared/modes';
+import { DEFAULT_OWNER_ID, normalizeOwnerId } from '../shared/ownerId';
 import type { Mode, VisualBrief } from '../shared/types';
+import { applyPublicCors, DASHBOARD_ORIGIN, modeFromTradeLabel, ownerIdForPost, tradeModeError } from './cors';
+import { authorizeOwner, loginOwner, ownerProfile, sessionFromRequest } from './dashboardAuth';
 import { logError, logInfo } from './log';
 import { deliverQuote, deliveryConfig } from './notify';
 
 /** Jet Owner Dashboard reads this store cross-origin. */
-export const DASHBOARD_ORIGIN = 'https://noblezu-landing.onrender.com';
+export { DASHBOARD_ORIGIN };
 
 const DEFAULT_FILE = '/tmp/jet-dashboard-estimates.json';
 
@@ -33,6 +36,8 @@ export type DashboardEstimate = {
   createdAt: string;
   source: 'visual-intake-demo';
   status: DashboardStatus;
+  /** Owner slice. Legacy rows without one are treated as demo. */
+  ownerId: string;
   trade: string;
   customerName: string;
   phone: string;
@@ -83,21 +88,10 @@ export function resetDashboardEstimates(): void {
   memory = null;
 }
 
-export function dashboardCorsOrigin(origin: string | undefined): string {
-  if (!origin) return '*';
-  if (origin === DASHBOARD_ORIGIN) return origin;
-  if (/^http:\/\/localhost(?::\d+)?$/.test(origin)) return origin;
-  if (/^http:\/\/127\.0\.0\.1(?::\d+)?$/.test(origin)) return origin;
-  return '*';
-}
+export { dashboardCorsOrigin } from './cors';
 
 export function applyDashboardCors(req: Request, res: Response): void {
-  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
-  res.setHeader('Access-Control-Allow-Origin', dashboardCorsOrigin(origin || undefined));
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  res.setHeader('Access-Control-Max-Age', '86400');
-  res.setHeader('Vary', 'Origin');
+  applyPublicCors(req, res);
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -128,12 +122,17 @@ function newId(): string {
   return `est_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function ownerOf(row: { ownerId?: string }): string {
+  return normalizeOwnerId(row.ownerId);
+}
+
 function publicEstimate(row: StoredEstimate): DashboardEstimate {
   return {
     id: row.id,
     createdAt: row.createdAt,
     source: 'visual-intake-demo',
     status: row.status,
+    ownerId: ownerOf(row),
     trade: row.trade,
     customerName: row.customerName,
     phone: row.phone,
@@ -299,6 +298,7 @@ function normalizeBody(
     createdAt,
     source: 'visual-intake-demo',
     status,
+    ownerId: normalizeOwnerId(body.ownerId),
     trade: text(body.trade, 40) || 'Home Services',
     customerName: text(body.customerName, 120) || text(body.name, 120),
     phone: text(body.phone, 40) || text(body.customerPhone, 40),
@@ -320,11 +320,32 @@ function normalizeBody(
   };
 }
 
-function listNewest(): DashboardEstimate[] {
+function listNewest(ownerId = DEFAULT_OWNER_ID): DashboardEstimate[] {
+  const owner = normalizeOwnerId(ownerId);
   return load()
+    .filter((item) => ownerOf(item) === owner)
     .slice()
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
     .map(publicEstimate);
+}
+
+export function requestedOwnerId(body: unknown, queryOwner: unknown): string {
+  const record = asRecord(body) ?? {};
+  const fromBody = typeof record.ownerId === 'string' ? record.ownerId : '';
+  const fromQuery = typeof queryOwner === 'string' ? queryOwner : '';
+  return normalizeOwnerId(fromBody.trim() ? fromBody : fromQuery);
+}
+
+function requestOrigin(req: Request): string {
+  return typeof req.headers.origin === 'string' ? req.headers.origin : '';
+}
+
+function estimateMode(body: unknown): string | null {
+  const record = asRecord(body);
+  if (!record) return null;
+  if (typeof record.mode === 'string' && record.mode.trim()) return modeFromTradeLabel(record.mode);
+  if (typeof record.trade === 'string' && record.trade.trim()) return modeFromTradeLabel(record.trade);
+  return null;
 }
 
 function findByLink(sessionId: string, intakeId: string): StoredEstimate | undefined {
@@ -370,6 +391,7 @@ export function saveDashboardEstimate(body: unknown): { created: boolean; estima
     source: 'visual-intake-demo',
     sessionId: fresh.sessionId || existing.sessionId,
     intakeId: fresh.intakeId || existing.intakeId,
+    ownerId: ownerOf(existing),
     trade: typeof record.trade === 'string' && fresh.trade ? fresh.trade : existing.trade,
     customerName: keep(fresh.customerName, existing.customerName),
     phone: keep(fresh.phone, existing.phone),
@@ -427,10 +449,11 @@ export function patchDashboardEstimate(id: string, body: unknown): { ok: true; e
   return { ok: true, estimate: publicEstimate(next) };
 }
 
-export function clearDashboardEstimates(): void {
-  memory = [];
+export function clearDashboardEstimates(ownerId = DEFAULT_OWNER_ID): void {
+  const owner = normalizeOwnerId(ownerId);
+  memory = load().filter((item) => ownerOf(item) !== owner);
   persist();
-  logInfo('dashboard estimates cleared');
+  logInfo(`dashboard estimates cleared for ${owner}`);
 }
 
 async function notifyApproved(estimate: DashboardEstimate): Promise<void> {
@@ -511,7 +534,7 @@ function mediaFromBrief(brief: VisualBrief): DashboardMedia[] {
 }
 
 /** Upsert the free estimate for a real homeowner brief. Sample seeds are ignored. Never throws. */
-export function publishBriefEstimate(brief: VisualBrief): DashboardEstimate | null {
+export function publishBriefEstimate(brief: VisualBrief, ownerId?: string): DashboardEstimate | null {
   try {
     if (!brief?.quote || brief.source === 'sample') return null;
     const quote = brief.quote;
@@ -524,6 +547,7 @@ export function publishBriefEstimate(brief: VisualBrief): DashboardEstimate | nu
     const saved = saveDashboardEstimate({
       sessionId: brief.id,
       intakeId: brief.id,
+      ownerId: normalizeOwnerId(ownerId),
       trade: TRADE[brief.mode] || MODES[brief.mode]?.label || 'Home Services',
       customerName: brief.customerName || '',
       phone: brief.customerPhone || '',
@@ -548,17 +572,64 @@ export function publishBriefEstimate(brief: VisualBrief): DashboardEstimate | nu
   }
 }
 
+function queryOwner(value: unknown): string {
+  return normalizeOwnerId(typeof value === 'string' ? value : '');
+}
+
 export function mountDashboardApi(app: Express): void {
-  app.get('/api/dashboard/estimates', (_req, res) => {
-    res.json({ estimates: listNewest() });
+  app.post('/api/dashboard/auth/login', (req, res) => {
+    const result = loginOwner(req.body);
+    res.setHeader('Cache-Control', 'no-store');
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    logInfo('dashboard owner login ok');
+    res.status(200).json(result.body);
+  });
+
+  app.get('/api/dashboard/auth/me', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const session = sessionFromRequest(req);
+    if (!session) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    res.json(ownerProfile(session));
+  });
+
+  app.get('/api/dashboard/estimates', (req, res) => {
+    const ownerId = queryOwner(req.query.ownerId);
+    const guard = authorizeOwner(req, ownerId);
+    if (!guard.ok) {
+      res.status(guard.status).json({ error: guard.error });
+      return;
+    }
+    res.json({ estimates: listNewest(ownerId) });
   });
 
   app.post('/api/dashboard/estimates', (req, res) => {
-    const saved = saveDashboardEstimate(req.body);
+    const origin = requestOrigin(req);
+    const locked = tradeModeError(origin, estimateMode(req.body));
+    if (locked) {
+      res.status(400).json({ error: locked });
+      return;
+    }
+    const ownerId = ownerIdForPost(origin, requestedOwnerId(req.body, req.query.ownerId));
+    const record = asRecord(req.body) ?? {};
+    const saved = saveDashboardEstimate({ ...record, ownerId });
     res.status(201).json({ estimate: saved.estimate });
   });
 
   app.patch('/api/dashboard/estimates/:id', (req, res) => {
+    const existing = load().find((item) => item.id === text(req.params.id, 80));
+    if (existing) {
+      const guard = authorizeOwner(req, ownerOf(existing));
+      if (!guard.ok) {
+        res.status(guard.status).json({ error: guard.error });
+        return;
+      }
+    }
     const result = patchDashboardEstimate(req.params.id, req.body);
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
@@ -567,8 +638,14 @@ export function mountDashboardApi(app: Express): void {
     res.json({ estimate: result.estimate });
   });
 
-  app.delete('/api/dashboard/estimates', (_req, res) => {
-    clearDashboardEstimates();
+  app.delete('/api/dashboard/estimates', (req, res) => {
+    const ownerId = queryOwner(req.query.ownerId);
+    const guard = authorizeOwner(req, ownerId);
+    if (!guard.ok) {
+      res.status(guard.status).json({ error: guard.error });
+      return;
+    }
+    clearDashboardEstimates(ownerId);
     res.json({ ok: true, estimates: [] });
   });
 }

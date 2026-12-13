@@ -3,17 +3,21 @@ import { Link } from 'react-router-dom';
 import { getConfig } from '../api';
 import { Shell } from '../components/Shell';
 import { DEFAULT_BUSINESS_NAME } from '../../shared/clean';
-import { MODE_LIST } from '../../shared/modes';
+import { MODE_LIST, MODES } from '../../shared/modes';
+import { lockedBusinessName, TRADE_SITE_SLUG } from '../tradeSite';
 
 export function HomePage() {
-  const [businessName, setBusinessName] = useState(DEFAULT_BUSINESS_NAME);
+  const lockedName = lockedBusinessName();
+  const [businessName, setBusinessName] = useState(lockedName || DEFAULT_BUSINESS_NAME);
+  const modes = TRADE_SITE_SLUG ? MODE_LIST.filter((mode) => mode.id === TRADE_SITE_SLUG) : MODE_LIST;
 
   useEffect(() => {
     document.title = 'Visual Intake';
+    if (lockedName) return;
     void getConfig()
       .then((config) => setBusinessName(config.businessName))
       .catch(() => undefined);
-  }, []);
+  }, [lockedName]);
 
   return (
     <Shell action={<Link to="/dashboard">Owner desk</Link>}>
@@ -28,7 +32,7 @@ export function HomePage() {
           </p>
         </section>
         <div className="mode-grid">
-          {MODE_LIST.map((mode) => (
+          {modes.map((mode) => (
             <article key={mode.id} className="mode-card">
               <h2 className="serif" data-testid={`trade-card-${mode.id}`}>{mode.label}</h2>
               <p>{mode.summary}</p>
@@ -44,8 +48,8 @@ export function HomePage() {
           ))}
         </div>
         <p className="fine">
-          Customers fill a short form, then a live AI voice walks them through the camera call and writes the brief.
-          HVAC calls are visual dispatch and triage — never a binding price, and never a DIY electrical, refrigerant, or gas repair.
+          Customers fill a short form, then a live AI voice walks them through the camera call and writes the brief.{' '}
+          {TRADE_SITE_SLUG ? MODES[TRADE_SITE_SLUG].safety : 'HVAC calls are visual dispatch and triage — never a binding price, and never a DIY electrical, refrigerant, or gas repair.'}
         </p>
       </main>
     </Shell>

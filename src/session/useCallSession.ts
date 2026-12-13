@@ -14,6 +14,7 @@ import type { Intake } from '../../shared/intake';
 import { practiceSteps, type PracticeStep } from '../../shared/practice';
 import { safetyBanner } from '../../shared/triage';
 import type { CreateBriefInput, Mode, TranscriptLine, VisualBrief } from '../../shared/types';
+import { apiWebSocketUrl, TRADE_SITE_OWNER_ID } from '../tradeSite';
 
 type Engine = 'practice' | 'openai' | 'gemini';
 type Phase = 'idle' | 'starting' | 'live' | 'ending' | 'done';
@@ -384,8 +385,7 @@ export function useCallSession() {
   }
 
   function connectLive(args: StartArgs) {
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(`${proto}//${location.host}/api/live`);
+    const socket = new WebSocket(apiWebSocketUrl('/api/live'));
     wsRef.current = socket;
     intentionalClose.current = false;
     readyRef.current = false;
@@ -946,6 +946,7 @@ export function useCallSession() {
       recordingOptOut: optOutRef.current,
       consentChoice: optOutRef.current ? 'no' : 'yes',
       tenantSlug: slugRef.current || undefined,
+      ownerId: TRADE_SITE_OWNER_ID,
       latencyMs: latencyRef.current,
     };
     teardownMedia();

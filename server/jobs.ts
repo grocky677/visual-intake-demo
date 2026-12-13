@@ -63,7 +63,7 @@ function tenantName(tenantId: string): string {
   return peekTenant(tenantId)?.name || '';
 }
 
-export async function ensureQuote(id: string, force = false, tenantId = DEMO_TENANT_ID): Promise<VisualBrief | null> {
+export async function ensureQuote(id: string, force = false, tenantId = DEMO_TENANT_ID, ownerId?: string): Promise<VisualBrief | null> {
   const brief = await getBrief(id, tenantId);
   if (!brief) return null;
   if (brief.quote && !force) return brief;
@@ -121,7 +121,7 @@ export async function ensureQuote(id: string, force = false, tenantId = DEMO_TEN
     await enqueueQuoteJob(id, 'deterministic fallback queued for retry', tenantId);
     await recordAudit({ briefId: id, kind: 'quote_retry', message: 'Queued a quoting retry after the deterministic fallback.', tenantId });
   }
-  if (saved) publishBriefEstimate(saved);
+  if (saved) publishBriefEstimate(saved, ownerId);
   return saved;
 }
 
