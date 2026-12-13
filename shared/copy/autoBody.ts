@@ -7,6 +7,9 @@ export const helper = 'Show us the damage.';
 export const standaloneHeadline = 'Auto Body & Detailing';
 export const callBanner = '';
 
+export const safety =
+  'Visual estimate only. Stay parked in a safe, well-lit spot. Final pricing may adjust after an in-shop teardown for hidden structural damage.';
+
 export const mode = {
   id: 'auto-body' as const,
   label: 'Auto Body & Detailing',
@@ -16,7 +19,7 @@ export const mode = {
   path: '/call/auto-body',
   summary: 'A lit walkaround, close-ups of the damage, and the VIN — estimate prep, not a final number.',
   shots: ['Wide vehicle angle', 'Close-up of the damage', 'Adjacent panel or gap', 'VIN on the door jamb'],
-  safety: 'Estimate prep only. The frames help the shop get ready. Nothing said on this call is a binding quote.',
+  safety,
 };
 
 export const clientMode = {

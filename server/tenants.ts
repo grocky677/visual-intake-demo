@@ -3,6 +3,7 @@ import { MODES } from '../shared/modes';
 import {
   DEFAULT_CHECKLIST,
   DEFAULT_WIDGET,
+  DEMO_SLUG,
   ensureContrast,
   normalizeSlug,
   parseJson,
@@ -14,6 +15,7 @@ import {
 } from '../shared/tenant';
 import { isMode, type Mode } from '../shared/types';
 import { sha256 } from './auth';
+import { tradeLockedByOrigin } from './cors';
 import { openDatabase, type Sql } from './db';
 import { cloneStarter } from './pricebook';
 import { spendView } from './spend';
@@ -189,6 +191,16 @@ const GO_LIVE_KEYS = ['pricebookReviewed', 'consentConfirmed', 'testCallComplete
 
 export function incompleteGoLive(checklist: ChecklistState): string[] {
   return GO_LIVE_KEYS.filter((key) => !checklist[key]);
+}
+
+/**
+ * Standalone trade sites all read the shared demo tenant, whose stored disclaimer is the HVAC line.
+ * A request from one of those sites gets that trade's own safety line instead.
+ */
+export function disclaimerForCaller(slug: string, stored: string, origin: string | undefined): string {
+  if (slug !== DEMO_SLUG) return stored;
+  const locked = tradeLockedByOrigin(origin);
+  return locked ? MODES[locked].safety : stored;
 }
 
 export async function publicTenantConfig(slug: string) {

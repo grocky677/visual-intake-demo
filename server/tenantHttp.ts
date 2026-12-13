@@ -29,6 +29,7 @@ import { getMedia, putMedia } from './store';
 import { REALTIME_NANOS_PER_MINUTE, spendView } from './spend';
 import {
   createTenant,
+  disclaimerForCaller,
   frameAncestors,
   listTenants,
   markWidget,
@@ -105,6 +106,7 @@ export function mountTenantApi(app: Express): void {
       res.status(404).json({ error: 'Unknown business.' });
       return;
     }
+    config.disclaimer = disclaimerForCaller(config.slug, config.disclaimer, originOf(req) || undefined);
     res.json(config);
   });
 
