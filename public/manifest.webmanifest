@@ -1,7 +1,7 @@
 {
-  "name": "Visual Intake",
-  "short_name": "Intake",
-  "description": "Live AI visual intake for HVAC and auto body shops.",
+  "name": "Heating & Cooling",
+  "short_name": "HVAC",
+  "description": "Live visual intake for heating and cooling.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#000000",

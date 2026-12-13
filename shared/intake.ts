@@ -1,3 +1,4 @@
+import { HVAC_INTAKE_FIELDS } from './hvacSurvey';
 import type { Mode } from './types';
 
 /** Answers from the short form the customer fills in before the call. */
@@ -15,6 +16,8 @@ export type IntakeField = {
   options?: string[];
   placeholder?: string;
   required?: boolean;
+  /** Max stored length. Contact and note fields need more than a chip label. */
+  max?: number;
 };
 
 export type IntakeConfig = {
@@ -31,11 +34,8 @@ export const INTAKE: Record<Mode, IntakeConfig> = {
   hvac: {
     problemLabel: "What's wrong, and what do you need fixed?",
     problemPlaceholder: 'For example: furnace runs but blows cold air',
-    durationOptions: DURATION_OPTIONS,
-    fields: [
-      { id: 'systemType', label: 'System type', kind: 'choice', options: ['Furnace', 'Central AC', 'Heat pump', 'Mini-split', 'Not sure'], required: true },
-      { id: 'equipment', label: 'Brand and about how old', kind: 'text', placeholder: 'For example: Carrier, about 10 years' },
-    ],
+    durationOptions: [...DURATION_OPTIONS, 'Not sure'],
+    fields: HVAC_INTAKE_FIELDS,
   },
   'auto-body': {
     problemLabel: "What's damaged, and what do you need fixed?",
@@ -95,7 +95,7 @@ export function cleanIntake(mode: Mode, value: unknown): Intake | null {
   const extrasIn = record.extras && typeof record.extras === 'object' ? (record.extras as Record<string, unknown>) : {};
   const extras: Record<string, string> = {};
   for (const field of INTAKE[mode].fields) {
-    const answer = clean(extrasIn[field.id], 120);
+    const answer = clean(extrasIn[field.id], field.max ?? 120);
     if (!answer) continue;
     if (field.kind === 'choice' && field.options && !field.options.includes(answer)) continue;
     extras[field.id] = answer;

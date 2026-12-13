@@ -18,7 +18,7 @@ export const MODES: Record<Mode, ModeInfo> = {
     id: 'hvac',
     label: 'Heating & Cooling',
     short: 'HVAC',
-    businessModel: 'Heating & Cooling / Plumbing',
+    businessModel: 'Heating & Cooling',
     headline: 'Show the system.',
     path: '/call/hvac',
     summary: 'Thermostat, equipment, the data plate, and any leak or ice — so the technician rolls with the right context.',
@@ -110,7 +110,7 @@ export function businessModelLabel(mode: Mode): string {
 
 /** Short camera instruction under the business-model headline. */
 export function preCallHelper(mode: Mode): string {
-  if (mode === 'hvac') return 'Show us the system.';
+  if (mode === 'hvac') return 'A few questions about what is wrong, then a live video call.';
   if (mode === 'auto-body') return 'Show us the damage.';
   if (mode === 'plumbing') return 'Show us the leak.';
   if (mode === 'electrical') return 'Show us the device. Leave the panel closed.';

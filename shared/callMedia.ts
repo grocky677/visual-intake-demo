@@ -8,6 +8,10 @@ export const CALL_AUDIO_CONSTRAINTS = {
 
 export const SESSION_ROLLOVER_MS = 12 * 60 * 1000;
 
+/** Clear enough to read a model sticker, and small enough to upload when the call ends. */
+export const RECORDER_VIDEO_BPS = 1_600_000;
+export const RECORDER_AUDIO_BPS = 96_000;
+
 export function shouldRollSession(startedAt: number, now: number, maxMs = SESSION_ROLLOVER_MS): boolean {
   if (!startedAt || !Number.isFinite(startedAt) || !Number.isFinite(now)) return false;
   return now - startedAt >= maxMs;

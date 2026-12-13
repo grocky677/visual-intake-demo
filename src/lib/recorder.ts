@@ -1,3 +1,5 @@
+import { RECORDER_AUDIO_BPS, RECORDER_VIDEO_BPS } from '../../shared/callMedia';
+
 export type RecorderHandle = {
   stop: () => Promise<Blob | null>;
 };
@@ -44,7 +46,7 @@ export function startWalkthrough(video: HTMLVideoElement, stream: MediaStream, m
       const canvas = document.createElement('canvas');
       const sourceWidth = video.videoWidth || 720;
       const sourceHeight = video.videoHeight || 960;
-      const scale = Math.min(1, 720 / sourceWidth);
+      const scale = Math.min(1, 1280 / sourceWidth);
       canvas.width = Math.max(2, Math.round((sourceWidth * scale) / 2) * 2);
       canvas.height = Math.max(2, Math.round((sourceHeight * scale) / 2) * 2);
       const context = canvas.getContext('2d');
@@ -88,8 +90,8 @@ export function startWalkthrough(video: HTMLVideoElement, stream: MediaStream, m
       for (const mime of recorderMimeCandidates(isIOS())) {
         try {
           const options: MediaRecorderOptions = mime
-            ? { mimeType: mime, videoBitsPerSecond: 900_000, audioBitsPerSecond: 64_000 }
-            : { videoBitsPerSecond: 900_000, audioBitsPerSecond: 64_000 };
+            ? { mimeType: mime, videoBitsPerSecond: RECORDER_VIDEO_BPS, audioBitsPerSecond: RECORDER_AUDIO_BPS }
+            : { videoBitsPerSecond: RECORDER_VIDEO_BPS, audioBitsPerSecond: RECORDER_AUDIO_BPS };
           const next = new MediaRecorder(recorded, options);
           next.ondataavailable = (event) => {
             if (event.data && event.data.size > 0 && next === recorder) chunks.push(event.data);

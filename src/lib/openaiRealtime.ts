@@ -41,6 +41,8 @@ export type RealtimeOptions = {
   businessName: string;
   apiKey: string;
   intake?: Intake | null;
+  customerName?: string;
+  customerPhone?: string;
   stream: MediaStream;
   audio: HTMLAudioElement;
   /** Shared, unlocked AudioContext (needed for the WebSocket transport). */
@@ -220,7 +222,9 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
     failures = 0;
     setStatus('live');
     sendFrame(true);
-    const instructions = greeted ? resumeGreetingInstructions() : greetingInstructions(options.mode, options.businessName, Boolean(options.recordingOptOut));
+    const instructions = greeted
+      ? resumeGreetingInstructions()
+      : greetingInstructions(options.mode, options.businessName, Boolean(options.recordingOptOut), options.intake, options.customerName || '');
     greeted = true;
     send(current, { type: 'response.create', response: { instructions } });
     window.clearInterval(frameTimer);
@@ -537,6 +541,8 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
           mode: options.mode,
           businessName: options.businessName,
           intake: options.intake ?? undefined,
+          customerName: options.customerName || undefined,
+          customerPhone: options.customerPhone || undefined,
           resumeContext: greeted ? options.getResumeContext() : undefined,
         }),
       );
@@ -564,6 +570,8 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
         businessName: options.businessName,
         apiKey: options.apiKey || undefined,
         intake: options.intake ?? undefined,
+        customerName: options.customerName || undefined,
+        customerPhone: options.customerPhone || undefined,
         resumeContext: greeted ? options.getResumeContext() : undefined,
       }),
     });

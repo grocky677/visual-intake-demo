@@ -1,4 +1,6 @@
 import { cleanBusinessName } from './clean';
+import { hvacCallPlan } from './hvacSurvey';
+import type { Intake } from './intake';
 import type { Mode } from './types';
 
 export type PracticeStep = {
@@ -7,8 +9,31 @@ export type PracticeStep = {
   caption: string;
 };
 
-export function practiceSteps(mode: Mode, businessName: string): PracticeStep[] {
+export function practiceSteps(mode: Mode, businessName: string, intake?: Intake | null): PracticeStep[] {
   const name = cleanBusinessName(businessName);
+  const plan = mode === 'hvac' ? hvacCallPlan(intake ?? null) : null;
+  if (plan) {
+    const steps: PracticeStep[] = [
+      {
+        id: 'open',
+        label: plan.banner,
+        caption: `Hi, I'm the visual intake assistant for ${name}. I already have your note: ${plan.problemLine}. This is not a price quote, and I won't guide any electrical, refrigerant, or gas repair. ${plan.opening}.`,
+      },
+    ];
+    plan.shots.forEach((shot, index) => {
+      steps.push({
+        id: `shot-${index}`,
+        label: shot.label,
+        caption: plan.camera[index] || `Show me ${shot.label}. Hold still, and tap Photo when the view is clear.`,
+      });
+    });
+    steps.push({
+      id: 'close',
+      label: 'Closing',
+      caption: 'I have what the team needs for this problem. A technician will review the frames and follow up. I cannot give a binding price from the camera. End the call whenever you are ready.',
+    });
+    return steps;
+  }
   if (mode === 'hvac') {
     return [
       {

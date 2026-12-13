@@ -254,7 +254,7 @@ export function mountTenantApi(app: Express): void {
         name: typeof body.name === 'string' ? body.name : '',
         slug: typeof body.slug === 'string' ? body.slug : '',
         trade,
-        accentColor: typeof body.accentColor === 'string' ? body.accentColor : '#c9ad72',
+        accentColor: typeof body.accentColor === 'string' ? body.accentColor : '#c8c8c4',
         phone: typeof body.phone === 'string' ? body.phone : '',
         email: typeof body.email === 'string' ? body.email : ownerEmail,
         timezone: typeof body.timezone === 'string' ? body.timezone : 'America/New_York',

@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http';
 import { WebSocket } from 'ws';
+import { cleanIntake, type Intake } from '../shared/intake';
 import { kickoffText, liveSetupMessage } from '../shared/prompts';
 import type { RelayServerMessage } from '../shared/live';
 import { isMode, type Mode } from '../shared/types';
@@ -38,6 +39,7 @@ function textOf(value: unknown): string {
 
 export function attachRelay(browser: WebSocket, options: RelayOptions): void {
   let gemini: WebSocket | null = null;
+  let intake: Intake | null = null;
   let ready = false;
   let apiKey = '';
   let closed = false;
@@ -66,7 +68,7 @@ export function attachRelay(browser: WebSocket, options: RelayOptions): void {
   function flush(mode: Mode): void {
     if (!gemini || gemini.readyState !== WebSocket.OPEN) return;
     ready = true;
-    gemini.send(JSON.stringify({ realtimeInput: { text: kickoffText(mode) } }));
+    gemini.send(JSON.stringify({ realtimeInput: { text: kickoffText(mode, intake) } }));
     for (const data of audioQueue) {
       gemini.send(JSON.stringify({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } }));
     }
@@ -82,7 +84,7 @@ export function attachRelay(browser: WebSocket, options: RelayOptions): void {
     gemini = new WebSocket(url);
     gemini.on('open', () => {
       const model = process.env.GEMINI_LIVE_MODEL || 'gemini-4-live';
-      gemini?.send(JSON.stringify(liveSetupMessage(mode, businessName, model)));
+      gemini?.send(JSON.stringify(liveSetupMessage(mode, businessName, model, intake)));
     });
     gemini.on('message', (data) => {
       let parsed: unknown;
@@ -164,6 +166,7 @@ export function attachRelay(browser: WebSocket, options: RelayOptions): void {
         return;
       }
       const businessName = cleanBusinessName(typeof message.businessName === 'string' ? message.businessName : options.businessName());
+      intake = cleanIntake(message.mode, message.intake);
       clearTimeout(startTimer);
       openGemini(message.mode, businessName);
       return;

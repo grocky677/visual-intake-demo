@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
+import { isPublicSiteMode } from '../../shared/site';
 import { isMode } from '../../shared/types';
 
 export function JoinPage() {
@@ -19,7 +20,7 @@ export function JoinPage() {
       .catch((err: unknown) => setError(err instanceof Error ? err.message : 'This join link is not valid.'));
   }, [token]);
 
-  if (isMode(mode)) return <Navigate to={`/call/${mode}`} replace />;
+  if (isMode(mode)) return <Navigate to={isPublicSiteMode(mode) ? `/call/${mode}` : '/'} replace />;
   return (
     <main className="page">
       <section className="done-card">

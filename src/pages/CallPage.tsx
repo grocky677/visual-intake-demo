@@ -1,5 +1,6 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
+import { HvacSurvey } from '../components/HvacSurvey';
 import { SettingsModal } from '../components/SettingsModal';
 import { Shell } from '../components/Shell';
 import { formatElapsed } from '../format';
@@ -11,9 +12,11 @@ import { useCallSession } from '../session/useCallSession';
 import { DEFAULT_BUSINESS_NAME } from '../../shared/clean';
 import { MODES, businessModelLabel, preCallHelper } from '../../shared/modes';
 import { resolveCedarProvider } from '../../shared/provider';
+import { contactGaps, emptyHvacDraft, hvacCallPlan, surveyGaps, surveyToIntake, type HvacDraft } from '../../shared/hvacSurvey';
 import { INTAKE, missingIntake, type Intake } from '../../shared/intake';
 import { requiredShots } from '../../shared/crm';
 import { frameCoach } from '../../shared/frameQuality';
+import { isPublicSiteMode, PUBLIC_SITE_MODE } from '../../shared/site';
 import { URGENCY_LABEL, isMode, type Mode } from '../../shared/types';
 import {
   RECORDING_NO_DETAIL,
@@ -35,7 +38,7 @@ export function CallPage() {
   const slug = hosted ? params.slug || '' : 'noblezu-demo';
   const routeMode = isMode(params.mode) ? params.mode : null;
   const [tenantMode, setTenantMode] = useState<Mode | null>(null);
-  const mode = routeMode || tenantMode;
+  const mode: Mode = PUBLIC_SITE_MODE;
   const session = useCallSession();
   const info = mode ? MODES[mode] : null;
   const [businessName, setBusinessName] = useState(DEFAULT_BUSINESS_NAME);
@@ -50,11 +53,12 @@ export function CallPage() {
   const [duration, setDuration] = useState('');
   const [extras, setExtras] = useState<Record<string, string>>({});
   const [formTried, setFormTried] = useState(false);
+  const [hvacDraft, setHvacDraft] = useState<HvacDraft>(emptyHvacDraft);
+  const [surveyStep, setSurveyStep] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [entryError, setEntryError] = useState('');
   const [captions, setCaptions] = useState(false);
   const [recordingChoice, setRecordingChoice] = useState<RecordingChoice | null>(null);
-  const [accent, setAccent] = useState('');
   const [logoUrl, setLogoUrl] = useState('');
   const [consentText, setConsentText] = useState('');
   const [disclaimer, setDisclaimer] = useState('');
@@ -74,7 +78,6 @@ export function CallPage() {
         }
         setBusinessName(config.name || DEFAULT_BUSINESS_NAME);
         setOpenaiConfigured(Boolean(config.openaiConfigured));
-        setAccent(config.accentColor || '');
         setLogoUrl(config.logoUrl || '');
         setConsentText(config.consentText || '');
         setDisclaimer(config.disclaimer || '');
@@ -98,7 +101,20 @@ export function CallPage() {
     document.title = `${businessModelLabel(info.id)} · ${businessName}`;
   }, [info, businessName]);
 
-  if (!hosted && (!mode || !info)) return <Navigate to="/" replace />;
+  if (routeMode && !isPublicSiteMode(routeMode)) return <Navigate to="/" replace />;
+  if (hosted && tenantMode && !isPublicSiteMode(tenantMode)) {
+    return (
+      <Shell>
+        <main className="page">
+          <section className="entry-card">
+            <h1 className="serif">Heating & Cooling</h1>
+            <p className="lede" data-testid="closed-message">This link is not available.</p>
+          </section>
+        </main>
+      </Shell>
+    );
+  }
+  if (!hosted && !info) return <Navigate to="/" replace />;
   if (hosted && gate === 'loading') {
     return (
       <Shell>
@@ -123,12 +139,33 @@ export function CallPage() {
   if (!mode || !info) return <Navigate to="/" replace />;
   const activeMode = mode;
 
+  function goSurvey(next: number) {
+    if (next > surveyStep) {
+      const gaps = surveyGaps(hvacDraft);
+      if ((surveyStep === 0 && !hvacDraft.category) || (surveyStep >= 1 && gaps.length)) {
+        setFormTried(true);
+        setEntryError(gaps.length ? 'Please fill in ' + gaps.join(', ') + ' before the next step.' : 'Choose what is going on before the next step.');
+        window.setTimeout(() => document.querySelector('[data-testid="entry-error"]')?.scrollIntoView({ block: 'center' }), 0);
+        return;
+      }
+      setFormTried(false);
+      setEntryError('');
+    }
+    setSurveyStep(Math.max(0, Math.min(2, next)));
+  }
+
   function onStart() {
-    const intake: Intake = { problem: problem.trim(), duration, extras };
-    const missing = missingIntake(activeMode, intake);
+    const hvac = activeMode === 'hvac';
+    if (hvac && surveyStep < 2) {
+      goSurvey(surveyStep + 1);
+      return;
+    }
+    const intake: Intake = hvac ? surveyToIntake(hvacDraft) : { problem: problem.trim(), duration, extras };
+    const missing = hvac ? [...surveyGaps(hvacDraft), ...contactGaps(hvacDraft.contact)] : missingIntake(activeMode, intake);
     const decision = recordingDecision(recordingChoice, Date.now());
-    if (missing.length || !decision) {
+      if (missing.length || !decision) {
       setFormTried(true);
+      if (hvac && surveyGaps(hvacDraft).length) setSurveyStep(hvacDraft.category ? 1 : 0);
       setEntryError(
         !decision
           ? 'Please choose Yes or No for recording before starting.'
@@ -158,8 +195,9 @@ export function CallPage() {
       engine: 'openai',
       apiKey: resolved.key,
       businessName,
-      customerName,
-      customerPhone,
+      customerName: hvac ? hvacDraft.contact.name.trim() : customerName,
+      customerPhone: hvac ? hvacDraft.contact.phone.trim() : customerPhone,
+      address: hvac ? hvacDraft.contact.address.trim() : undefined,
       audioEl,
       mixer,
       intake,
@@ -208,6 +246,11 @@ export function CallPage() {
           </button>
         )}
         <p className="sr-only" aria-live="polite">{session.assistantCaption}</p>
+        {session.coach && (
+          <p className="call-coach" data-testid="call-coach">
+            {session.coach}
+          </p>
+        )}
         <ol className="shot-check" data-testid="required-shots">
           {requiredShots(activeMode).map((shot) => {
             const done = !session.missingShots.includes(shot.label);
@@ -299,7 +342,16 @@ export function CallPage() {
             {session.photoNote}
           </p>
         )}
-        {session.phase === 'ending' && <div className="ending-mask">Saving the brief…</div>}
+        {session.phase === 'ending' && (
+          <div className="ending-mask" role="status" aria-live="polite" data-testid="save-status">
+            <div className="save-progress">
+              <p>{session.saveStatus || 'Saving…'}</p>
+              <div className="bar" aria-hidden="true">
+                <i className={session.saveFraction < 0.45 ? 'indeterminate' : ''} style={{ width: `${Math.round(Math.max(session.saveFraction, 0.08) * 100)}%` }} />
+              </div>
+            </div>
+          </div>
+        )}
       </section>
     );
   }
@@ -311,7 +363,9 @@ export function CallPage() {
         <main className="page">
           <section className="done-card">
             <p className="kicker">Visual job brief</p>
-            <h1 className="serif">{session.saveError ? 'The brief did not save' : 'Sent to the desk'}</h1>
+            <h1 className="serif" data-testid="save-result">
+              {session.brief && session.saveError ? 'Answers saved' : session.saveError ? 'The brief did not save' : 'Saved to the desk'}
+            </h1>
             {brief && (
               <p className={`badge badge-${brief.urgency}`} data-testid="done-urgency">
                 {URGENCY_LABEL[brief.urgency]}
@@ -324,8 +378,8 @@ export function CallPage() {
             {session.safety && <p className="note">{session.safety}</p>}
             <div className="row">
               {session.saveError && (
-                <button type="button" className="btn btn-primary" onClick={session.retrySave}>
-                  Try saving again
+                <button type="button" className="btn btn-primary" data-testid="retry-save" onClick={session.retrySave}>
+                  {session.brief ? 'Try the video again' : 'Try saving again'}
                 </button>
               )}
               <button type="button" className="btn btn-primary" onClick={session.reset}>
@@ -351,92 +405,116 @@ export function CallPage() {
         )
       }
     >
-      <main className={embed ? 'page embed' : 'page'} style={accent ? ({ ['--accent']: accent, ['--gold']: accent, ['--pine']: accent, ['--pine-2']: accent } as CSSProperties) : undefined}>
+      <main className={embed ? 'page embed' : 'page'}>
         <section className="entry-card">
-          <Link className="back" to="/">All modes</Link>
           {logoUrl ? <img className="tenant-logo" alt="" src={logoUrl} /> : null}
           <p className="entry-business" data-testid="business-name">{businessName}</p>
           <h1 className="serif trade-headline" data-testid="trade-headline">{businessModelLabel(activeMode)}</h1>
           <p className="trade-helper" data-testid="trade-helper">{preCallHelper(activeMode)}</p>
-          <p className="lede">A live visual call for dispatch. The camera stays in the browser.</p>
-          <ol className="checklist">
-            {info.shots.map((shot) => (
-              <li key={shot}>{shot}</li>
-            ))}
-          </ol>
+          <p className="lede">
+            {activeMode === 'hvac'
+              ? 'Answer a few questions about the house. The video call then asks only about that problem.'
+              : 'A live visual call for dispatch. The camera stays in the browser.'}
+          </p>
+          {activeMode !== 'hvac' && (
+            <ol className="checklist">
+              {info.shots.map((shot) => (
+                <li key={shot}>{shot}</li>
+              ))}
+            </ol>
+          )}
           <form
             onSubmit={(event) => {
               event.preventDefault();
               onStart();
             }}
           >
-            <label className="field">
-              <span>Your name <em>optional</em></span>
-              <input data-testid="customer-name" value={customerName} autoComplete="name" onChange={(event) => setCustomerName(event.target.value)} />
-            </label>
-            <label className="field">
-              <span>Phone <em>optional</em></span>
-              <input data-testid="customer-phone" value={customerPhone} inputMode="tel" autoComplete="tel" onChange={(event) => setCustomerPhone(event.target.value)} />
-            </label>
-            <div className="intake" data-testid="intake-form">
-              <p className="intake-title">Quick questions before the call</p>
-              <label className={`field${formTried && !problem.trim() ? ' invalid' : ''}`}>
-                <span>{INTAKE[activeMode].problemLabel}</span>
-                <textarea
-                  data-testid="intake-problem"
-                  rows={2}
-                  maxLength={500}
-                  value={problem}
-                  placeholder={INTAKE[activeMode].problemPlaceholder}
-                  onChange={(event) => setProblem(event.target.value)}
-                />
-              </label>
-              <div className={`field${formTried && !duration ? ' invalid' : ''}`}>
-                <span>How long has it been like this?</span>
-                <div className="chips" role="group" aria-label="How long" data-testid="intake-duration">
-                  {INTAKE[activeMode].durationOptions.map((option) => (
-                    <button key={option} type="button" className="chip" aria-pressed={duration === option} onClick={() => setDuration(option)}>
-                      {option}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {INTAKE[activeMode].fields.map((field) =>
-                field.kind === 'choice' ? (
-                  <div key={field.id} className={`field${formTried && field.required && !extras[field.id] ? ' invalid' : ''}`}>
-                    <span>
-                      {field.label} {!field.required && <em>optional</em>}
-                    </span>
-                    <div className="chips" role="group" aria-label={field.label} data-testid={`intake-${field.id}`}>
-                      {field.options?.map((option) => (
-                        <button
-                          key={option}
-                          type="button"
-                          className="chip"
-                          aria-pressed={extras[field.id] === option}
-                          onClick={() => setExtras((prev) => ({ ...prev, [field.id]: option }))}
-                        >
+            {activeMode === 'hvac' ? (
+              <HvacSurvey draft={hvacDraft} step={surveyStep} tried={formTried} onChange={setHvacDraft} onStep={goSurvey} />
+            ) : (
+              <>
+                <label className="field">
+                  <span>Your name <em>optional</em></span>
+                  <input data-testid="customer-name" value={customerName} autoComplete="name" onChange={(event) => setCustomerName(event.target.value)} />
+                </label>
+                <label className="field">
+                  <span>Phone <em>optional</em></span>
+                  <input data-testid="customer-phone" value={customerPhone} inputMode="tel" autoComplete="tel" onChange={(event) => setCustomerPhone(event.target.value)} />
+                </label>
+                <div className="intake" data-testid="intake-form">
+                  <p className="intake-title">Quick questions before the call</p>
+                  <label className={`field${formTried && !problem.trim() ? ' invalid' : ''}`}>
+                    <span>{INTAKE[activeMode].problemLabel}</span>
+                    <textarea
+                      data-testid="intake-problem"
+                      rows={2}
+                      maxLength={500}
+                      value={problem}
+                      placeholder={INTAKE[activeMode].problemPlaceholder}
+                      onChange={(event) => setProblem(event.target.value)}
+                    />
+                  </label>
+                  <div className={`field${formTried && !duration ? ' invalid' : ''}`}>
+                    <span>How long has it been like this?</span>
+                    <div className="chips" role="group" aria-label="How long" data-testid="intake-duration">
+                      {INTAKE[activeMode].durationOptions.map((option) => (
+                        <button key={option} type="button" className="chip" aria-pressed={duration === option} onClick={() => setDuration(option)}>
                           {option}
                         </button>
                       ))}
                     </div>
                   </div>
-                ) : (
-                  <label key={field.id} className={`field${formTried && field.required && !extras[field.id]?.trim() ? ' invalid' : ''}`}>
-                    <span>
-                      {field.label} {!field.required && <em>optional</em>}
-                    </span>
-                    <input
-                      data-testid={`intake-${field.id}`}
-                      maxLength={120}
-                      value={extras[field.id] || ''}
-                      placeholder={field.placeholder}
-                      onChange={(event) => setExtras((prev) => ({ ...prev, [field.id]: event.target.value }))}
-                    />
-                  </label>
-                ),
-              )}
-            </div>
+                  {INTAKE[activeMode].fields.map((field) =>
+                    field.kind === 'choice' ? (
+                      <div key={field.id} className={`field${formTried && field.required && !extras[field.id] ? ' invalid' : ''}`}>
+                        <span>
+                          {field.label} {!field.required && <em>optional</em>}
+                        </span>
+                        <div className="chips" role="group" aria-label={field.label} data-testid={`intake-${field.id}`}>
+                          {field.options?.map((option) => (
+                            <button
+                              key={option}
+                              type="button"
+                              className="chip"
+                              aria-pressed={extras[field.id] === option}
+                              onClick={() => setExtras((prev) => ({ ...prev, [field.id]: option }))}
+                            >
+                              {option}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <label key={field.id} className={`field${formTried && field.required && !extras[field.id]?.trim() ? ' invalid' : ''}`}>
+                        <span>
+                          {field.label} {!field.required && <em>optional</em>}
+                        </span>
+                        <input
+                          data-testid={`intake-${field.id}`}
+                          maxLength={field.max ?? 120}
+                          value={extras[field.id] || ''}
+                          placeholder={field.placeholder}
+                          onChange={(event) => setExtras((prev) => ({ ...prev, [field.id]: event.target.value }))}
+                        />
+                      </label>
+                    ),
+                  )}
+                </div>
+              </>
+            )}
+            {activeMode === 'hvac' && surveyStep === 2 && hvacCallPlan(surveyToIntake(hvacDraft)) && (
+              <div className="call-preview" data-testid="call-plan">
+                <p className="intake-title">On the call</p>
+                <p>{hvacCallPlan(surveyToIntake(hvacDraft))?.banner}</p>
+                <ol className="checklist">
+                  {hvacCallPlan(surveyToIntake(hvacDraft))?.shots.map((shot) => (
+                    <li key={shot.label}>{shot.label}</li>
+                  ))}
+                </ol>
+              </div>
+            )}
+            {(activeMode !== 'hvac' || surveyStep === 2) && (
+            <>
             <div
               className={`consent-banner${formTried && !recordingChoice ? ' invalid' : ''}`}
               data-testid="consent-banner"
@@ -491,11 +569,6 @@ export function CallPage() {
             {activeMode === 'hvac' && <p className="safety-banner" data-testid="electrical-safety">{ELECTRICAL_BANNER}</p>}
             {disclaimer && <p className="note" data-testid="disclaimer">{disclaimer}</p>}
             <p className="fine">Live voice assistant (calm male voice). The server key stays off the page.</p>
-            {(entryError || session.error) && (
-              <p className="error-banner" data-testid="entry-error">
-                {entryError || session.error}
-              </p>
-            )}
             <button
               type="submit"
               className={`btn btn-primary big${recordingChoice ? '' : ' awaiting-choice'}`}
@@ -505,6 +578,13 @@ export function CallPage() {
             >
               {session.phase === 'starting' ? 'Opening camera…' : 'Start live visual call'}
             </button>
+            </>
+            )}
+            {(entryError || session.error) && (
+              <p className="error-banner" data-testid="entry-error">
+                {entryError || session.error}
+              </p>
+            )}
           </form>
           <p className="note">{info.safety}</p>
         </section>

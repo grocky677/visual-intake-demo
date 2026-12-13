@@ -115,7 +115,7 @@ export async function applyTenantSchema(db: Sql): Promise<void> {
       name TEXT NOT NULL,
       trade_template TEXT NOT NULL,
       status TEXT NOT NULL CHECK (status IN ('draft', 'active', 'paused')),
-      accent_color TEXT NOT NULL DEFAULT '#c9ad72',
+      accent_color TEXT NOT NULL DEFAULT '#c8c8c4',
       logo_url TEXT NOT NULL DEFAULT '',
       phone TEXT NOT NULL DEFAULT '',
       email TEXT NOT NULL DEFAULT '',
@@ -235,7 +235,7 @@ export async function applyTenantSchema(db: Sql): Promise<void> {
       consent_text, consent_version, disclaimer_text, allowed_origins, daily_cap_cents, max_calls_per_day,
       max_minutes_per_call, retention_days, widget_config, webhook_url, webhook_secret, api_key_hash,
       last_widget_ping_at, last_widget_origin, checklist_json, created_at, updated_at
-    ) VALUES (?, ?, ?, 'hvac', 'active', '#c9ad72', '', '', '', 'America/New_York', ?, 1, ?, '[]', 500, 50, 15, 60, ?, '', '', '', NULL, '', ?, ?, ?)
+    ) VALUES (?, ?, ?, 'hvac', 'active', '#c8c8c4', '', '', '', 'America/New_York', ?, 1, ?, '[]', 500, 50, 15, 60, ?, '', '', '', NULL, '', ?, ?, ?)
     ON CONFLICT(slug) DO NOTHING`,
     [DEMO, DEMO_SLUG, 'Northline Service Co.', consent, MODES.hvac.safety, widget, checklist, now, now],
   );
@@ -245,7 +245,7 @@ export async function applyTenantSchema(db: Sql): Promise<void> {
       consent_text, consent_version, disclaimer_text, allowed_origins, daily_cap_cents, max_calls_per_day,
       max_minutes_per_call, retention_days, widget_config, webhook_url, webhook_secret, api_key_hash,
       last_widget_ping_at, last_widget_origin, checklist_json, created_at, updated_at
-    ) VALUES (?, ?, ?, 'auto-body', 'active', '#c9ad72', '', '', '', 'America/New_York', ?, 1, ?, '[]', 500, 50, 15, 60, ?, '', '', '', NULL, '', ?, ?, ?)
+    ) VALUES (?, ?, ?, 'auto-body', 'active', '#c8c8c4', '', '', '', 'America/New_York', ?, 1, ?, '[]', 500, 50, 15, 60, ?, '', '', '', NULL, '', ?, ?, ?)
     ON CONFLICT(slug) DO NOTHING`,
     [AUTO_DEMO_TENANT_ID, AUTO_DEMO_SLUG, 'Northline Auto Body', consent, MODES['auto-body'].safety, widget, checklist, now, now],
   );

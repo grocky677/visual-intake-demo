@@ -68,6 +68,7 @@ export type CreateBriefInput = {
   practice?: boolean;
   apiKey?: string;
   intake?: Intake;
+  address?: string;
   consentAt?: number | null;
   recordingOptOut?: boolean;
   consentChoice?: 'yes' | 'no';

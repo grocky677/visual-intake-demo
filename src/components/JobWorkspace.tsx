@@ -131,6 +131,26 @@ export function JobWorkspace({
               {job.customerPhone ? <a href={`tel:${job.customerPhone}`}>{job.customerPhone}</a> : <span>No phone</span>}
               <span>{formatWhen(job.createdAt)}</span>
             </p>
+            <dl className="fields contact-card" data-testid="customer-contact">
+              <div>
+                <dt>Phone</dt>
+                <dd>{job.customerPhone ? <a href={`tel:${job.customerPhone}`}>{job.customerPhone}</a> : 'Not given'}</dd>
+              </div>
+              <div>
+                <dt>Email</dt>
+                <dd>
+                  {job.fields['Pre-call: Email'] ? (
+                    <a data-testid="customer-email" href={`mailto:${job.fields['Pre-call: Email']}`}>{job.fields['Pre-call: Email']}</a>
+                  ) : (
+                    'Not given'
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>Access notes</dt>
+                <dd data-testid="access-notes">{job.fields['Pre-call: Access notes'] || 'None'}</dd>
+              </div>
+            </dl>
             <label className="field">
               <span>Address</span>
               <input value={address} onChange={(event) => setAddress(event.target.value)} />
@@ -175,7 +195,7 @@ export function JobWorkspace({
             </button>
             {Object.keys(job.fields).some((key) => key.startsWith(PRECALL_PREFIX)) && (
               <section className="precall" data-testid="precall">
-                <h3>Pre-call form</h3>
+                <h3>{job.mode === 'hvac' ? 'Homeowner survey' : 'Pre-call form'}</h3>
                 <dl className="fields">
                   {Object.entries(job.fields)
                     .filter(([key]) => key.startsWith(PRECALL_PREFIX))

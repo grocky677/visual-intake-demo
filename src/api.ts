@@ -100,7 +100,11 @@ export function addJobNote(id: string, text: string, actor: string): Promise<Vis
 }
 
 export function createBrief(input: CreateBriefInput): Promise<VisualBrief> {
-  return request<VisualBrief>('/api/briefs', { method: 'POST', body: JSON.stringify(input) });
+  return request<VisualBrief>('/api/briefs', {
+    method: 'POST',
+    body: JSON.stringify(input),
+    signal: AbortSignal.timeout(45_000),
+  });
 }
 
 export function updateBriefStatus(id: string, status: BriefStatus): Promise<VisualBrief> {
@@ -111,27 +115,41 @@ export function deleteBrief(id: string): Promise<void> {
   return request<void>(`/api/briefs/${id}`, { method: 'DELETE' });
 }
 
-const PART_BYTES = 1_500_000;
+const PART_BYTES = 1_048_576;
+const UPLOAD_CONCURRENCY = 3;
 
-/** Sends the walkthrough in small slices so a weak connection only has to resend one slice, not the whole video. */
-export async function uploadRecording(id: string, blob: Blob, intakeToken = '', slug = ''): Promise<void> {
+/** Sends the walkthrough in parallel slices so a weak connection only retries one slice, not the whole video. */
+export async function uploadRecording(
+  id: string,
+  blob: Blob,
+  intakeToken = '',
+  slug = '',
+  onProgress?: (done: number, total: number) => void,
+): Promise<void> {
+  const upload = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
   const total = Math.max(1, Math.ceil(blob.size / PART_BYTES));
   const mime = blob.type || 'video/webm';
-  for (let index = 0; index < total; index += 1) {
+  let cursor = 0;
+  let completed = 0;
+
+  async function sendPart(index: number): Promise<void> {
     const part = blob.slice(index * PART_BYTES, Math.min(blob.size, (index + 1) * PART_BYTES));
     let sent = false;
     let lastError = 'The walkthrough video did not upload.';
-    for (let attempt = 0; attempt < 5 && !sent; attempt += 1) {
-      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
+    for (let attempt = 0; attempt < 3 && !sent; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 30_000);
+      const timer = setTimeout(() => controller.abort(), 20_000);
       try {
-        const response = await fetch(`/api/briefs/${id}/recording/part?index=${index}&total=${total}&mime=${encodeURIComponent(mime)}${slug ? `&slug=${encodeURIComponent(slug)}` : ''}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/octet-stream', ...(intakeToken ? { 'X-Intake-Token': intakeToken } : {}) },
-          body: part,
-          signal: controller.signal,
-        });
+        const response = await fetch(
+          `/api/briefs/${id}/recording/part?index=${index}&total=${total}&upload=${upload}&mime=${encodeURIComponent(mime)}${slug ? `&slug=${encodeURIComponent(slug)}` : ''}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream', ...(intakeToken ? { 'X-Intake-Token': intakeToken } : {}) },
+            body: part,
+            signal: controller.signal,
+          },
+        );
         if (response.ok) {
           sent = true;
         } else {
@@ -141,17 +159,29 @@ export async function uploadRecording(id: string, blob: Blob, intakeToken = '', 
           } catch {
             /* keep the fallback */
           }
-          if (response.status >= 400 && response.status < 500) throw new Error(lastError);
+          if (response.status >= 400 && response.status < 500 && response.status !== 408) throw new Error(lastError);
         }
       } catch (error) {
-        lastError = error instanceof Error ? error.message : lastError;
-        if (/not valid|not found/i.test(lastError)) throw new Error(lastError);
+        lastError = error instanceof Error && error.name !== 'AbortError' ? error.message : lastError;
+        if (/not valid|not found|not authorized/i.test(lastError)) throw new Error(lastError);
       } finally {
         clearTimeout(timer);
       }
     }
     if (!sent) throw new Error(lastError);
+    completed += 1;
+    onProgress?.(completed, total);
   }
+
+  async function worker(): Promise<void> {
+    while (cursor < total) {
+      const index = cursor;
+      cursor += 1;
+      await sendPart(index);
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, total) }, () => worker()));
 }
 
 export function getPublicQuote(token: string): Promise<PublicQuote> {

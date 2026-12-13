@@ -179,4 +179,18 @@ test('a recording uploaded in slices is joined once every slice arrives, and a r
   assert.deepEqual(done, { mime: 'video/webm' });
   assert.equal(fs.readFileSync(findRecording('abc-1')!.file).length, webm.length);
   assert.equal(saveRecordingPart('../x', 0, 1, a, ''), null);
+  assert.equal(saveRecordingPart('abc-1', 0, 1, a, 'video/webm', '../evil'), null);
+  const ordered = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(120, 9)]);
+  const head = ordered.subarray(0, 50);
+  const tail = ordered.subarray(50);
+  assert.equal(saveRecordingPart('abc-3', 1, 2, tail, 'video/webm', 'order1'), 'partial');
+  const joined = saveRecordingPart('abc-3', 0, 2, head, 'video/webm', 'order1');
+  assert.deepEqual(joined, { mime: 'video/webm' });
+  assert.equal(fs.readFileSync(findRecording('abc-3')!.file).length, ordered.length);
+  const stranger = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(40, 2)]);
+  assert.equal(saveRecordingPart('abc-4', 0, 2, stranger, 'video/webm', 'other'), 'partial');
+  assert.equal(saveRecordingPart('abc-4', 1, 2, tail, 'video/webm', 'keep'), 'partial');
+  const kept = saveRecordingPart('abc-4', 0, 2, head, 'video/webm', 'keep');
+  assert.deepEqual(kept, { mime: 'video/webm' });
+  assert.equal(fs.readFileSync(findRecording('abc-4')!.file).length, ordered.length);
 });
