@@ -21,6 +21,10 @@ export function cleanPhone(input: string): string {
   return input.replace(/[^0-9+().\-\s]/g, '').trim().slice(0, 32);
 }
 
+export function cleanAddress(input: string): string {
+  return input.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+}
+
 export function clip(text: string, max: number): string {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (clean.length <= max) return clean;

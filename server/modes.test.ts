@@ -11,7 +11,7 @@ test('pre-call headline is the business model, and the camera prompt stays the s
   assert.equal(businessModelLabel('roofing'), 'Roofing');
   assert.equal(businessModelLabel('appliance-repair'), 'Appliance Repair');
 
-  assert.equal(preCallHelper('hvac'), 'Show us the system.');
+  assert.equal(preCallHelper('hvac'), 'A few questions about what is wrong, then a live video call.');
   assert.equal(preCallHelper('auto-body'), 'Show us the damage.');
   assert.equal(preCallHelper('plumbing'), 'Show us the leak.');
   assert.equal(preCallHelper('roofing'), 'Stay on the ground.');

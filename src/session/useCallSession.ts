@@ -7,7 +7,7 @@ import { createCallMixer, type CallMixer } from '../lib/callMix';
 import { createCallAudio, startRealtimeCall, type LiveStatus, type RealtimeCall } from '../lib/openaiRealtime';
 import { startWalkthrough, type RecorderHandle } from '../lib/recorder';
 import { CALL_AUDIO_CONSTRAINTS, measureLatency, shouldRollSession } from '../../shared/callMedia';
-import { missedShotLabels } from '../../shared/crm';
+import { hvacCallPlan, missedForCall } from '../../shared/hvacSurvey';
 import { assessFrame, frameCoach, type FrameHint } from '../../shared/frameQuality';
 import type { RelayServerMessage } from '../../shared/live';
 import type { Intake } from '../../shared/intake';
@@ -50,6 +50,7 @@ export type StartArgs = {
   mixer?: CallMixer;
   /** Answers from the pre-call form. */
   intake?: Intake | null;
+  address?: string;
   consentAt?: number | null;
   recordingOptOut?: boolean;
   consentChoice?: 'yes' | 'no';
@@ -156,6 +157,7 @@ export function useCallSession() {
   const keyRef = useRef('');
   const nameRef = useRef('');
   const phoneRef = useRef('');
+  const addressRef = useRef('');
   const businessRef = useRef('');
   const stepsRef = useRef<PracticeStep[]>([]);
   const stepIndexRef = useRef(0);
@@ -212,6 +214,9 @@ export function useCallSession() {
   const [soundBlocked, setSoundBlocked] = useState(false);
   const [liveStatus, setLiveStatus] = useState<LiveStatus | ''>('');
   const [saveError, setSaveError] = useState('');
+  const [saveStatus, setSaveStatus] = useState('');
+  const [saveFraction, setSaveFraction] = useState(0);
+  const [intake, setIntake] = useState<Intake | null>(null);
   const [brief, setBrief] = useState<VisualBrief | null>(null);
   const [flash, setFlash] = useState(false);
   const [photoNote, setPhotoNote] = useState('');
@@ -396,6 +401,9 @@ export function useCallSession() {
         mode: args.mode,
         apiKey: args.apiKey || undefined,
         businessName: args.businessName,
+        intake: args.intake ?? undefined,
+        customerName: args.customerName,
+        customerPhone: args.customerPhone,
       }));
     };
     socket.onmessage = (event) => {
@@ -612,6 +620,10 @@ export function useCallSession() {
     setLiveStatus('');
     savedBriefRef.current = null;
     intakeRef.current = args.intake ?? null;
+    setIntake(args.intake ?? null);
+    addressRef.current = args.address || args.intake?.extras.address || '';
+    setSaveStatus('');
+    setSaveFraction(0);
     consentAtRef.current = args.consentAt ?? null;
     optOutRef.current = Boolean(args.recordingOptOut);
     slugRef.current = args.tenantSlug || '';
@@ -635,7 +647,7 @@ export function useCallSession() {
     nameRef.current = args.customerName;
     phoneRef.current = args.customerPhone;
     businessRef.current = args.businessName;
-    stepsRef.current = practiceSteps(args.mode, args.businessName);
+    stepsRef.current = practiceSteps(args.mode, args.businessName, args.intake);
     stepIndexRef.current = 0;
     setStepIndex(0);
     snapshotsRef.current = [];
@@ -687,6 +699,8 @@ export function useCallSession() {
           businessName: args.businessName,
           apiKey: args.apiKey,
           intake: args.intake ?? null,
+          customerName: args.customerName,
+          customerPhone: args.customerPhone,
           stream,
           audio: args.audioEl ?? createCallAudio(),
           audioContext: getAudioContext(),
@@ -881,46 +895,57 @@ export function useCallSession() {
     goToStep(0);
   }
 
-  async function submitPending() {
+  function recordingSaveError(uploaded: boolean, expected: boolean): string {
+    if (!expected || uploaded) return '';
+    return 'Your answers are saved. The walkthrough video still needs to upload. Tap Try saving again when you have signal.';
+  }
+
+  async function submitPending(blobTask?: Promise<void>) {
     const payload = pendingRef.current;
     if (!payload) return;
     phaseRef.current = 'ending';
     setPhase('ending');
     try {
+      setSaveStatus('Saving your answers…');
+      setSaveFraction((current) => Math.max(current, 0.2));
       // A retry after a failed video upload must not create a second brief.
       const saved = savedBriefRef.current ?? (await createBrief(payload));
       savedBriefRef.current = saved;
+      setSaveFraction((current) => Math.max(current, 0.45));
+      if (blobTask) await blobTask;
       const recording = recordingBlobRef.current;
-      recordingBlobRef.current = null;
-      if (recording && recording.size > 0) {
-        let uploaded = false;
-        for (let attempt = 0; attempt < 4 && !uploaded; attempt += 1) {
-          try {
-            if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1500 * attempt));
-            await uploadRecording(saved.id, recording, saved.intakeToken || '', slugRef.current);
-            uploaded = true;
-          } catch (error) {
-            console.info('[visual-intake] recording upload attempt ' + (attempt + 1) + ' failed: ' + (error instanceof Error ? error.message : 'unknown'));
-          }
-        }
-        if (uploaded) {
+      const expectVideo = Boolean(recording && recording.size > 0 && !optOutRef.current);
+      let videoError = '';
+      if (expectVideo && recording) {
+        setSaveStatus('Uploading the walkthrough…');
+        try {
+          await uploadRecording(saved.id, recording, saved.intakeToken || '', slugRef.current, (done, total) => {
+            setSaveStatus(`Uploading the walkthrough… ${done} of ${total}`);
+            setSaveFraction(0.45 + (0.5 * done) / Math.max(total, 1));
+          });
+          recordingBlobRef.current = null;
           saved.hasRecording = true;
           saved.recordingUrl = `/api/briefs/${saved.id}/recording`;
-        } else {
-          recordingBlobRef.current = recording;
-          setSaveError('The brief saved, but the walkthrough video did not upload. Tap "Try saving again" when you have signal.');
+        } catch (error) {
+          console.info('[visual-intake] recording upload failed: ' + (error instanceof Error ? error.message : 'unknown'));
+          videoError = recordingSaveError(false, true);
         }
-      } else {
+      } else if (!optOutRef.current) {
         console.info('[visual-intake] no walkthrough video was recorded');
       }
       if (!mounted.current) return;
-      setBrief(saved);
-      setSaveError('');
+      setBrief({ ...saved });
+      setSaveError(videoError);
+      setSaveStatus(videoError ? 'Answers saved' : 'Saved');
+      setSaveFraction(1);
       phaseRef.current = 'done';
       setPhase('done');
     } catch (err) {
+      if (blobTask) await blobTask.catch(() => undefined);
       if (!mounted.current) return;
-      setSaveError(err instanceof Error ? err.message : 'Could not save the brief');
+      const aborted = err instanceof Error && (err.name === 'AbortError' || /aborted|timeout/i.test(err.message));
+      setSaveError(aborted ? 'Saving took too long. Tap Try saving again.' : err instanceof Error ? err.message : 'Could not save the brief');
+      setSaveStatus('Could not finish saving');
       phaseRef.current = 'done';
       setPhase('done');
     }
@@ -930,13 +955,16 @@ export function useCallSession() {
     if (phaseRef.current === 'ending' || phaseRef.current === 'done' || phaseRef.current === 'idle') return;
     phaseRef.current = 'ending';
     setPhase('ending');
+    setSaveError('');
+    setSaveStatus('Wrapping up the recording…');
+    setSaveFraction(0.08);
     const recorder = recorderRef.current;
     recorderRef.current = null;
-    recordingBlobRef.current = (await recorder?.stop()) ?? null;
     pendingRef.current = {
       mode: modeRef.current,
       customerName: nameRef.current,
       customerPhone: phoneRef.current,
+      address: addressRef.current,
       transcript: transcriptRef.current,
       snapshots: snapshotsRef.current.map((shot) => ({ label: shot.label, dataUrl: shot.dataUrl, capturedAt: shot.at, quality: shot.quality })),
       practice: engineRef.current === 'practice',
@@ -948,8 +976,17 @@ export function useCallSession() {
       tenantSlug: slugRef.current || undefined,
       latencyMs: latencyRef.current,
     };
-    teardownMedia();
-    void submitPending();
+    // The brief does not need the video bytes, so it starts while the recorder flushes its last chunk.
+    const blobTask = (async () => {
+      try {
+        const blob = (await recorder?.stop()) ?? null;
+        if (blob && blob.size > 0) recordingBlobRef.current = blob;
+      } catch {
+        /* the answers still save */
+      }
+      teardownMedia();
+    })();
+    void submitPending(blobTask);
   }
 
   async function toggleTorch() {
@@ -967,7 +1004,7 @@ export function useCallSession() {
   }
 
   function nudgeMissing() {
-    const missing = missedShotLabels(modeRef.current, snapshotsRef.current.map((shot) => shot.label));
+    const missing = missedForCall(modeRef.current, intakeRef.current, snapshotsRef.current.map((shot) => shot.label));
     if (!missing.length) return;
     openaiRef.current?.nudge('The caller is about to hang up and these required shots are still missing: ' + missing.join(', ') + '. Ask for one of them in a single calm sentence.');
   }
@@ -981,6 +1018,9 @@ export function useCallSession() {
     setBrief(null);
     setError('');
     setSaveError('');
+    setSaveStatus('');
+    setSaveFraction(0);
+    setIntake(null);
     setLiveWarning('');
     setElapsed(0);
     setSnapshots([]);
@@ -1032,7 +1072,10 @@ export function useCallSession() {
     frameHint,
     torchOn,
     degraded,
-    missingShots: missedShotLabels(callMode, snapshots.map((shot) => shot.label)),
+    missingShots: missedForCall(callMode, intake, snapshots.map((shot) => shot.label)),
+    coach: hvacCallPlan(intake)?.banner || '',
+    saveStatus,
+    saveFraction,
     safety: safetyBanner(callMode, spoken),
     start,
     flipCamera,

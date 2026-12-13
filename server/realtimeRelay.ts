@@ -29,7 +29,7 @@ export function attachRealtimeRelay(browser: WebSocket, options: Options): void 
   let ready = false;
   let closed = false;
   let attempt = 0;
-  let sessionArgs: { mode: Mode; businessName: string; resumeContext: string; intake: ReturnType<typeof cleanIntake> } | null = null;
+  let sessionArgs: { mode: Mode; businessName: string; resumeContext: string; intake: ReturnType<typeof cleanIntake>; customerName: string; customerPhone: string } | null = null;
   const pending: string[] = [];
   const key = options.apiKey();
   const shapes = [
@@ -72,6 +72,8 @@ export function attachRealtimeRelay(browser: WebSocket, options: Options): void 
         session: realtimeSession(sessionArgs.mode, sessionArgs.businessName, options.model(), {
           resumeContext: sessionArgs.resumeContext,
           intake: sessionArgs.intake,
+          customerName: sessionArgs.customerName,
+          customerPhone: sessionArgs.customerPhone,
           turnDetection: shape.turnDetection,
           transcription: shape.transcription,
         }, true),
@@ -94,6 +96,8 @@ export function attachRealtimeRelay(browser: WebSocket, options: Options): void 
       businessName: typeof message.businessName === 'string' ? message.businessName : options.businessName(),
       resumeContext: cleanResumeContext(message.resumeContext),
       intake: cleanIntake(message.mode, message.intake),
+      customerName: typeof message.customerName === 'string' ? message.customerName : '',
+      customerPhone: typeof message.customerPhone === 'string' ? message.customerPhone : '',
     };
     upstream = new WebSocket('wss://api.openai.com/v1/realtime?model=' + encodeURIComponent(options.model()), {
       headers: { Authorization: 'Bearer ' + key, 'OpenAI-Safety-Identifier': 'visual-intake' },

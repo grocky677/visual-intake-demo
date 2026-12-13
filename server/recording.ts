@@ -41,11 +41,19 @@ export function saveRecording(id: string, body: Buffer, mime: string): { mime: s
   return { mime: ext === 'mp4' ? 'video/mp4' : 'video/webm' };
 }
 
-/** Stores one slice of a chunked upload; when every slice has arrived they are joined into the recording. */
-export function saveRecordingPart(id: string, index: number, total: number, body: Buffer, mime: string): 'partial' | { mime: string } | null {
+function safeUpload(uploadId: string): string {
+  return /^[a-zA-Z0-9_-]{1,40}$/.test(uploadId) ? uploadId : 'default';
+}
+
+/**
+ * Stores one slice of a chunked upload. Slices may arrive in any order and a retried slice overwrites
+ * its own index. A separate upload id keeps a retry from mixing with an older attempt.
+ * When every slice for that upload has arrived they are joined into the recording.
+ */
+export function saveRecordingPart(id: string, index: number, total: number, body: Buffer, mime: string, uploadId = ''): 'partial' | { mime: string } | null {
   if (!safeId(id) || !Number.isInteger(index) || !Number.isInteger(total) || total < 1 || total > 400 || index < 0 || index >= total || body.length < 1) return null;
-  const dir = path.join(recordingsDir(), 'parts', id);
-  if (index === 0) fs.rmSync(dir, { recursive: true, force: true });
+  if (uploadId && !/^[a-zA-Z0-9_-]{1,40}$/.test(uploadId)) return null;
+  const dir = path.join(recordingsDir(), 'parts', id, safeUpload(uploadId));
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, String(index).padStart(4, '0') + '.part'), body);
   const have = fs.readdirSync(dir).filter((name) => name.endsWith('.part')).length;
@@ -57,8 +65,19 @@ export function saveRecordingPart(id: string, index: number, total: number, body
     parts.push(fs.readFileSync(file));
   }
   const saved = saveRecording(id, Buffer.concat(parts), mime);
-  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(path.join(recordingsDir(), 'parts', id), { recursive: true, force: true });
   return saved;
+}
+
+export function readRecordingBytes(id: string): { mime: string; bytes: Buffer } | null {
+  const found = findRecording(id);
+  if (!found) return null;
+  const raw = fs.readFileSync(found.file);
+  try {
+    return { mime: found.mime, bytes: isSealed(raw) ? openSealed(raw) : raw };
+  } catch {
+    return null;
+  }
 }
 
 export function removeRecording(id: string): void {

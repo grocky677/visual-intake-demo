@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { cleanPersonName, cleanPhone } from '../shared/clean';
-import { captureQualityScore, isStage } from '../shared/crm';
-import { cleanIntake, intakeFields, intakeSummaryText } from '../shared/intake';
-import { isMode, isStatus, isUrgency, type TranscriptLine } from '../shared/types';
+import { cleanAddress, cleanPersonName, cleanPhone } from '../shared/clean';
+import { isStage } from '../shared/crm';
+import { shotsForCall } from '../shared/hvacSurvey';
+import { cleanIntake, intakeFields, intakeSummaryText, type Intake } from '../shared/intake';
+import { isMode, isStatus, isUrgency, type Mode, type TranscriptLine } from '../shared/types';
 import { databaseStatus } from './db';
 import { integrationStatus, livekitToken, pullPricebook, pushEstimate, serviceM8WebhookSecret, serviceTitanWebhookSecret, verifyHmac } from './integrations';
 import { addNote, bookPublic, crmSummary, decideApproval, editEstimate, ensureQuote, freshActivity, publicQuote, sendCustomerQuote, updateCrm } from './jobs';
@@ -13,8 +14,8 @@ import { trackRequest } from './lifecycle';
 import { rateLimitTenant } from './limit';
 import { isPublicApi, tenantOf } from './access';
 import { logError } from './log';
-import { mediaDriver, readObject } from './media';
-import { findRecording, saveRecording, saveRecordingPart, sendBytes, sendRecording } from './recording';
+import { mediaDriver, readObject, storeObject } from './media';
+import { findRecording, readRecordingBytes, saveRecording, saveRecordingPart, sendBytes, sendRecording } from './recording';
 import { redact } from './redact';
 import {
   TURN_DETECTION_LADDER,
@@ -150,6 +151,14 @@ function jpegFromDataUrl(dataUrl: unknown): string | null {
   return base64;
 }
 
+function qualityFor(mode: Mode, intake: Intake | null, labels: string[]): number {
+  const shots = shotsForCall(mode, intake);
+  if (!shots.length) return 0;
+  const blob = labels.join(' | ');
+  const hit = shots.filter((shot) => shot.pattern.test(blob)).length;
+  return Math.round((hit / shots.length) * 100);
+}
+
 function parseTranscript(value: unknown): TranscriptLine[] {
   if (!Array.isArray(value)) return [];
   const lines: TranscriptLine[] = [];
@@ -257,6 +266,8 @@ app.post('/api/realtime/session', async (req, res) => {
           buildRealtimeClientSecret(req.body.mode, businessName, voice, model, {
             resumeContext,
             intake,
+            customerName: typeof req.body?.customerName === 'string' ? cleanPersonName(req.body.customerName) : '',
+            customerPhone: typeof req.body?.customerPhone === 'string' ? cleanPhone(req.body.customerPhone) : '',
             turnDetection: attempt.turnDetection,
             transcription: attempt.transcription,
           }),
@@ -341,7 +352,8 @@ app.post('/api/briefs/:id/recording/part', express.raw({ type: () => true, limit
   }
   const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
   const mime = typeof req.query.mime === 'string' ? req.query.mime : 'video/webm';
-  const saved = saveRecordingPart(req.params.id, Number(req.query.index), Number(req.query.total), body, mime);
+  const upload = typeof req.query.upload === 'string' ? req.query.upload : '';
+  const saved = saveRecordingPart(req.params.id, Number(req.query.index), Number(req.query.total), body, mime, upload);
   if (!saved) {
     res.status(400).json({ error: 'That part of the recording was not valid.' });
     return;
@@ -349,6 +361,13 @@ app.post('/api/briefs/:id/recording/part', express.raw({ type: () => true, limit
   if (saved === 'partial') {
     res.status(202).json({ ok: true, complete: false });
     return;
+  }
+  const recorded = readRecordingBytes(req.params.id);
+  if (recorded) {
+    const ext = recorded.mime.includes('mp4') ? 'mp4' : 'webm';
+    void storeObject(`t/${tenant.id}/recordings/${req.params.id}.${ext}`, recorded.mime, recorded.bytes).catch((error: unknown) => {
+      console.error(error instanceof Error ? error.message : 'recording archive failed');
+    });
   }
   res.status(201).json({ ok: true, complete: true, mime: saved.mime, url: `/api/briefs/${req.params.id}/recording` });
 });
@@ -441,7 +460,7 @@ app.post('/api/briefs', async (req, res) => {
       mode: req.body.mode,
       customerName,
       // The pre-call form counts as the customer's own words when structuring the brief.
-      transcript: intake && intakeText ? [{ role: 'user', text: intake.problem.replace(/[.\s]+$/, '') + ' (' + intake.duration.toLowerCase() + ').', at: Date.now() }, ...transcript] : transcript,
+      transcript: intake && intakeText ? [{ role: 'user', text: intakeText, at: Date.now() }, ...transcript] : transcript,
       snapshotLabels: snapshots.map((shot) => shot.label),
       images: snapshots,
       practice: Boolean(req.body.practice),
@@ -464,7 +483,7 @@ app.post('/api/briefs', async (req, res) => {
       structuredBy: structured.structuredBy,
       snapshots,
       stage: 'new_call',
-      address: '',
+      address: cleanAddress(typeof req.body.address === 'string' ? req.body.address : intake?.extras.address || ''),
       assignedTech: '',
       scheduledAt: null,
       internalNotes: '',
@@ -473,7 +492,7 @@ app.post('/api/briefs', async (req, res) => {
       safetyAlerts: [],
       consentAt: decision.consentAt,
       recordingOptOut: decision.recordingOptOut,
-      qualityScore: typeof req.body.qualityScore === 'number' ? req.body.qualityScore : captureQualityScore(req.body.mode, snapshots.map((shot) => shot.label)),
+      qualityScore: typeof req.body.qualityScore === 'number' ? req.body.qualityScore : qualityFor(req.body.mode, intake, snapshots.map((shot) => shot.label)),
       latencyMs: typeof req.body.latencyMs === 'number' && Number.isFinite(req.body.latencyMs) ? Math.round(req.body.latencyMs) : null,
     }, tenant.id);
     await recordSpendNanos(0, new Date(), tenant.id, 1, 0);
