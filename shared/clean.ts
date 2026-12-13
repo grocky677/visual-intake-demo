@@ -21,6 +21,13 @@ export function cleanPhone(input: string): string {
   return input.replace(/[^0-9+().\-\s]/g, '').trim().slice(0, 32);
 }
 
+/** Optional customer email. Empty when the value is missing or not an address. */
+export function cleanEmail(input: string): string {
+  const value = input.trim().toLowerCase().slice(0, 160);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return '';
+  return value;
+}
+
 export function clip(text: string, max: number): string {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (clean.length <= max) return clean;

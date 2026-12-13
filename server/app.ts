@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { cleanPersonName, cleanPhone } from '../shared/clean';
+import { cleanEmail, cleanPersonName, cleanPhone } from '../shared/clean';
 import { captureQualityScore, isStage } from '../shared/crm';
 import { cleanIntake, intakeFields, intakeSummaryText } from '../shared/intake';
 import { isMode, isStatus, isUrgency, type TranscriptLine } from '../shared/types';
@@ -29,6 +29,7 @@ import { stripPromptLeak } from '../shared/promptLeak';
 import { ingestEstimateMedia, publishBriefEstimate, settleOverview } from './dashboardEstimates';
 import { applyPublicCors, modeFitsOrigin, ownerIdForPost } from './cors';
 import { applyDashboardCors, dashboardCorsMiddleware, mountDashboardApi, requestedOwnerId } from './dashboardEstimates';
+import { mountOwnerAiAgent } from './ownerAiAgent';
 import { runtimeBusinessName } from './siteConfig';
 import { resolveAuth } from './auth';
 import { demoSlugForMode } from '../shared/tenant';
@@ -470,6 +471,9 @@ app.post('/api/briefs', async (req, res) => {
       timestampSec: Math.max(0, Math.round((shot.capturedAt - earliest) / 1000)),
     }))).slice(0, 12);
     const customerName = typeof req.body.customerName === 'string' ? cleanPersonName(req.body.customerName) : '';
+    const customerEmail = cleanEmail(
+      typeof req.body.customerEmail === 'string' ? req.body.customerEmail : typeof req.body.email === 'string' ? req.body.email : '',
+    );
     const intake = cleanIntake(req.body.mode, req.body.intake);
     const intakeText = intakeSummaryText(req.body.mode, intake);
     const spoken = intake && intakeText
@@ -493,7 +497,11 @@ app.post('/api/briefs', async (req, res) => {
       status: 'new',
       headline: structured.headline,
       summary: structured.summary,
-      fields: { ...structured.fields, ...intakeFields(req.body.mode, intake) },
+      fields: {
+        ...structured.fields,
+        ...intakeFields(req.body.mode, intake),
+        ...(customerEmail ? { email: customerEmail } : {}),
+      },
       prepNotes: structured.prepNotes,
       transcript,
       source: req.body.practice ? 'practice' : 'live',
@@ -515,7 +523,7 @@ app.post('/api/briefs', async (req, res) => {
     await recordSpendNanos(0, new Date(), tenant.id, 1, 0);
     await noteTestCall(tenant.id);
     void emitTenantEvent(tenant.id, 'call.completed', { briefId: brief.id, mode: brief.mode });
-    const estimate = publishBriefEstimate(brief, ownerId, { allowUnquoted: true });
+    const estimate = publishBriefEstimate({ ...brief, customerEmail }, ownerId, { allowUnquoted: true });
     if (estimate) {
       ingestEstimateMedia(estimate.id, {
         photos: preparedShots.map((shot) => ({
@@ -530,7 +538,7 @@ app.post('/api/briefs', async (req, res) => {
       if (estimate) await settleOverview(estimate.id, true);
       const quoted = await ensureQuote(brief.id, false, tenant.id, ownerId);
       console.log(`brief created ${brief.id} ${brief.mode} ${brief.urgency} ${brief.source}`);
-      res.status(201).json({ ...(quoted ?? brief), intakeToken: brief.intakeToken, estimateId: estimate?.id || '' });
+      res.status(201).json({ ...(quoted ?? brief), customerEmail, intakeToken: brief.intakeToken, estimateId: estimate?.id || '' });
       return;
     }
     if (estimate) void settleOverview(estimate.id, false);
@@ -538,7 +546,7 @@ app.post('/api/briefs', async (req, res) => {
       console.error(redact(error instanceof Error ? error.message : 'quote after save failed', secret));
     });
     console.log(`brief created ${brief.id} ${brief.mode} ${brief.urgency} ${brief.source}`);
-    res.status(201).json({ ...brief, intakeToken: brief.intakeToken, estimateId: estimate?.id || '' });
+    res.status(201).json({ ...brief, customerEmail, intakeToken: brief.intakeToken, estimateId: estimate?.id || '' });
   } catch (error) {
     console.error(redact(error instanceof Error ? error.message : 'brief create failed', secret));
     res.status(500).json({ error: 'Could not save the visual brief.' });
@@ -720,6 +728,7 @@ app.post('/api/integrations/servicem8/webhook', (req, res) => {
 
 mountTenantApi(app);
 mountDashboardApi(app);
+mountOwnerAiAgent(app);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Not found' });

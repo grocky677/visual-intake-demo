@@ -62,6 +62,7 @@ export function CallPage() {
   const realtimeModel = 'gpt-realtime-2.1';
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
   const [configLoaded, setConfigLoaded] = useState(false);
   const [problem, setProblem] = useState('');
   const [duration, setDuration] = useState('');
@@ -182,6 +183,7 @@ export function CallPage() {
       businessName,
       customerName,
       customerPhone,
+      customerEmail,
       audioEl,
       mixer,
       intake,
@@ -399,8 +401,20 @@ export function CallPage() {
               <input data-testid="customer-name" value={customerName} autoComplete="name" onChange={(event) => setCustomerName(event.target.value)} />
             </label>
             <label className="field">
-              <span>Phone <em>optional</em></span>
+              <span>Phone number <em>optional</em></span>
               <input data-testid="customer-phone" value={customerPhone} inputMode="tel" autoComplete="tel" onChange={(event) => setCustomerPhone(event.target.value)} />
+            </label>
+            <label className="field">
+              <span>Email (Gmail) <em>optional</em></span>
+              <input
+                data-testid="customer-email"
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                placeholder="name@gmail.com"
+                value={customerEmail}
+                onChange={(event) => setCustomerEmail(event.target.value)}
+              />
             </label>
             <div className="intake" data-testid="intake-form">
               <p className="intake-title">Quick questions before the call</p>

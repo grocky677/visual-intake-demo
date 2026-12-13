@@ -45,6 +45,7 @@ export type StartArgs = {
   businessName: string;
   customerName: string;
   customerPhone: string;
+  customerEmail: string;
   /** Audio element created and unlocked synchronously inside the Start tap. */
   audioEl?: HTMLAudioElement;
   /** Mixer created inside the Start tap so the recording hears both sides. */
@@ -158,6 +159,7 @@ export function useCallSession() {
   const keyRef = useRef('');
   const nameRef = useRef('');
   const phoneRef = useRef('');
+  const emailRef = useRef('');
   const businessRef = useRef('');
   const stepsRef = useRef<PracticeStep[]>([]);
   const stepIndexRef = useRef(0);
@@ -635,6 +637,7 @@ export function useCallSession() {
     keyRef.current = args.apiKey;
     nameRef.current = args.customerName;
     phoneRef.current = args.customerPhone;
+    emailRef.current = args.customerEmail;
     businessRef.current = args.businessName;
     stepsRef.current = practiceSteps(args.mode, args.businessName);
     stepIndexRef.current = 0;
@@ -960,6 +963,7 @@ export function useCallSession() {
       mode: modeRef.current,
       customerName: nameRef.current,
       customerPhone: phoneRef.current,
+      customerEmail: emailRef.current,
       transcript: transcriptRef.current,
       snapshots: snapshotsRef.current.map((shot) => ({ label: shot.label, dataUrl: shot.dataUrl, capturedAt: shot.at, quality: shot.quality })),
       practice: engineRef.current === 'practice',
