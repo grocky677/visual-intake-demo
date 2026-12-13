@@ -8,8 +8,9 @@ function isIOS(): boolean {
 
 /** Mime types to try, in order. '' means "let the browser choose", which iOS Safari often prefers. */
 export function recorderMimeCandidates(ios: boolean): string[] {
-  const mp4 = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4'];
-  const webm = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  const mp4 = ['video/mp4'];
+  const webm = ['video/webm;codecs=vp8,opus', 'video/webm'];
+  // Desktop and Android record a compact vp8/opus file. iOS Safari still needs mp4.
   const list = ios ? [...mp4, ...webm] : [...webm, ...mp4];
   if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return [''];
   return [...list.filter((type) => MediaRecorder.isTypeSupported(type)), ''];
@@ -42,9 +43,12 @@ export function startWalkthrough(video: HTMLVideoElement, stream: MediaStream, m
     if (canvasStream) return canvasStream.getVideoTracks()[0] ?? null;
     try {
       const canvas = document.createElement('canvas');
-      const sourceWidth = video.videoWidth || 720;
-      const sourceHeight = video.videoHeight || 960;
-      const scale = Math.min(1, 720 / sourceWidth);
+      const sourceWidth = video.videoWidth || 480;
+      const sourceHeight = video.videoHeight || 854;
+      const portrait = sourceHeight >= sourceWidth;
+      const maxWidth = portrait ? 480 : 854;
+      const maxHeight = portrait ? 854 : 480;
+      const scale = Math.min(1, maxWidth / sourceWidth, maxHeight / sourceHeight);
       canvas.width = Math.max(2, Math.round((sourceWidth * scale) / 2) * 2);
       canvas.height = Math.max(2, Math.round((sourceHeight * scale) / 2) * 2);
       const context = canvas.getContext('2d');
@@ -88,8 +92,8 @@ export function startWalkthrough(video: HTMLVideoElement, stream: MediaStream, m
       for (const mime of recorderMimeCandidates(isIOS())) {
         try {
           const options: MediaRecorderOptions = mime
-            ? { mimeType: mime, videoBitsPerSecond: 900_000, audioBitsPerSecond: 64_000 }
-            : { videoBitsPerSecond: 900_000, audioBitsPerSecond: 64_000 };
+            ? { mimeType: mime, videoBitsPerSecond: 600_000, audioBitsPerSecond: 64_000 }
+            : { videoBitsPerSecond: 600_000, audioBitsPerSecond: 64_000 };
           const next = new MediaRecorder(recorded, options);
           next.ondataavailable = (event) => {
             if (event.data && event.data.size > 0 && next === recorder) chunks.push(event.data);

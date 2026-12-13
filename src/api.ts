@@ -104,6 +104,31 @@ export function createBrief(input: CreateBriefInput): Promise<VisualBrief> {
   return request<VisualBrief>('/api/briefs', { method: 'POST', body: JSON.stringify(input) });
 }
 
+/** Uploads the mixed call video onto the owner estimate. One request, no quoting wait. */
+export async function uploadEstimateMedia(estimateId: string, blob: Blob, meta: { durationSec: number; hasAudio: boolean }): Promise<void> {
+  const mime = blob.type || 'video/webm';
+  const params = new URLSearchParams({
+    durationSec: String(Math.max(0, Math.round(meta.durationSec))),
+    hasAudio: meta.hasAudio ? '1' : '0',
+  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
+  try {
+    const response = await fetch(apiUrl(`/api/dashboard/estimates/${encodeURIComponent(estimateId)}/media?${params}`), {
+      method: 'POST',
+      headers: { 'Content-Type': mime },
+      body: blob,
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
+      throw new Error(body.error || 'The call video did not upload.');
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function updateBriefStatus(id: string, status: BriefStatus): Promise<VisualBrief> {
   return request<VisualBrief>(`/api/briefs/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
 }

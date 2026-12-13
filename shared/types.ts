@@ -57,6 +57,8 @@ export type VisualBrief = {
   tenantId?: string;
   /** Returned once, when the brief is created, so the caller can upload the recording. */
   intakeToken?: string;
+  /** Owner-dashboard estimate created with this brief, when one was saved. */
+  estimateId?: string;
 };
 
 export type CreateBriefInput = {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { createBrief, uploadRecording } from '../api';
+import { createBrief, uploadEstimateMedia, uploadRecording } from '../api';
 import { apiUrl, apiWsUrl, configuredOwnerId } from '../lib/endpoint';
 import { getAudioContext, getPlaybackEnd, playPcmBase64, stopPlayback, unlockAudio } from '../lib/audio';
 import { grabFrame } from '../lib/capture';
@@ -13,6 +13,7 @@ import { missedShotLabels, practiceSteps, safetyBanner } from '../runtimeCopy';
 import { assessFrame, frameCoach, type FrameHint } from '../../shared/frameQuality';
 import type { RelayServerMessage } from '../../shared/live';
 import type { Intake } from '../../shared/intake';
+import { nextCaptureLabel } from '../../shared/frameSet';
 import type { CreateBriefInput, Mode, TranscriptLine, VisualBrief } from '../../shared/types';
 
 type Engine = 'practice' | 'openai' | 'gemini';
@@ -676,6 +677,8 @@ export function useCallSession() {
         mixer.addMic(stream);
         mixer.resume();
       }
+      const audioCtx = getAudioContext();
+      if (audioCtx.state === 'suspended') void audioCtx.resume();
       if (videoRef.current && !optOutRef.current) recorderRef.current = startWalkthrough(videoRef.current, stream, mixer?.track ?? null);
       if (args.engine === 'practice') {
         startRecognition();
@@ -761,7 +764,7 @@ export function useCallSession() {
           const last = prev[prev.length - 1];
           const fresh = last && last.kind === 'auto' && Date.now() - last.at < 15000;
           if (fresh && sharpness <= (last.score ?? 0)) return prev;
-          const shot: Shot = { label: 'Keyframe', dataUrl: frame, kind: 'auto', at: Date.now(), quality, score: sharpness };
+          const shot: Shot = { label: nextCaptureLabel(modeRef.current, snapshotsRef.current.map((item) => item.label)), dataUrl: frame, kind: 'auto', at: Date.now(), quality, score: sharpness };
           const next = fresh ? prev.slice(0, -1).concat(shot) : capShots(prev, shot);
           snapshotsRef.current = next;
           lastShotRef.current = Date.now();
@@ -840,7 +843,8 @@ export function useCallSession() {
       return;
     }
     const score = sampleFrame(videoRef.current);
-    addShot({ label: 'Customer photo', dataUrl: frame, kind: 'manual', quality: score?.hint });
+    const label = nextCaptureLabel(modeRef.current, snapshotsRef.current.map((shot) => shot.label));
+    addShot({ label, dataUrl: frame, kind: 'manual', quality: score?.hint });
     const coach = score ? frameCoach(score.hint) : '';
     showPhotoNote(coach || 'Photo saved');
     if (coach) openaiRef.current?.nudge(coach + ' Say it in one short sentence.');
@@ -892,23 +896,42 @@ export function useCallSession() {
       savedBriefRef.current = saved;
       const recording = recordingBlobRef.current;
       recordingBlobRef.current = null;
+      const estimateId = saved.estimateId || '';
       if (recording && recording.size > 0) {
-        let uploaded = false;
-        for (let attempt = 0; attempt < 4 && !uploaded; attempt += 1) {
+        const durationSec = startedAt.current ? Math.max(1, Math.round((Date.now() - startedAt.current) / 1000)) : 0;
+        const hasAudio = Boolean(mixerRef.current?.track);
+        let dashboardOk = false;
+        if (estimateId) {
           try {
-            if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1500 * attempt));
-            await uploadRecording(saved.id, recording, saved.intakeToken || '', slugRef.current);
-            uploaded = true;
+            await uploadEstimateMedia(estimateId, recording, { durationSec, hasAudio });
+            dashboardOk = true;
           } catch (error) {
-            console.info('[visual-intake] recording upload attempt ' + (attempt + 1) + ' failed: ' + (error instanceof Error ? error.message : 'unknown'));
+            console.info('[visual-intake] dashboard video upload failed: ' + (error instanceof Error ? error.message : 'unknown'));
           }
         }
-        if (uploaded) {
+        if (dashboardOk) {
           saved.hasRecording = true;
-          saved.recordingUrl = apiUrl(`/api/briefs/${saved.id}/recording`);
+          void uploadRecording(saved.id, recording, saved.intakeToken || '', slugRef.current).catch((error) => {
+            console.info('[visual-intake] desk copy of the video did not upload: ' + (error instanceof Error ? error.message : 'unknown'));
+          });
         } else {
-          recordingBlobRef.current = recording;
-          setSaveError('The brief saved, but the walkthrough video did not upload. Tap "Try saving again" when you have signal.');
+          let uploaded = false;
+          for (let attempt = 0; attempt < 3 && !uploaded; attempt += 1) {
+            try {
+              if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+              await uploadRecording(saved.id, recording, saved.intakeToken || '', slugRef.current);
+              uploaded = true;
+            } catch (error) {
+              console.info('[visual-intake] recording upload attempt ' + (attempt + 1) + ' failed: ' + (error instanceof Error ? error.message : 'unknown'));
+            }
+          }
+          if (uploaded) {
+            saved.hasRecording = true;
+            saved.recordingUrl = apiUrl(`/api/briefs/${saved.id}/recording`);
+          } else {
+            recordingBlobRef.current = recording;
+            setSaveError('The brief saved, but the walkthrough video did not upload. Tap "Try saving again" when you have signal.');
+          }
         }
       } else {
         console.info('[visual-intake] no walkthrough video was recorded');
