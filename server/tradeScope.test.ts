@@ -8,19 +8,21 @@ const OWN: Record<Mode, RegExp[]> = {
   hvac: [/only for heating and cooling/, /thermostat/, /capacitor/, /Stay on this trade only/, /white Photo button/],
   'auto-body': [/only for auto body and detailing/, /bumper cover/, /door jamb/, /body labor hours/i, /Stay on this trade only/],
   plumbing: [/only for plumbing/, /solder/, /shut off|shutoff/i, /Stay on this trade only/],
-  roofing: [/only for roofing/, /shingle/, /off the roof/, /Stay on this trade only/],
+  roofing: [/only for roofing/, /shingle/, /off the roof/, /point your camera at/i, /Stay on this trade only/],
   electrical: [/only for electrical/, /not to open the panel|panel stays closed/i, /Stay on this trade only/],
   'appliance-repair': [/only for appliance repair/, /sealed system/, /model sticker/, /Stay on this trade only/],
+  fence: [/only for fences and gates/, /point your camera at/i, /linear feet/, /walk gate/, /Jet Fence & Gate/, /Stay on this trade only/],
 };
 
 /** Phrases that belong to some other trade. A locked session must not carry them. */
 const FOREIGN: Record<Mode, RegExp[]> = {
-  hvac: [/bumper cover/i, /auto body and detailing/i, /door jamb/i, /shingle/i, /solder/i, /sealed system/i, /only for plumbing/i, /only for roofing/i, /only for electrical/i, /only for appliance/i],
-  'auto-body': [/furnace/i, /thermostat/i, /capacitor/i, /heat pump/i, /shingle/i, /solder/i, /sealed system/i, /only for heating/i, /only for plumbing/i],
-  plumbing: [/furnace/i, /thermostat/i, /bumper cover/i, /shingle/i, /capacitor/i, /heat pump/i, /sealed system/i, /door jamb/i],
-  roofing: [/furnace/i, /thermostat/i, /bumper cover/i, /capacitor/i, /solder/i, /sealed system/i, /heat pump/i, /door jamb/i],
-  electrical: [/furnace/i, /thermostat/i, /bumper cover/i, /shingle/i, /capacitor/i, /solder/i, /sealed system/i, /heat pump/i, /door jamb/i],
-  'appliance-repair': [/furnace/i, /thermostat/i, /bumper cover/i, /shingle/i, /capacitor/i, /solder/i, /heat pump/i, /door jamb/i],
+  hvac: [/bumper cover/i, /auto body and detailing/i, /door jamb/i, /shingle/i, /solder/i, /sealed system/i, /only for plumbing/i, /only for roofing/i, /only for electrical/i, /only for appliance/i, /chain link/i, /Jet Fence & Gate/],
+  'auto-body': [/furnace/i, /thermostat/i, /capacitor/i, /heat pump/i, /shingle/i, /solder/i, /sealed system/i, /only for heating/i, /only for plumbing/i, /chain link/i],
+  plumbing: [/furnace/i, /thermostat/i, /bumper cover/i, /shingle/i, /capacitor/i, /heat pump/i, /sealed system/i, /door jamb/i, /chain link/i],
+  roofing: [/furnace/i, /thermostat/i, /bumper cover/i, /capacitor/i, /solder/i, /sealed system/i, /heat pump/i, /door jamb/i, /chain link/i],
+  electrical: [/furnace/i, /thermostat/i, /bumper cover/i, /shingle/i, /capacitor/i, /solder/i, /sealed system/i, /heat pump/i, /door jamb/i, /chain link/i],
+  'appliance-repair': [/furnace/i, /thermostat/i, /bumper cover/i, /shingle/i, /capacitor/i, /solder/i, /heat pump/i, /door jamb/i, /chain link/i],
+  fence: [/furnace/i, /thermostat/i, /bumper cover/i, /shingle/i, /capacitor/i, /solder/i, /sealed system/i, /heat pump/i, /door jamb/i],
 };
 
 test('each live session prompt stays on its own trade and keeps the same voice', () => {

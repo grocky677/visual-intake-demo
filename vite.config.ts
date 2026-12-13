@@ -9,6 +9,7 @@ const COPY_FILE: Record<string, string> = {
   electrical: 'electrical',
   'appliance-repair': 'appliance',
   'auto-body': 'autoBody',
+  fence: 'fence',
 };
 
 function tradeRuntimeSource(slug: string): string {

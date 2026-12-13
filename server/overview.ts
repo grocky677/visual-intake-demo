@@ -112,7 +112,37 @@ function clip(value: string, max: number): string {
   return text.slice(0, max - 1).trim() + '…';
 }
 
+function fenceOverview(input: OverviewInput): CallOverview {
+  const customer = who(input.customerName);
+  const said = customerSentences(input.intakeText, input.transcript)[0] || '';
+  const equipment = cleanBlock(input.equipment);
+  const labels = prepareFrames('fence', input.photoLabels.map((label) => ({ label }))).map((frame) => frame.label);
+  const subject = equipment || 'the fence run';
+  return {
+    headline: clip(subject.toLowerCase().includes('fence') ? subject : `Fence and gate intake for ${subject}`, 120),
+    problemSummary: clip(
+      [
+        `${customer} is pricing a fence with Jet Fence & Gate.`,
+        said ? clip(said, 240) : 'Material, height, linear feet, and gates still need a look on site.',
+        labels.length ? `Photos show ${labels.slice(0, 3).join(', ')}.` : 'No still frames were attached.',
+      ].join(' '),
+      500,
+    ),
+    affectedAreas: ['Fence line', 'Gates', 'Grade'].slice(0, 4),
+    keyFindings: [
+      said ? `Homeowner: ${clip(said.replace(/^["“]|["”]$/g, ''), 180)}` : `${customer} completed a fence and gate intake.`,
+      labels.length ? `Visual capture: ${labels.slice(0, 3).join(', ')}.` : 'No still frames were saved from this call.',
+      'Next step: confirm linear feet, corners, gates, and the property line before the crew orders material.',
+    ].map((line) => clip(line, 220)),
+    recommendedAction: clip(`Price the fence run from the fence price book and confirm ${subject} on site.`, 220),
+    vehicleOrEquipment: clip(subject, 120),
+    transcriptSummary: clip(said ? `${customer} described the fence. ${clip(said, 160)}` : `${customer} finished the fence walkthrough.`, 280),
+    source: 'deterministic',
+  };
+}
+
 export function deterministicOverview(input: OverviewInput): CallOverview {
+  if (input.mode === 'fence' || /\bfence\b/i.test(input.trade)) return fenceOverview(input);
   const spoken = cleanBlock([input.intakeText, input.transcript].filter(Boolean).join('\n'));
   const equipment = cleanBlock(input.equipment);
   const labels = prepareFrames(input.mode || input.trade || 'hvac', input.photoLabels.map((label) => ({ label }))).map((frame) => frame.label);
@@ -251,6 +281,9 @@ export async function generateOverview(input: OverviewInput): Promise<CallOvervi
     'Never write "Customer photo" or "Saved frames".',
     'Return JSON with keys headline, problemSummary, affectedAreas, keyFindings, recommendedAction, vehicleOrEquipment, transcriptSummary.',
     'keyFindings must be an array of 3 to 5 plain strings. Each one is a specific, professional observation about the problem (what is damaged or failing, where, how bad, and any measurement or reading). Never quote greetings or the agent\'s questions.',
+    input.mode === 'fence' || /\bfence\b/i.test(input.trade)
+      ? 'This is a fence and gate job for Jet Fence & Gate. Write about the fence material, height, linear feet, gates, slope, and removal. Do not mention vehicles, dents, furnaces, or roofs.'
+      : '',
     `Trade: ${input.trade || input.mode || 'service'}.`,
     `Customer: ${input.customerName || 'not given'}.`,
     `Equipment or vehicle: ${input.equipment || 'not given'}.`,
@@ -258,7 +291,7 @@ export async function generateOverview(input: OverviewInput): Promise<CallOvervi
     `Photo labels: ${labels.join(', ') || 'none'}.`,
     'Transcript:',
     transcript || '(no transcript)',
-  ].join('\n');
+  ].filter(Boolean).join('\n');
   const imageParts = (input.images || []).slice(0, 4).map((image) => ({
     type: 'image_url',
     image_url: { url: `data:image/jpeg;base64,${image.base64}` },

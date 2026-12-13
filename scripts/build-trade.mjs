@@ -2,16 +2,18 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-/** Roofing and electrical sites were taken down and are not build targets. */
-const SLUGS = ['hvac', 'plumbing', 'appliance-repair', 'auto-body'];
+/** Electrical was taken down and is not a build target. Roofing and fence are. */
+const SLUGS = ['hvac', 'plumbing', 'appliance-repair', 'auto-body', 'roofing', 'fence'];
 const HEADLINES = {
   hvac: 'Heating & Cooling',
   plumbing: 'Plumbing',
   'appliance-repair': 'Appliance Repair',
   'auto-body': 'Auto Body & Detailing',
+  roofing: 'Roofing',
+  fence: 'Jet Fence & Gate',
 };
 
-const slug = (process.env.TRADE_SLUG || '').trim();
+const slug = (process.env.TRADE_SLUG || process.env.VITE_TRADE || '').trim();
 if (!SLUGS.includes(slug)) {
   console.error('TRADE_SLUG must be one of: ' + SLUGS.join(', '));
   process.exit(1);
@@ -32,7 +34,9 @@ if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
 
 const rawOwner = (process.env.OWNER_ID || '').trim().toLowerCase();
 const ownerId = /^[a-z0-9-]{1,40}$/.test(rawOwner) ? rawOwner : 'demo';
-const businessName = (process.env.BUSINESS_NAME || '').trim();
+const rawBusiness = (process.env.BUSINESS_NAME || '').trim();
+const defaultBusiness = { fence: 'Jet Fence & Gate', roofing: 'Jet Roofing' };
+const businessName = rawBusiness || defaultBusiness[slug] || '';
 
 const env = {
   ...process.env,
@@ -98,6 +102,8 @@ const COPY_FILE = {
   plumbing: 'plumbing.ts',
   'appliance-repair': 'appliance.ts',
   'auto-body': 'autoBody.ts',
+  roofing: 'roofing.ts',
+  fence: 'fence.ts',
 };
 
 function safetyLine(name) {

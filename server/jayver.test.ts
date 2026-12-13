@@ -12,12 +12,14 @@ import { JAYVER_OWNER_NAME, JOHNPAUL_OWNER_NAME, issueOwnerToken } from './dashb
 import { resetRateLimits } from './limit';
 
 const DASHBOARD = 'https://noblezu-landing.onrender.com';
-const RETIRED = ['https://jet-roofing.onrender.com', 'https://jet-electrical.onrender.com'];
+const RETIRED = ['https://jet-electrical.onrender.com'];
 const ACTIVE = [
   'https://jet-hvac.onrender.com',
   'https://jet-plumbing.onrender.com',
   'https://jet-appliance-repair.onrender.com',
   'https://jet-auto-body.onrender.com',
+  'https://jet-roofing.onrender.com',
+  'https://jet-fence.onrender.com',
   JAYVER_HVAC_ORIGIN,
   JOHNPAUL_AUTO_ORIGIN,
 ];
@@ -26,7 +28,7 @@ function labelAddress(label: string): string {
   return [label, 'example.test'].join('@');
 }
 
-test('trade origins allow the personal HVAC site and drop roofing and electrical', () => {
+test('trade origins allow roofing, fence, and the personal HVAC site, and drop electrical', () => {
   assert.deepEqual([...TRADE_SITE_ORIGINS], ACTIVE);
   for (const origin of ACTIVE) assert.equal(isAllowedPublicOrigin(origin), true);
   for (const origin of RETIRED) {
@@ -44,7 +46,7 @@ test('trade origins allow the personal HVAC site and drop roofing and electrical
   assert.equal(modeFitsOrigin('https://jet-plumbing.onrender.com', 'plumbing'), true);
   assert.equal(modeFitsOrigin('https://jet-appliance-repair.onrender.com', 'appliance-repair'), true);
   assert.equal(modeFitsOrigin('https://jet-auto-body.onrender.com', 'auto-body'), true);
-  for (const mode of ['plumbing', 'appliance-repair', 'auto-body', 'roofing', 'electrical']) {
+  for (const mode of ['plumbing', 'appliance-repair', 'auto-body', 'roofing', 'electrical', 'fence']) {
     assert.equal(modeFitsOrigin(JAYVER_HVAC_ORIGIN, mode), false);
     assert.equal(modeFitsOrigin('https://jet-hvac.onrender.com', mode), false);
   }

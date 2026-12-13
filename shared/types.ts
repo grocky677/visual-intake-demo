@@ -1,6 +1,6 @@
 import type { ActivityEvent, CrmStage, JobQuote } from './crm';
 import type { Intake } from './intake';
-export type Mode = 'hvac' | 'auto-body' | 'plumbing' | 'roofing' | 'electrical' | 'appliance-repair';
+export type Mode = 'hvac' | 'auto-body' | 'plumbing' | 'roofing' | 'electrical' | 'appliance-repair' | 'fence';
 export type Urgency = 'emergency' | 'urgent' | 'standard';
 export type BriefStatus = 'new' | 'reviewed' | 'quoted' | 'booked';
 export type BriefSource = 'practice' | 'live' | 'sample';
@@ -108,7 +108,7 @@ export const STATUS_LABEL: Record<BriefStatus, string> = {
 
 export const STATUSES: BriefStatus[] = ['new', 'reviewed', 'quoted', 'booked'];
 
-const MODE_SET = new Set<string>(['hvac', 'auto-body', 'plumbing', 'roofing', 'electrical', 'appliance-repair']);
+const MODE_SET = new Set<string>(['hvac', 'auto-body', 'plumbing', 'roofing', 'electrical', 'appliance-repair', 'fence']);
 
 export function isMode(value: unknown): value is Mode {
   return typeof value === 'string' && MODE_SET.has(value);

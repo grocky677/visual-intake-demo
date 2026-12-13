@@ -2,7 +2,7 @@ import type { IntakeConfig } from '../intake';
 import { activeBurn, SMOKE_BANNER } from '../safetySignals';
 
 export const niche = 'roofing';
-export const greetingFirst = 'point the camera at the problem and hold still';
+export const greetingFirst = 'point your camera at the roof from the ground and stay off the roof';
 export const helper = 'Stay on the ground.';
 export const standaloneHeadline = 'Roofing';
 export const callBanner = '';
@@ -18,7 +18,12 @@ export const mode = {
   headline: 'Stay on the ground.',
   path: '/call/roofing',
   summary: 'Ground-level photos of the roof and any interior stain. Nobody climbs from this call.',
-  shots: ['Ground-level roof overview', 'Close-up of missing material', 'Interior stain if any'],
+  shots: [
+    'Point your camera at the roof from the ground',
+    'Point your camera at missing or lifted shingles',
+    'Point your camera at flashing from the ground',
+    'Point your camera at any ceiling stain',
+  ],
   safety,
 };
 
@@ -44,27 +49,33 @@ export const intake: IntakeConfig = {
 };
 
 export const shots = [
-  { label: 'Ground-level roof overview', pattern: /wide|overview|roof/i },
-  { label: 'Close-up of the damage', pattern: /close|damage|shingle|missing/i },
-  { label: 'Interior stain if any', pattern: /interior|stain|ceiling/i },
+  { label: 'Point your camera at the roof from the ground', pattern: /roof|overview|ground/i },
+  { label: 'Point your camera at missing or lifted shingles', pattern: /shingle|missing|lifted|damage|close/i },
+  { label: 'Point your camera at flashing from the ground', pattern: /flashing|vent|chimney/i },
+  { label: 'Point your camera at any ceiling stain', pattern: /stain|ceiling|interior/i },
 ];
 
 export function practice(name: string) {
   return [
     {
-      id: 'overview',
-      label: 'Overview',
-      caption: `Hi, I'm the visual intake assistant for ${name}. We'll film the roofing problem so a technician can prepare. This is not a binding price and not a repair lesson. Start with a wide, well-lit shot of the area.`,
+      id: 'ground',
+      label: 'From the ground',
+      caption: `Hi, I'm the visual intake assistant for ${name}. We'll look at the roof from the ground, one step at a time. Stay off the roof and off ladders. This is not a binding price. Point your camera at the roof from the ground and hold still.`,
     },
     {
-      id: 'close',
-      label: 'Close-up',
-      caption: 'Move in on the problem and hold still. If there is a model sticker you can reach safely, show that next.',
+      id: 'shingles',
+      label: 'Shingles',
+      caption: 'Point your camera at missing or lifted shingles. Stay on the ground. A slow pan along one slope is enough.',
     },
     {
-      id: 'done',
-      label: 'Closing',
-      caption: 'That gives the team a starting point. End the call when you are ready and the shop will review the frames.',
+      id: 'flashing',
+      label: 'Flashing',
+      caption: 'Point your camera at flashing, vents, or the chimney from the ground. Do not climb.',
+    },
+    {
+      id: 'stain',
+      label: 'Interior stain',
+      caption: 'If water came inside, point your camera at the ceiling stain. If there is no stain, say so. That gives the crew a starting point.',
     },
   ];
 }

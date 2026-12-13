@@ -4,6 +4,7 @@ import { stripPromptLeak } from './promptLeak';
 import { safetyBanner as applianceSafetyBanner } from './copy/appliance';
 import { safetyBanner as autoSafetyBanner } from './copy/autoBody';
 import { safetyBanner as electricalSafetyBanner } from './copy/electrical';
+import { safetyBanner as fenceSafetyBanner } from './copy/fence';
 import { safetyBanner as hvacSafetyBanner } from './copy/hvac';
 import { safetyBanner as plumbingSafetyBanner } from './copy/plumbing';
 import { safetyBanner as roofingSafetyBanner } from './copy/roofing';
@@ -266,6 +267,7 @@ export function safetyBanner(mode: Mode, userText: string): string | null {
   if (mode === 'plumbing') return plumbingSafetyBanner(userText);
   if (mode === 'roofing') return roofingSafetyBanner(userText);
   if (mode === 'electrical') return electricalSafetyBanner(userText);
+  if (mode === 'fence') return fenceSafetyBanner(userText);
   return applianceSafetyBanner(userText);
 }
 

@@ -16,21 +16,23 @@ export const JAYVER_HVAC_ORIGIN = 'https://jet-jayver-hvac.onrender.com';
 export const JOHNPAUL_AUTO_ORIGIN = 'https://jet-johnpaul-auto-body.onrender.com';
 
 /**
- * Active standalone trade sites. Roofing and electrical were taken down and
- * are intentionally absent.
+ * Active standalone trade sites. Electrical was taken down and is intentionally absent.
+ * Roofing and fence are live again.
  */
 export const TRADE_SITE_ORIGINS: readonly string[] = [
   'https://jet-hvac.onrender.com',
   'https://jet-plumbing.onrender.com',
   'https://jet-appliance-repair.onrender.com',
   'https://jet-auto-body.onrender.com',
+  'https://jet-roofing.onrender.com',
+  'https://jet-fence.onrender.com',
   JAYVER_HVAC_ORIGIN,
   JOHNPAUL_AUTO_ORIGIN,
 ] as const;
 
-const RETIRED_TRADES = new Set<Mode>(['roofing', 'electrical']);
+const RETIRED_TRADES = new Set<Mode>(['electrical']);
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(?::\d+)?$/;
-const LOCKED_SITE = /^https:\/\/jet-(appliance-repair|auto-body|electrical|hvac|plumbing|roofing)(?:-[a-z0-9-]+)?\.onrender\.com$/;
+const LOCKED_SITE = /^https:\/\/jet-(appliance-repair|auto-body|electrical|fence|hvac|plumbing|roofing)(?:-[a-z0-9-]+)?\.onrender\.com$/;
 
 const PERSONAL_ORIGIN_MODE: Record<string, Mode> = {
   [JAYVER_HVAC_ORIGIN]: 'hvac',
@@ -124,6 +126,9 @@ const TRADE_LABELS: Record<string, Mode> = {
   'appliance-repair': 'appliance-repair',
   roofing: 'roofing',
   electrical: 'electrical',
+  fence: 'fence',
+  'fence & gate pros': 'fence',
+  'jet fence & gate': 'fence',
 };
 
 export function modeFromTradeLabel(value: string): Mode | null {

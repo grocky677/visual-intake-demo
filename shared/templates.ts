@@ -70,11 +70,58 @@ export const APPLIANCE_RATE_CARD: RateCard = card({
   },
 });
 
+/**
+ * Fence price book. Installed US ranges for 2025–2026.
+ * Per-foot bands sit inside Angi (Oct 2026), Fixr (Jan 2025), and the 2026 contractor guides.
+ * The per-foot rate includes posts set in concrete. POST-CONCRETE is that included per-post band.
+ * Gates, tear-out, slope, rock, permit, and survey are separate lines. MIN is minQuoteCents.
+ */
+export const FENCE_RATE_CARD: RateCard = card({
+  niche: 'fence',
+  label: 'Fence & Gate Pros',
+  diagnosticFeeCents: 0,
+  hourlyLaborCents: 4_500,
+  afterHoursCents: 0,
+  taxRateBps: 800,
+  creditDiagnosticFee: false,
+  partsMarkupBps: 0,
+  minQuoteCents: 75_000,
+  parts: {
+    'WOOD-4': { name: '4 ft wood privacy, installed per ft', lowCents: 1_800, highCents: 2_800 },
+    'WOOD-5': { name: '5 ft wood privacy, installed per ft', lowCents: 2_200, highCents: 3_600 },
+    'WOOD-6': { name: '6 ft wood privacy, installed per ft', lowCents: 2_800, highCents: 4_500 },
+    'VINYL-4': { name: '4 ft vinyl, installed per ft', lowCents: 1_800, highCents: 2_800 },
+    'VINYL-5': { name: '5 ft vinyl, installed per ft', lowCents: 2_200, highCents: 3_400 },
+    'VINYL-6': { name: '6 ft vinyl, installed per ft', lowCents: 2_600, highCents: 4_000 },
+    'CHAIN-4': { name: '4 ft chain link, installed per ft', lowCents: 1_200, highCents: 2_200 },
+    'CHAIN-5': { name: '5 ft chain link, installed per ft', lowCents: 1_500, highCents: 2_800 },
+    'CHAIN-6': { name: '6 ft chain link, installed per ft', lowCents: 1_800, highCents: 3_600 },
+    'ALUM-4': { name: '4 ft aluminum ornamental, installed per ft', lowCents: 2_400, highCents: 4_200 },
+    'ALUM-5': { name: '5 ft aluminum ornamental, installed per ft', lowCents: 3_000, highCents: 5_200 },
+    'ALUM-6': { name: '6 ft aluminum ornamental, installed per ft', lowCents: 3_600, highCents: 6_500 },
+    'SPLIT-4': { name: '4 ft split rail, installed per ft', lowCents: 1_200, highCents: 2_200 },
+    'SPLIT-5': { name: '5 ft split rail, installed per ft', lowCents: 1_500, highCents: 2_600 },
+    'SPLIT-6': { name: '6 ft split rail, installed per ft', lowCents: 1_800, highCents: 3_000 },
+    'COMP-4': { name: '4 ft composite, installed per ft', lowCents: 2_200, highCents: 3_200 },
+    'COMP-5': { name: '5 ft composite, installed per ft', lowCents: 2_600, highCents: 3_800 },
+    'COMP-6': { name: '6 ft composite, installed per ft', lowCents: 3_200, highCents: 4_500 },
+    'GATE-WALK': { name: 'Walk gate, installed', lowCents: 20_000, highCents: 60_000 },
+    'GATE-DRIVE': { name: 'Double drive gate, installed', lowCents: 55_000, highCents: 150_000 },
+    TEAROUT: { name: 'Old fence tear-out and haul-away, per ft', lowCents: 300, highCents: 800 },
+    SLOPE: { name: 'Slope or grade adder, per ft', lowCents: 400, highCents: 800 },
+    ROCK: { name: 'Rocky ground or roots, per ft', lowCents: 300, highCents: 800 },
+    PERMIT: { name: 'Permit or HOA review', lowCents: 7_500, highCents: 50_000 },
+    SURVEY: { name: 'Property line survey', lowCents: 30_000, highCents: 75_000 },
+    'POST-CONCRETE': { name: 'Post set in concrete, included per post', lowCents: 800, highCents: 1_500 },
+  },
+});
+
 const EXTRA: Partial<Record<Mode, RateCard>> = {
   plumbing: PLUMBING_RATE_CARD,
   roofing: ROOFING_RATE_CARD,
   electrical: ELECTRICAL_RATE_CARD,
   'appliance-repair': APPLIANCE_RATE_CARD,
+  fence: FENCE_RATE_CARD,
 };
 
 export function extraRateCard(mode: Mode): RateCard {
@@ -85,9 +132,10 @@ export const TRADE_FOCUS: Record<Mode, string> = {
   hvac: '',
   'auto-body': '',
   plumbing: 'Plumbing focus: fixtures, supply lines, drains, and visible leaks. Do not instruct the caller to solder, glue, or open a wall. Ask what is leaking or not draining, how long, and whether water is shut off.',
-  roofing: 'Roofing focus: visible missing shingles, flashing, and interior stains. Tell the caller to stay off the roof and off ladders. Ask about the age of the roof, active leaks, and recent storms.',
+  roofing: 'Roofing focus: stay on roofing only. Tell the caller to stay off the roof and off ladders. Narrate one camera step at a time, and start each step with "point your camera at". Steps, in order: point your camera at the roof from the ground, one slope at a time; point your camera at missing or lifted shingles; point your camera at flashing, vents, and the chimney from the ground; point your camera at any ceiling stain inside. Ask, one at a time, what they see from the ground, how old the roof is, whether water is coming in, and whether a storm just hit.',
   electrical: 'Electrical focus: dead outlets, breakers, and visible damage. Tell the caller not to open the panel or touch bare wires. If they smell burning or see sparks, tell them to leave and call emergency services.',
   'appliance-repair': 'Appliance focus: brand, what the machine is doing, any error code, and a clear photo of the model sticker. Do not tell them to bypass a switch or open a sealed system.',
+  fence: 'Fence and gate focus for Jet Fence & Gate. Stay on fences and gates only. Ask only fence questions, one at a time: what they want (wood privacy, vinyl, chain link, aluminum ornamental, split rail, or composite), the style, the height (4, 5, or 6 ft), why (privacy, pets, pool code, kids, or looks), how big the run is (linear feet or the yard dimensions), which sides to fence, whether an existing fence or posts come out, gates (how many, walk gate or double drive), slope or grade, the ground (rocky or roots), HOA or permit, property line or survey, and the timeline. Narrate one camera step at a time, and start each step with "point your camera at". Steps, in order: point your camera at the full fence line from corner to corner; point your camera at each corner; point your camera at the gate locations; point your camera at any slope or grade change; point your camera at the existing fence or posts to remove; point your camera at obstacles such as trees, sheds, AC units, or utility boxes; point your camera at the ground and soil; point your camera at the house or garage tie-in. Tell them to stay on the ground and not to dig. Do not mention a dollar amount.',
 };
 
 export function tradeFocus(mode: Mode): string {

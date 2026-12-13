@@ -30,7 +30,8 @@ test('websocket origins allow the standalone sites and still allow the API host'
   const allowed = (origin: string, host = 'visual-intake-demo.onrender.com') =>
     originAllowed({ headers: { origin, host } } as unknown as import('node:http').IncomingMessage);
   assert.equal(allowed('https://jet-plumbing.onrender.com'), true);
-  assert.equal(allowed('https://jet-roofing.onrender.com'), false);
+  assert.equal(allowed('https://jet-roofing.onrender.com'), true);
+  assert.equal(allowed('https://jet-fence.onrender.com'), true);
   assert.equal(allowed('https://jet-electrical.onrender.com'), false);
   assert.equal(allowed('https://noblezu-landing.onrender.com'), true);
   assert.equal(allowed('https://visual-intake-demo.onrender.com'), true);

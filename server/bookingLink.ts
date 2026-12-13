@@ -18,6 +18,8 @@ const TRADE_SITES: Record<string, string> = {
   plumbing: 'https://jet-plumbing.onrender.com',
   'appliance-repair': 'https://jet-appliance-repair.onrender.com',
   'auto-body': 'https://jet-auto-body.onrender.com',
+  roofing: 'https://jet-roofing.onrender.com',
+  fence: 'https://jet-fence.onrender.com',
 };
 
 const DATE_ERROR = 'Choose a date between today and the next 60 days.';
@@ -110,6 +112,7 @@ export function businessNameFor(ownerId: string, trade: string): string {
   if (mode === 'auto-body') return 'Jet Auto Body';
   if (mode === 'roofing') return 'Jet Roofing';
   if (mode === 'electrical') return 'Jet Electrical';
+  if (mode === 'fence') return 'Jet Fence & Gate';
   return 'Jet';
 }
 

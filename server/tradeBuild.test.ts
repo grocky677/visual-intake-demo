@@ -6,8 +6,8 @@ import { test } from 'node:test';
 
 const root = path.resolve(new URL('..', import.meta.url).pathname);
 
-test('retired trades are not standalone build targets', () => {
-  for (const slug of ['roofing', 'electrical', '']) {
+test('electrical is not a standalone build target', () => {
+  for (const slug of ['electrical', '']) {
     const result = spawnSync('npm', ['run', 'build:trade'], {
       cwd: root,
       env: { ...process.env, TRADE_SLUG: slug, OWNER_ID: 'demo' },

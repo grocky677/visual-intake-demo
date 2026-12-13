@@ -1,7 +1,7 @@
 import { cleanBusinessName } from '../../shared/clean';
 import { normalizeOwnerId } from '../../shared/ownerId';
 
-export type TradeSlug = 'hvac' | 'plumbing' | 'roofing' | 'electrical' | 'appliance-repair' | 'auto-body';
+export type TradeSlug = 'hvac' | 'plumbing' | 'roofing' | 'electrical' | 'appliance-repair' | 'auto-body' | 'fence';
 
 /** Absolute API origin baked in at build time. Empty means same-origin `/api`. */
 export function configuredApiBase(): string {
@@ -25,7 +25,7 @@ export function lockedBusinessName(): string | null {
 
 export function configuredTrade(): TradeSlug | null {
   const slug = import.meta.env.VITE_TRADE_SLUG;
-  if (slug === 'hvac' || slug === 'plumbing' || slug === 'roofing' || slug === 'electrical' || slug === 'appliance-repair' || slug === 'auto-body') return slug;
+  if (slug === 'hvac' || slug === 'plumbing' || slug === 'roofing' || slug === 'electrical' || slug === 'appliance-repair' || slug === 'auto-body' || slug === 'fence') return slug;
   return null;
 }
 

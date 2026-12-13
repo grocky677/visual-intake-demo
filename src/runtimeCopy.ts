@@ -9,6 +9,7 @@ import type { Mode } from '../shared/types';
 import { callBanner as applianceBanner } from '../shared/copy/appliance';
 import { callBanner as autoBanner } from '../shared/copy/autoBody';
 import { callBanner as electricalBanner } from '../shared/copy/electrical';
+import { callBanner as fenceBanner } from '../shared/copy/fence';
 import { callBanner as hvacBanner } from '../shared/copy/hvac';
 import { callBanner as plumbingBanner } from '../shared/copy/plumbing';
 import { callBanner as roofingBanner } from '../shared/copy/roofing';
@@ -20,6 +21,7 @@ const BANNERS: Record<Mode, string> = {
   electrical: electricalBanner,
   'appliance-repair': applianceBanner,
   'auto-body': autoBanner,
+  fence: fenceBanner,
 };
 
 export {

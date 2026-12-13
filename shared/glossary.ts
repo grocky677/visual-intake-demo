@@ -90,6 +90,7 @@ export function glossaryFor(mode: Mode): string {
   if (mode === 'plumbing') return 'Plumbing words: shutoff, supply line, drain, trap, fixture, leak. Do not invent a model number.';
   if (mode === 'roofing') return 'Roofing words: shingle, flashing, underlayment, drip edge, stain. Do not invent a measurement. The caller stays on the ground.';
   if (mode === 'electrical') return 'Electrical words: outlet, switch, breaker, GFCI. The panel stays closed. Do not invent a wire size.';
+  if (mode === 'fence') return 'Fence words: wood privacy, vinyl, chain link, aluminum, split rail, composite, walk gate, double drive, linear feet. Do not invent a measurement.';
   return 'Appliance words: model sticker, error code, gasket, drain pump. Do not invent a model number.';
 }
 
@@ -104,5 +105,6 @@ export function transcriptionPromptFor(mode: Mode): string {
   if (mode === 'plumbing') return 'Plumbing call. Words you may hear: shutoff, supply line, drain, leak.';
   if (mode === 'roofing') return 'Roofing call. Words you may hear: shingle, flashing, stain.';
   if (mode === 'electrical') return 'Electrical call. Words you may hear: outlet, switch, breaker, GFCI.';
+  if (mode === 'fence') return 'Fence call. Words you may hear: privacy, vinyl, chain link, gate, linear feet.';
   return 'Appliance call. Words you may hear: model sticker, error code, gasket.';
 }

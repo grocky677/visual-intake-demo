@@ -1,7 +1,7 @@
 import { MODES } from './modes';
 import { isMode, type Mode } from './types';
 
-export const TRADE_SLUGS = ['hvac', 'plumbing', 'roofing', 'electrical', 'appliance-repair', 'auto-body'] as const;
+export const TRADE_SLUGS = ['hvac', 'plumbing', 'roofing', 'electrical', 'appliance-repair', 'auto-body', 'fence'] as const;
 
 export type TradeSlug = (typeof TRADE_SLUGS)[number];
 
@@ -12,6 +12,7 @@ export function isTradeSlug(value: string): value is TradeSlug {
 /** Customer-facing name. Each one names only that trade. */
 export function tradeHeadline(mode: Mode): string {
   if (mode === 'auto-body') return 'Auto Body & Detailing';
+  if (mode === 'fence') return 'Jet Fence & Gate';
   return MODES[mode].label;
 }
 
@@ -21,6 +22,7 @@ export function tradeDescription(mode: Mode): string {
   if (mode === 'roofing') return 'Live AI visual intake for roofing. A phone-browser camera call from the ground that turns the roof into a visual brief.';
   if (mode === 'electrical') return 'Live AI visual intake for electrical work. A phone-browser camera call that turns the device into a visual brief. The panel stays closed.';
   if (mode === 'appliance-repair') return 'Live AI visual intake for appliance repair. A phone-browser camera call that turns the appliance into a visual brief.';
+  if (mode === 'fence') return 'Live AI visual intake for Jet Fence & Gate. A phone-browser camera call that walks the fence line and turns it into a visual brief.';
   return 'Live AI visual intake for auto body and detailing. A phone-browser camera call that turns the damage into a visual brief.';
 }
 
