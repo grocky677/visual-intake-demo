@@ -3,12 +3,13 @@ import path from 'node:path';
 import type { Express, NextFunction, Request, Response } from 'express';
 import type { JobQuote } from '../shared/crm';
 import { MODES } from '../shared/modes';
-import { DEFAULT_OWNER_ID, normalizeOwnerId } from '../shared/ownerId';
+import { cleanEmail } from '../shared/clean';
+import { DEFAULT_OWNER_ID, JAYVER_OWNER_ID, JOHNPAUL_OWNER_ID, normalizeOwnerId } from '../shared/ownerId';
 import type { Mode, VisualBrief } from '../shared/types';
 import { prepareFrames } from '../shared/frameSet';
 import { stripPromptLeak } from '../shared/promptLeak';
 import { DASHBOARD_ORIGIN, applyPublicCors, modeFromTradeLabel, ownerIdForPost, publicCorsMiddleware, publicCorsOrigin, tradeModeError } from './cors';
-import { authorizeOwner, loginOwner, ownerProfile, sessionFromRequest } from './dashboardAuth';
+import { JAYVER_OWNER_NAME, JOHNPAUL_OWNER_NAME, authorizeOwner, loginOwner, ownerProfile, sessionFromRequest } from './dashboardAuth';
 import {
   chaptersFor,
   decodeDataUrl,
@@ -27,15 +28,15 @@ import {
   type StoredFrame,
 } from './estimateMedia';
 import { logError, logInfo } from './log';
-import { deliverQuote, deliveryConfig } from './notify';
 import { deterministicOverview, generateOverview, looksLikeKeywordSoup, type CallOverview, type OverviewInput } from './overview';
+import { sendQuoteApprovalNotice, type QuoteNotification } from './quoteNotifications';
 
 /** Jet Owner Dashboard reads this store cross-origin. */
 export { DASHBOARD_ORIGIN };
 
 const DEFAULT_FILE = '/tmp/jet-dashboard-estimates.json';
 
-export type DashboardStatus = 'pending_approval' | 'approved' | 'hold';
+export type DashboardStatus = 'pending_approval' | 'pending' | 'approved' | 'hold' | 'booked' | 'declined' | 'completed';
 
 export type DashboardMedia = {
   type: 'image' | 'video';
@@ -61,7 +62,14 @@ export type DashboardEstimate = {
   trade: string;
   customerName: string;
   phone: string;
+  /** Same value as phone. Stored so the dashboard can read either name. */
+  customerPhone: string;
   email: string;
+  /** Same value as email. Stored so the dashboard can read either name. */
+  customerEmail: string;
+  businessName: string;
+  quoteLow: number | null;
+  quoteHigh: number | null;
   address: string;
   equipment: string;
   issueTitle: string;
@@ -73,6 +81,9 @@ export type DashboardEstimate = {
   lineItems: DashboardLineItem[];
   total: number;
   ownerNote: string;
+  /** Same value as ownerNote. */
+  ownerNotes: string;
+  notifications: QuoteNotification[];
   approvedAt: string | null;
 };
 
@@ -137,8 +148,26 @@ function longText(value: unknown, max: number): string {
   return value.replace(/\u0000/g, '').trim().slice(0, max);
 }
 
-function isStatus(value: unknown): value is DashboardStatus {
-  return value === 'pending_approval' || value === 'approved' || value === 'hold';
+function canonicalStatus(value: unknown): DashboardStatus | null {
+  if (typeof value !== 'string') return null;
+  const key = value.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (key === 'finished' || key === 'complete' || key === 'done') return 'completed';
+  if (key === 'rejected') return 'declined';
+  if (
+    key === 'pending_approval'
+    || key === 'pending'
+    || key === 'approved'
+    || key === 'hold'
+    || key === 'booked'
+    || key === 'declined'
+    || key === 'completed'
+  ) return key;
+  return null;
+}
+
+function optionalDollars(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null;
+  return priceOf(value);
 }
 
 function priceOf(value: unknown): number | null {
@@ -155,6 +184,17 @@ function ownerOf(row: { ownerId?: string }): string {
   return normalizeOwnerId(row.ownerId);
 }
 
+function displayBusinessName(row: { ownerId?: string; businessName?: string; trade?: string }): string {
+  const stored = text(row.businessName, 80);
+  if (stored) return stored;
+  const owner = ownerOf(row);
+  if (owner === JAYVER_OWNER_ID) return JAYVER_OWNER_NAME;
+  if (owner === JOHNPAUL_OWNER_ID) return JOHNPAUL_OWNER_NAME;
+  const fromEnv = text(process.env.BUSINESS_NAME, 80);
+  if (fromEnv) return fromEnv;
+  return text(row.trade, 40) || 'Your service company';
+}
+
 function publicEstimate(row: StoredEstimate): DashboardEstimate {
   return {
     id: row.id,
@@ -165,7 +205,12 @@ function publicEstimate(row: StoredEstimate): DashboardEstimate {
     trade: row.trade,
     customerName: row.customerName,
     phone: row.phone,
+    customerPhone: row.customerPhone || row.phone,
     email: row.email,
+    customerEmail: row.customerEmail || row.email,
+    businessName: displayBusinessName(row),
+    quoteLow: row.quoteLow ?? null,
+    quoteHigh: row.quoteHigh ?? null,
     address: row.address,
     equipment: row.equipment,
     issueTitle: row.issueTitle,
@@ -177,6 +222,8 @@ function publicEstimate(row: StoredEstimate): DashboardEstimate {
     lineItems: row.lineItems,
     total: row.total,
     ownerNote: row.ownerNote,
+    ownerNotes: row.ownerNotes || row.ownerNote,
+    notifications: row.notifications || [],
     approvedAt: row.approvedAt,
   };
 }
@@ -255,6 +302,38 @@ function readFrames(value: unknown): StoredFrame[] {
   return frames;
 }
 
+function readChannel(value: unknown): QuoteNotification['sms'] {
+  const record = asRecord(value) ?? {};
+  const status = record.status === 'sent' || record.status === 'skipped' || record.status === 'not_configured' || record.status === 'failed'
+    ? record.status
+    : 'failed';
+  const channel: QuoteNotification['sms'] = { to: text(record.to, 160), status };
+  if (typeof record.providerId === 'string' && record.providerId.trim()) channel.providerId = text(record.providerId, 120);
+  if (typeof record.error === 'string' && record.error.trim()) channel.error = text(record.error, 500);
+  return channel;
+}
+
+function readNotifications(value: unknown): QuoteNotification[] {
+  if (!Array.isArray(value)) return [];
+  const out: QuoteNotification[] = [];
+  for (const item of value) {
+    const record = asRecord(item);
+    if (!record || typeof record.id !== 'string' || record.event !== 'quote_approved') continue;
+    out.push({
+      id: text(record.id, 80),
+      sentAt: text(record.sentAt, 40) || new Date(0).toISOString(),
+      event: 'quote_approved',
+      businessName: text(record.businessName, 80),
+      subject: text(record.subject, 200),
+      message: longText(record.message, 4000),
+      sms: readChannel(record.sms),
+      email: readChannel(record.email),
+    });
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+
 function readOverview(value: unknown): CallOverview | null {
   const record = asRecord(value);
   if (!record || typeof record.headline !== 'string' || typeof record.problemSummary !== 'string') return null;
@@ -288,6 +367,7 @@ function readStored(value: unknown): StoredEstimate | null {
     frames: readFrames(record.frames),
     overview: readOverview(record.overview),
     analysisPending: record.analysisPending === true,
+    notifications: readNotifications(record.notifications),
   };
 }
 
@@ -364,9 +444,12 @@ function normalizeBody(
   const lineItems = parseLineItems(body.lineItems) ?? parseLineItems(body.lines) ?? [];
   const explicitTotal = priceOf(body.total);
   const total = explicitTotal === null ? lineItems.reduce((sum, item) => sum + item.price, 0) : explicitTotal;
-  const status = isStatus(body.status) ? body.status : 'pending_approval';
+  const status = canonicalStatus(body.status) ?? 'pending_approval';
   const createdAt = identity.createdAt || new Date().toISOString();
   const scopeOfWork = strings(body.scopeOfWork, 24, 500);
+  const phone = text(body.phone, 40) || text(body.customerPhone, 40);
+  const email = cleanEmail(text(body.email, 160) || text(body.customerEmail, 160));
+  const ownerNote = text(body.ownerNotes, 2000) || text(body.ownerNote, 2000) || text(body.notes, 2000) || text(body.note, 2000);
   return {
     id: identity.id,
     createdAt,
@@ -375,8 +458,13 @@ function normalizeBody(
     ownerId: normalizeOwnerId(body.ownerId),
     trade: text(body.trade, 40) || 'Home Services',
     customerName: text(body.customerName, 120) || text(body.name, 120),
-    phone: text(body.phone, 40) || text(body.customerPhone, 40),
-    email: text(body.email, 160),
+    phone,
+    customerPhone: phone,
+    email,
+    customerEmail: email,
+    businessName: text(body.businessName, 80),
+    quoteLow: optionalDollars(body.quoteLow),
+    quoteHigh: optionalDollars(body.quoteHigh),
     address: text(body.address, 200),
     equipment: text(body.equipment, 200),
     issueTitle: text(body.issueTitle, 200) || text(body.issue, 200),
@@ -387,11 +475,64 @@ function normalizeBody(
     scopeOfWork: scopeOfWork.length ? scopeOfWork : strings(body.scope, 24, 500),
     lineItems,
     total,
-    ownerNote: text(body.ownerNote, 2000) || text(body.note, 2000),
+    ownerNote,
+    ownerNotes: ownerNote,
+    notifications: [],
     approvedAt: status === 'approved' ? (typeof body.approvedAt === 'string' && body.approvedAt ? body.approvedAt : new Date().toISOString()) : null,
     sessionId: identity.sessionId,
     intakeId: identity.intakeId,
   };
+}
+
+export type OwnerCrmLead = {
+  id: string;
+  ownerId: string;
+  customerName: string;
+  equipment: string;
+  trade: string;
+  status: DashboardStatus;
+  total: number;
+  quoteLow: number | null;
+  quoteHigh: number | null;
+  issueTitle: string;
+  issueSummary: string;
+  overviewHeadline: string;
+  ownerNote: string;
+  hasVideo: boolean;
+  photoCount: number;
+  createdAt: string;
+};
+
+export function listOwnerCrm(ownerId = DEFAULT_OWNER_ID): OwnerCrmLead[] {
+  return listStored(ownerId).map((row) => ({
+    id: row.id,
+    ownerId: ownerOf(row),
+    customerName: row.customerName,
+    equipment: row.equipment || row.overview?.vehicleOrEquipment || '',
+    trade: row.trade,
+    status: row.status,
+    total: row.total,
+    quoteLow: row.quoteLow ?? null,
+    quoteHigh: row.quoteHigh ?? null,
+    issueTitle: row.issueTitle,
+    issueSummary: row.issueSummary,
+    overviewHeadline: row.overview?.headline || row.issueTitle,
+    ownerNote: row.ownerNote,
+    hasVideo: Boolean(row.videoExt) || row.media.some((item) => item.type === 'video'),
+    photoCount: (row.frames?.length || 0) + row.media.filter((item) => item.type === 'image').length,
+    createdAt: row.createdAt,
+  }));
+}
+
+export function patchOwnerEstimate(
+  ownerId: string,
+  id: string,
+  body: unknown,
+): { ok: true; estimate: DashboardEstimate } | { ok: false; status: number; error: string } {
+  const owner = normalizeOwnerId(ownerId);
+  const existing = findEstimate(id);
+  if (!existing || ownerOf(existing) !== owner) return { ok: false, status: 404, error: 'Estimate not found.' };
+  return patchDashboardEstimate(id, body);
 }
 
 function listStored(ownerId = DEFAULT_OWNER_ID): StoredEstimate[] {
@@ -455,7 +596,7 @@ export function saveDashboardEstimate(body: unknown): { created: boolean; estima
   const sentMedia = record.media !== undefined;
   const sentScope = record.scopeOfWork !== undefined || record.scope !== undefined;
   const sentTranscript = record.transcript !== undefined;
-  const sentStatus = isStatus(record.status);
+  const sentStatus = canonicalStatus(record.status);
   const sentTitle = record.issueTitle !== undefined || record.issue !== undefined;
   const sentSummary = record.issueSummary !== undefined || record.summary !== undefined || record.issue !== undefined;
   const keep = (incoming: string, previous: string) => incoming || previous;
@@ -470,7 +611,12 @@ export function saveDashboardEstimate(body: unknown): { created: boolean; estima
     trade: typeof record.trade === 'string' && fresh.trade ? fresh.trade : existing.trade,
     customerName: keep(fresh.customerName, existing.customerName),
     phone: keep(fresh.phone, existing.phone),
+    customerPhone: keep(fresh.phone, existing.customerPhone || existing.phone),
     email: keep(fresh.email, existing.email),
+    customerEmail: keep(fresh.email, existing.customerEmail || existing.email),
+    businessName: fresh.businessName || existing.businessName,
+    quoteLow: fresh.quoteLow ?? existing.quoteLow ?? null,
+    quoteHigh: fresh.quoteHigh ?? existing.quoteHigh ?? null,
     address: keep(fresh.address, existing.address),
     equipment: keep(fresh.equipment, existing.equipment),
     issueTitle: sentTitle && fresh.issueTitle && !looksLikeKeywordSoup(fresh.issueTitle) ? fresh.issueTitle : existing.issueTitle || fresh.issueTitle,
@@ -480,6 +626,7 @@ export function saveDashboardEstimate(body: unknown): { created: boolean; estima
     media: sentMedia ? fresh.media : existing.media,
     scopeOfWork: sentScope ? fresh.scopeOfWork : existing.scopeOfWork,
     ownerNote: fresh.ownerNote || existing.ownerNote,
+    ownerNotes: fresh.ownerNote || existing.ownerNotes || existing.ownerNote,
     status: reviewed || !sentStatus ? existing.status : fresh.status,
     approvedAt: reviewed || !sentStatus ? existing.approvedAt : fresh.status === 'approved' ? fresh.approvedAt : null,
     lineItems: reviewed || !sentLines ? existing.lineItems : fresh.lineItems,
@@ -498,8 +645,9 @@ export function patchDashboardEstimate(id: string, body: unknown): { ok: true; e
   if (!existing) return { ok: false, status: 404, error: 'Estimate not found.' };
   const record = asRecord(body);
   if (!record) return { ok: false, status: 400, error: 'Missing estimate updates.' };
-  if (record.status !== undefined && !isStatus(record.status)) {
-    return { ok: false, status: 400, error: 'Status must be pending_approval, approved, or hold.' };
+  const parsedStatus = canonicalStatus(record.status);
+  if (record.status !== undefined && !parsedStatus) {
+    return { ok: false, status: 400, error: 'Status must be pending, pending_approval, approved, booked, declined, completed, or hold.' };
   }
   let lineItems = existing.lineItems;
   if (record.lineItems !== undefined) {
@@ -515,13 +663,17 @@ export function patchDashboardEstimate(id: string, body: unknown): { ok: true; e
   } else if (record.lineItems !== undefined) {
     total = lineItems.reduce((sum, item) => sum + item.price, 0);
   }
-  const status = isStatus(record.status) ? record.status : existing.status;
-  const ownerNote = typeof record.ownerNote === 'string' ? text(record.ownerNote, 2000) : existing.ownerNote;
-  const approvedAt = status === 'approved' ? (existing.status === 'approved' && existing.approvedAt ? existing.approvedAt : new Date().toISOString()) : null;
-  const next: StoredEstimate = { ...existing, status, lineItems, total, ownerNote, approvedAt };
+  const status = parsedStatus ?? existing.status;
+  const noteSource = record.ownerNotes !== undefined ? record.ownerNotes : record.ownerNote !== undefined ? record.ownerNote : record.notes;
+  const ownerNote = typeof noteSource === 'string' ? text(noteSource, 2000) : existing.ownerNote;
+  const approvedAt = status === 'approved'
+    ? (existing.status === 'approved' && existing.approvedAt ? existing.approvedAt : new Date().toISOString())
+    : status === 'booked' || status === 'completed'
+      ? existing.approvedAt
+      : null;
+  const next: StoredEstimate = { ...existing, status, lineItems, total, ownerNote, ownerNotes: ownerNote, approvedAt };
   memory = load().map((item) => (item.id === existing.id ? next : item));
   persist();
-  if (status === 'approved' && existing.status !== 'approved') void notifyApproved(publicEstimate(next));
   return { ok: true, estimate: publicEstimate(next) };
 }
 
@@ -530,23 +682,6 @@ export function clearDashboardEstimates(ownerId = DEFAULT_OWNER_ID): void {
   memory = load().filter((item) => ownerOf(item) !== owner);
   persist();
   logInfo(`dashboard estimates cleared for ${owner}`);
-}
-
-async function notifyApproved(estimate: DashboardEstimate): Promise<void> {
-  try {
-    const config = deliveryConfig();
-    if (!config.twilio && !config.smtp && !config.webhook) return;
-    await deliverQuote({
-      toPhone: estimate.phone,
-      toEmail: estimate.email,
-      smsBody: `Your ${estimate.trade} estimate was approved. Total $${estimate.total}.`,
-      emailSubject: `Your ${estimate.trade} estimate was approved`,
-      emailBody: `${estimate.customerName || 'Hello'}, your estimate for ${estimate.issueTitle || estimate.trade} was approved. Total $${estimate.total}.`,
-      payload: { id: estimate.id, status: 'approved', total: estimate.total, source: estimate.source },
-    });
-  } catch {
-    /* Approval is already stored. A missing mailbox or SMS sender must not undo it. */
-  }
 }
 
 function emailIn(values: string[]): string {
@@ -682,14 +817,22 @@ export function publishBriefEstimate(brief: VisualBrief, ownerId?: string, optio
     const transcript = stripPromptLeak((brief.transcript || [])
       .map((line) => `${line.role === 'assistant' ? 'Assistant' : 'Homeowner'}: ${line.text}`)
       .join('\n'));
+    const email = cleanEmail(brief.customerEmail || '') || emailIn([...fieldValues, transcript]);
+    const phone = brief.customerPhone || '';
+    const grandLow = quote?.priced && typeof quote.priced.grandLowCents === 'number' ? Math.round(quote.priced.grandLowCents / 100) : null;
+    const grandHigh = quote?.priced && typeof quote.priced.grandHighCents === 'number' ? Math.round(quote.priced.grandHighCents / 100) : null;
     const saved = saveDashboardEstimate({
       sessionId: brief.id,
       intakeId: brief.id,
       ownerId: normalizeOwnerId(ownerId),
       trade: TRADE[brief.mode] || MODES[brief.mode]?.label || 'Home Services',
       customerName: brief.customerName || '',
-      phone: brief.customerPhone || '',
-      email: emailIn([...fieldValues, transcript]),
+      phone,
+      customerPhone: phone,
+      email,
+      customerEmail: email,
+      quoteLow: grandLow,
+      quoteHigh: grandHigh,
       address: brief.address || '',
       equipment: equipmentFrom(brief),
       issueTitle: brief.headline || fieldValues.find((item) => item.length > 0) || '',
@@ -1008,7 +1151,7 @@ export function mountDashboardApi(app: Express): void {
     sendFrame(req, res, file);
   });
 
-  app.patch('/api/dashboard/estimates/:id', (req, res) => {
+  app.patch('/api/dashboard/estimates/:id', async (req, res) => {
     const existing = load().find((item) => item.id === text(req.params.id, 80));
     if (existing) {
       const guard = authorizeOwner(req, ownerOf(existing));
@@ -1017,13 +1160,40 @@ export function mountDashboardApi(app: Express): void {
         return;
       }
     }
+    const before = existing?.status;
     const result = patchDashboardEstimate(req.params.id, req.body);
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    const sendFlag = asRecord(req.body)?.sendNotification === true;
+    const shouldNotify = result.estimate.status === 'approved' && (before !== 'approved' || sendFlag);
+    let notificationResult: QuoteNotification | null = null;
+    if (shouldNotify) {
+      const current = findEstimate(result.estimate.id);
+      if (current) {
+        try {
+          notificationResult = await sendQuoteApprovalNotice({
+            businessName: displayBusinessName(current),
+            customerName: current.customerName,
+            customerPhone: current.customerPhone || current.phone,
+            customerEmail: current.customerEmail || current.email,
+            total: current.total,
+            quoteLow: current.quoteLow ?? null,
+            quoteHigh: current.quoteHigh ?? null,
+            equipment: current.equipment || current.overview?.vehicleOrEquipment || '',
+            summary: current.issueSummary || current.overview?.problemSummary || current.issueTitle,
+          });
+          updateEstimateRecord(current.id, {
+            notifications: [...(current.notifications || []), notificationResult].slice(-40),
+          });
+        } catch (error) {
+          logError(error instanceof Error ? error.message : 'quote approval notice failed');
+        }
+      }
+    }
     const row = findEstimate(result.estimate.id);
-    res.json({ estimate: row ? presentEstimate(row, req) : result.estimate });
+    res.json({ estimate: row ? presentEstimate(row, req) : result.estimate, notificationResult });
   });
 
   app.delete('/api/dashboard/estimates', (req, res) => {
