@@ -11,6 +11,7 @@ export type StoredFrame = {
 };
 
 const TOKEN_MS = 14 * 24 * 60 * 60 * 1000;
+const TOKEN_BUCKET_MS = 24 * 60 * 60 * 1000;
 
 export function mediaRoot(): string {
   const configured = process.env.MEDIA_DIR?.trim();
@@ -39,7 +40,9 @@ function signPayload(payload: string): string {
 
 export function signMediaToken(estimateId: string, ownerId: string, now = Date.now()): string {
   if (!mediaSigningSecret()) return '';
-  const exp = now + TOKEN_MS;
+  // Round expiry up to the next UTC day so every dashboard refresh signs the same URL.
+  // A changing ?t= made the <video> reload and jump back to 0:00 mid-playback.
+  const exp = Math.ceil((now + TOKEN_MS) / TOKEN_BUCKET_MS) * TOKEN_BUCKET_MS;
   const payload = `${estimateId}|${ownerId}|${exp}`;
   const body = Buffer.from(payload).toString('base64url');
   return `${body}.${signPayload(payload)}`;
