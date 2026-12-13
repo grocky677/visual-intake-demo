@@ -24,8 +24,9 @@ import {
   type TurnDetection,
 } from '../shared/prompts';
 import { structureBrief } from './structure';
-import { applyPublicCors, modeFitsOrigin } from './cors';
-import { applyDashboardCors, dashboardCorsMiddleware, mountDashboardApi } from './dashboardEstimates';
+import { applyPublicCors, modeFitsOrigin, ownerIdForPost } from './cors';
+import { applyDashboardCors, dashboardCorsMiddleware, mountDashboardApi, requestedOwnerId } from './dashboardEstimates';
+import { runtimeBusinessName } from './siteConfig';
 import { resolveAuth } from './auth';
 import { demoSlugForMode } from '../shared/tenant';
 import { recordingDecision } from '../shared/recordingConsent';
@@ -125,7 +126,7 @@ async function configPayload(tenantId: string) {
   return {
     openaiConfigured: Boolean(process.env.OPENAI_API_KEY?.trim()),
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-    businessName: business?.name || (await getBusinessName()),
+    businessName: runtimeBusinessName(business?.name || (await getBusinessName())),
     accentColor: business?.accentColor || '#c9ad72',
     logoUrl: business?.logoUrl || '',
     liveModel: process.env.GEMINI_LIVE_MODEL || 'gemini-4-live',
@@ -257,7 +258,7 @@ app.post('/api/realtime/session', async (req, res) => {
   }
   const voice = resolveRealtimeVoice();
   const model = process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1';
-  const businessName = tenant.name;
+  const businessName = runtimeBusinessName(tenant.name);
   const resumeContext = cleanResumeContext(req.body?.resumeContext);
   const intake = cleanIntake(req.body.mode, req.body?.intake);
   try {
@@ -421,10 +422,12 @@ app.post('/api/briefs', async (req, res) => {
       res.status(400).json({ error: 'Choose a trade.' });
       return;
     }
-    if (!modeFitsOrigin(req.get('origin'), req.body.mode)) {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    if (!modeFitsOrigin(origin, req.body.mode)) {
       res.status(400).json({ error: 'This site only handles its own trade.' });
       return;
     }
+    const ownerId = ownerIdForPost(origin, requestedOwnerId(req.body, req.query.ownerId));
     const choice = req.body?.consentChoice === 'yes' || req.body?.consentChoice === 'no' ? req.body.consentChoice : null;
     const decision = recordingDecision(choice, Date.now());
     if (!decision) {
@@ -502,7 +505,7 @@ app.post('/api/briefs', async (req, res) => {
     await recordSpendNanos(0, new Date(), tenant.id, 1, 0);
     await noteTestCall(tenant.id);
     void emitTenantEvent(tenant.id, 'call.completed', { briefId: brief.id, mode: brief.mode });
-    const quoted = await ensureQuote(brief.id, false, tenant.id);
+    const quoted = await ensureQuote(brief.id, false, tenant.id, ownerId);
     console.log(`brief created ${brief.id} ${brief.mode} ${brief.urgency} ${brief.source}`);
     res.status(201).json({ ...(quoted ?? brief), intakeToken: brief.intakeToken });
   } catch (error) {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createBrief, uploadRecording } from '../api';
-import { apiUrl, apiWsUrl } from '../lib/endpoint';
+import { apiUrl, apiWsUrl, configuredOwnerId } from '../lib/endpoint';
 import { getAudioContext, getPlaybackEnd, playPcmBase64, stopPlayback, unlockAudio } from '../lib/audio';
 import { grabFrame } from '../lib/capture';
 import { startMic } from '../lib/mic';
@@ -946,6 +946,7 @@ export function useCallSession() {
       recordingOptOut: optOutRef.current,
       consentChoice: optOutRef.current ? 'no' : 'yes',
       tenantSlug: slugRef.current || undefined,
+      ownerId: configuredOwnerId(),
       latencyMs: latencyRef.current,
     };
     teardownMedia();

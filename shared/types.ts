@@ -72,6 +72,8 @@ export type CreateBriefInput = {
   recordingOptOut?: boolean;
   consentChoice?: 'yes' | 'no';
   tenantSlug?: string;
+  /** Dashboard slice. Standalone builds send the baked owner id. */
+  ownerId?: string;
   qualityScore?: number | null;
   latencyMs?: number | null;
 };

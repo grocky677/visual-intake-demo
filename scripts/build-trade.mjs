@@ -2,12 +2,11 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-const SLUGS = ['hvac', 'plumbing', 'roofing', 'electrical', 'appliance-repair', 'auto-body'];
+/** Roofing and electrical sites were taken down and are not build targets. */
+const SLUGS = ['hvac', 'plumbing', 'appliance-repair', 'auto-body'];
 const HEADLINES = {
   hvac: 'Heating & Cooling',
   plumbing: 'Plumbing',
-  roofing: 'Roofing',
-  electrical: 'Electrical',
   'appliance-repair': 'Appliance Repair',
   'auto-body': 'Auto Body & Detailing',
 };
@@ -18,7 +17,7 @@ if (!SLUGS.includes(slug)) {
   process.exit(1);
 }
 
-const api = (process.env.API_BASE_URL || 'https://visual-intake-demo.onrender.com').trim().replace(/\/+$/, '');
+const api = (process.env.API_BASE_URL || process.env.API_ORIGIN || 'https://visual-intake-demo.onrender.com').trim().replace(/\/+$/, '');
 let parsed;
 try {
   parsed = new URL(api);
@@ -31,11 +30,17 @@ if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
   process.exit(1);
 }
 
+const rawOwner = (process.env.OWNER_ID || '').trim().toLowerCase();
+const ownerId = /^[a-z0-9-]{1,40}$/.test(rawOwner) ? rawOwner : 'demo';
+const businessName = (process.env.BUSINESS_NAME || '').trim();
+
 const env = {
   ...process.env,
   TRADE_SLUG: slug,
   VITE_TRADE_SLUG: slug,
   VITE_API_BASE_URL: api,
+  VITE_OWNER_ID: ownerId,
+  VITE_BUSINESS_NAME: businessName,
 };
 
 const result = spawnSync(process.execPath, [path.join('node_modules', 'vite', 'bin', 'vite.js'), 'build'], {
@@ -58,6 +63,11 @@ if (existsSync(manifestPath)) {
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
 }
 
+writeFileSync(
+  path.join(outDir, 'trade-build.json'),
+  JSON.stringify({ tradeSlug: slug, ownerId, businessName, apiOrigin: api }, null, 2) + '\n',
+);
+
 const indexPath = path.join(outDir, 'index.html');
 const html = readFileSync(indexPath, 'utf8');
 const banned = [/Noblezu/i, /Ember/i, /All modes/, /Heating & Cooling \/ Plumbing/];
@@ -74,12 +84,18 @@ if (!bundle.includes(api)) {
   console.error('Built JavaScript does not call ' + api);
   process.exit(1);
 }
+if (businessName && !bundle.includes(businessName)) {
+  console.error('Built JavaScript is missing the business name');
+  process.exit(1);
+}
+if (!bundle.includes(ownerId)) {
+  console.error('Built JavaScript is missing the owner id');
+  process.exit(1);
+}
 
 const COPY_FILE = {
   hvac: 'hvac.ts',
   plumbing: 'plumbing.ts',
-  roofing: 'roofing.ts',
-  electrical: 'electrical.ts',
   'appliance-repair': 'appliance.ts',
   'auto-body': 'autoBody.ts',
 };
@@ -107,4 +123,4 @@ if (slug !== 'hvac') {
   }
 }
 console.log('Disclaimer: ' + safety);
-console.log('Built ' + slug + ' into dist-trade/ with API ' + api);
+console.log('Built ' + slug + ' owner ' + ownerId + ' into dist-trade/ with API ' + api);

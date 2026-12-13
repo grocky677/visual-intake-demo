@@ -10,7 +10,7 @@ import { readLiveKey } from '../lib/key';
 import { useCallSession } from '../session/useCallSession';
 import { DEFAULT_BUSINESS_NAME } from '../../shared/clean';
 import type { Intake } from '../../shared/intake';
-import { apiUrl, configuredTrade } from '../lib/endpoint';
+import { apiUrl, configuredTrade, lockedBusinessName } from '../lib/endpoint';
 import { resolveCedarProvider } from '../../shared/provider';
 import {
   INTAKE,
@@ -54,7 +54,8 @@ export function CallPage() {
   const mode = routeMode || tenantMode;
   const session = useCallSession();
   const info = mode ? MODES[mode] : null;
-  const [businessName, setBusinessName] = useState(DEFAULT_BUSINESS_NAME);
+  const lockedName = lockedBusinessName();
+  const [businessName, setBusinessName] = useState(lockedName || DEFAULT_BUSINESS_NAME);
   const [openaiConfigured, setOpenaiConfigured] = useState(false);
   const geminiConfigured = false;
   const liveModel = 'gemini-4-live';
@@ -88,7 +89,7 @@ export function CallPage() {
           if (!cancel) setGate('open');
           return;
         }
-        setBusinessName(config.name || DEFAULT_BUSINESS_NAME);
+        if (!lockedName) setBusinessName(config.name || DEFAULT_BUSINESS_NAME);
         setOpenaiConfigured(Boolean(config.openaiConfigured));
         setAccent(config.accentColor || '');
         setLogoUrl(config.logoUrl || '');
@@ -108,7 +109,7 @@ export function CallPage() {
     return () => {
       cancel = true;
     };
-  }, [slug, routeMode]);
+  }, [slug, routeMode, lockedName]);
 
   useEffect(() => {
     if (!info) return;
