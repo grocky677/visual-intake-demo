@@ -5,10 +5,30 @@ import type { JobQuote } from '../shared/crm';
 import { MODES } from '../shared/modes';
 import { DEFAULT_OWNER_ID, normalizeOwnerId } from '../shared/ownerId';
 import type { Mode, VisualBrief } from '../shared/types';
+import { prepareFrames } from '../shared/frameSet';
+import { stripPromptLeak } from '../shared/promptLeak';
 import { DASHBOARD_ORIGIN, applyPublicCors, modeFromTradeLabel, ownerIdForPost, publicCorsMiddleware, publicCorsOrigin, tradeModeError } from './cors';
 import { authorizeOwner, loginOwner, ownerProfile, sessionFromRequest } from './dashboardAuth';
+import {
+  chaptersFor,
+  decodeDataUrl,
+  frameFile,
+  looksLikeJpeg,
+  parseMultipart,
+  publicBaseFor,
+  readMediaToken,
+  sendFrame,
+  sendVideo,
+  signMediaToken,
+  verifyMediaToken,
+  videoFile,
+  writeFrameFiles,
+  writeVideoFile,
+  type StoredFrame,
+} from './estimateMedia';
 import { logError, logInfo } from './log';
 import { deliverQuote, deliveryConfig } from './notify';
+import { deterministicOverview, generateOverview, looksLikeKeywordSoup, type CallOverview, type OverviewInput } from './overview';
 
 /** Jet Owner Dashboard reads this store cross-origin. */
 export { DASHBOARD_ORIGIN };
@@ -59,6 +79,13 @@ export type DashboardEstimate = {
 type StoredEstimate = DashboardEstimate & {
   sessionId: string;
   intakeId: string;
+  videoExt?: string;
+  videoMimeType?: string;
+  videoDurationSec?: number;
+  hasAudio?: boolean;
+  frames?: StoredFrame[];
+  overview?: CallOverview | null;
+  analysisPending?: boolean;
 };
 
 const TRADE: Record<Mode, string> = {
@@ -207,6 +234,42 @@ function persist(): void {
   }
 }
 
+function finiteNumber(value: unknown): number {
+  const number = typeof value === 'number' ? value : Number.NaN;
+  return Number.isFinite(number) ? number : 0;
+}
+
+function readFrames(value: unknown): StoredFrame[] {
+  if (!Array.isArray(value)) return [];
+  const frames: StoredFrame[] = [];
+  for (const item of value) {
+    const record = asRecord(item);
+    if (!record || typeof record.id !== 'string' || !/^frame-\d+$/.test(record.id)) continue;
+    frames.push({
+      id: record.id,
+      label: text(record.label, 80) || 'Photo',
+      timestampSec: Math.max(0, Math.round(finiteNumber(record.timestampSec))),
+    });
+    if (frames.length >= 12) break;
+  }
+  return frames;
+}
+
+function readOverview(value: unknown): CallOverview | null {
+  const record = asRecord(value);
+  if (!record || typeof record.headline !== 'string' || typeof record.problemSummary !== 'string') return null;
+  return {
+    headline: text(record.headline, 160),
+    problemSummary: text(record.problemSummary, 600),
+    affectedAreas: strings(record.affectedAreas, 6, 80),
+    keyFindings: strings(record.keyFindings, 6, 240),
+    recommendedAction: text(record.recommendedAction, 240),
+    vehicleOrEquipment: text(record.vehicleOrEquipment, 140),
+    transcriptSummary: text(record.transcriptSummary, 320),
+    source: record.source === 'openai' ? 'openai' : 'deterministic',
+  };
+}
+
 function readStored(value: unknown): StoredEstimate | null {
   const record = asRecord(value);
   if (!record || typeof record.id !== 'string' || !record.id) return null;
@@ -216,7 +279,16 @@ function readStored(value: unknown): StoredEstimate | null {
     sessionId: text(record.sessionId, 80),
     intakeId: text(record.intakeId, 80),
   });
-  return normalized;
+  return {
+    ...normalized,
+    videoExt: text(record.videoExt, 8),
+    videoMimeType: text(record.videoMimeType, 80),
+    videoDurationSec: Math.max(0, Math.round(finiteNumber(record.videoDurationSec))),
+    hasAudio: record.hasAudio === true,
+    frames: readFrames(record.frames),
+    overview: readOverview(record.overview),
+    analysisPending: record.analysisPending === true,
+  };
 }
 
 function strings(value: unknown, maxItems: number, maxLen: number): string[] {
@@ -238,7 +310,7 @@ function parseMedia(value: unknown): DashboardMedia[] {
     const record = asRecord(item);
     if (!record) continue;
     const url = text(record.url, 2000);
-    if (!url) continue;
+    if (!url || url.startsWith('data:')) continue;
     const type = record.type === 'video' ? 'video' : 'image';
     media.push({
       type,
@@ -272,14 +344,14 @@ function parseLineItems(value: unknown): DashboardLineItem[] | null {
 }
 
 function transcriptText(value: unknown): string {
-  if (typeof value === 'string') return longText(value, 20_000);
+  if (typeof value === 'string') return stripPromptLeak(longText(value, 20_000)).slice(0, 20_000);
   if (!Array.isArray(value)) return '';
   const lines: string[] = [];
   for (const item of value) {
     const record = asRecord(item);
     if (!record || typeof record.text !== 'string') continue;
     const who = record.role === 'assistant' ? 'Assistant' : 'Homeowner';
-    const line = text(record.text, 2000);
+    const line = stripPromptLeak(text(record.text, 2000));
     if (line) lines.push(`${who}: ${line}`);
   }
   return lines.join('\n').slice(0, 20_000);
@@ -322,13 +394,12 @@ function normalizeBody(
   };
 }
 
-function listNewest(ownerId = DEFAULT_OWNER_ID): DashboardEstimate[] {
+function listStored(ownerId = DEFAULT_OWNER_ID): StoredEstimate[] {
   const owner = normalizeOwnerId(ownerId);
   return load()
     .filter((item) => ownerOf(item) === owner)
     .slice()
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
-    .map(publicEstimate);
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
 }
 
 export function requestedOwnerId(body: unknown, queryOwner: unknown): string {
@@ -385,6 +456,8 @@ export function saveDashboardEstimate(body: unknown): { created: boolean; estima
   const sentScope = record.scopeOfWork !== undefined || record.scope !== undefined;
   const sentTranscript = record.transcript !== undefined;
   const sentStatus = isStatus(record.status);
+  const sentTitle = record.issueTitle !== undefined || record.issue !== undefined;
+  const sentSummary = record.issueSummary !== undefined || record.summary !== undefined || record.issue !== undefined;
   const keep = (incoming: string, previous: string) => incoming || previous;
   const next: StoredEstimate = {
     ...existing,
@@ -400,8 +473,8 @@ export function saveDashboardEstimate(body: unknown): { created: boolean; estima
     email: keep(fresh.email, existing.email),
     address: keep(fresh.address, existing.address),
     equipment: keep(fresh.equipment, existing.equipment),
-    issueTitle: keep(fresh.issueTitle, existing.issueTitle),
-    issueSummary: keep(fresh.issueSummary, existing.issueSummary),
+    issueTitle: sentTitle && fresh.issueTitle && !looksLikeKeywordSoup(fresh.issueTitle) ? fresh.issueTitle : existing.issueTitle || fresh.issueTitle,
+    issueSummary: sentSummary && fresh.issueSummary && !looksLikeKeywordSoup(fresh.issueSummary) ? fresh.issueSummary : existing.issueSummary || fresh.issueSummary,
     urgency: typeof record.urgency === 'string' && fresh.urgency ? fresh.urgency : existing.urgency,
     transcript: sentTranscript && fresh.transcript ? fresh.transcript : existing.transcript,
     media: sentMedia ? fresh.media : existing.media,
@@ -411,6 +484,7 @@ export function saveDashboardEstimate(body: unknown): { created: boolean; estima
     approvedAt: reviewed || !sentStatus ? existing.approvedAt : fresh.status === 'approved' ? fresh.approvedAt : null,
     lineItems: reviewed || !sentLines ? existing.lineItems : fresh.lineItems,
     total: reviewed ? existing.total : sentTotal ? fresh.total : sentLines ? fresh.lineItems.reduce((sum, item) => sum + item.price, 0) : existing.total,
+    analysisPending: sentSummary && fresh.issueSummary && !looksLikeKeywordSoup(fresh.issueSummary) ? false : existing.analysisPending,
   };
   memory = rows.map((item) => (item.id === existing.id ? next : item));
   persist();
@@ -535,17 +609,79 @@ function mediaFromBrief(brief: VisualBrief): DashboardMedia[] {
   return media;
 }
 
-/** Upsert the free estimate for a real homeowner brief. Sample seeds are ignored. Never throws. */
-export function publishBriefEstimate(brief: VisualBrief, ownerId?: string): DashboardEstimate | null {
+export function findEstimate(id: string): StoredEstimate | undefined {
+  const safe = text(id, 80);
+  if (!safe) return undefined;
+  return load().find((item) => item.id === safe);
+}
+
+export function updateEstimateRecord(id: string, patch: Partial<StoredEstimate>): StoredEstimate | null {
+  const safe = text(id, 80);
+  const rows = load();
+  const existing = rows.find((item) => item.id === safe);
+  if (!existing) return null;
+  const next: StoredEstimate = { ...existing, ...patch, id: existing.id, ownerId: existing.ownerId, createdAt: existing.createdAt };
+  memory = rows.map((item) => (item.id === safe ? next : item));
+  persist();
+  return next;
+}
+
+function overviewInput(row: StoredEstimate, images: { label: string; base64: string }[] = []): OverviewInput {
+  const photoLabels = (row.frames || []).map((frame) => frame.label);
+  for (const item of row.media) {
+    if (item.type === 'image' && item.label) photoLabels.push(item.label);
+  }
+  return {
+    trade: row.trade,
+    mode: modeFromTradeLabel(row.trade),
+    customerName: row.customerName,
+    equipment: row.equipment,
+    transcript: row.transcript,
+    intakeText: '',
+    photoLabels,
+    images,
+  };
+}
+
+function frameImages(row: StoredEstimate): { label: string; base64: string }[] {
+  const images: { label: string; base64: string }[] = [];
+  for (const frame of (row.frames || []).slice(0, 4)) {
+    const file = frameFile(row.id, frame.id);
+    if (!file) continue;
+    try {
+      const bytes = fs.readFileSync(file);
+      if (bytes.length > 1_500_000) continue;
+      images.push({ label: frame.label, base64: bytes.toString('base64') });
+    } catch {
+      /* a missing frame does not block the overview */
+    }
+  }
+  return images;
+}
+
+function polishStoredOverview(row: StoredEstimate): StoredEstimate {
+  if (row.overview?.source === 'openai') return row;
+  const overview = deterministicOverview(overviewInput(row));
+  const title = !row.issueTitle || looksLikeKeywordSoup(row.issueTitle) ? overview.headline : row.issueTitle;
+  const summary = !row.issueSummary || looksLikeKeywordSoup(row.issueSummary) ? overview.problemSummary : row.issueSummary;
+  return updateEstimateRecord(row.id, {
+    overview,
+    issueTitle: title,
+    issueSummary: summary,
+    analysisPending: Boolean(process.env.OPENAI_API_KEY?.trim()),
+  }) || row;
+}
+export function publishBriefEstimate(brief: VisualBrief, ownerId?: string, options?: { allowUnquoted?: boolean }): DashboardEstimate | null {
   try {
-    if (!brief?.quote || brief.source === 'sample') return null;
+    if (!brief || brief.source === 'sample') return null;
+    if (!brief.quote && !options?.allowUnquoted) return null;
     const quote = brief.quote;
-    const priced = lineItemsFromQuote(quote);
-    const scope = quote.scope?.procedure?.length ? quote.scope.procedure : quote.scope?.jobSummary || [];
+    const priced = quote ? lineItemsFromQuote(quote) : { lineItems: [], total: 0 };
+    const scope = quote?.scope?.procedure?.length ? quote.scope.procedure : quote?.scope?.jobSummary || [];
     const fieldValues = Object.values(brief.fields || {});
-    const transcript = (brief.transcript || [])
+    const transcript = stripPromptLeak((brief.transcript || [])
       .map((line) => `${line.role === 'assistant' ? 'Assistant' : 'Homeowner'}: ${line.text}`)
-      .join('\n');
+      .join('\n'));
     const saved = saveDashboardEstimate({
       sessionId: brief.id,
       intakeId: brief.id,
@@ -567,7 +703,9 @@ export function publishBriefEstimate(brief: VisualBrief, ownerId?: string): Dash
       ownerNote: '',
       status: 'pending_approval',
     });
-    return saved.estimate;
+    const row = findEstimate(saved.estimate.id);
+    if (row) polishStoredOverview(row);
+    return publicEstimate(findEstimate(saved.estimate.id) || row || (saved.estimate as StoredEstimate));
   } catch (error) {
     logError(error instanceof Error ? error.message : 'dashboard estimate sync failed');
     return null;
@@ -576,6 +714,170 @@ export function publishBriefEstimate(brief: VisualBrief, ownerId?: string): Dash
 
 function queryOwner(value: unknown): string {
   return normalizeOwnerId(typeof value === 'string' ? value : '');
+}
+
+function presentEstimate(row: StoredEstimate, req: Request): Record<string, unknown> {
+  const pub = publicEstimate(row);
+  const base = publicBaseFor(req);
+  const token = signMediaToken(row.id, ownerOf(row));
+  const query = token ? `?t=${encodeURIComponent(token)}` : '';
+  const videoReady = Boolean(row.videoExt && videoFile(row.id, row.videoExt));
+  const videoUrl = videoReady ? `${base}/api/dashboard/media/${encodeURIComponent(row.id)}/video${query}` : '';
+  const photos = (row.frames || []).map((frame) => ({
+    id: frame.id,
+    url: `${base}/api/dashboard/media/${encodeURIComponent(row.id)}/frames/${frame.id}${query}`,
+    label: frame.label,
+    timestampSec: frame.timestampSec,
+  }));
+  const duration = row.videoDurationSec || 0;
+  const mime = row.videoMimeType || (videoReady ? (row.videoExt === 'mp4' ? 'video/mp4' : 'video/webm') : '');
+  const problem = row.overview?.problemSummary || pub.issueSummary;
+  return {
+    ...pub,
+    issueTitle: row.overview && looksLikeKeywordSoup(pub.issueTitle) ? row.overview.headline : pub.issueTitle,
+    issueSummary: row.overview && looksLikeKeywordSoup(pub.issueSummary) ? problem : pub.issueSummary,
+    issue: problem,
+    summary: problem,
+    overview: row.overview ?? null,
+    videoUrl,
+    videoMimeType: mime,
+    videoDurationSec: duration,
+    hasAudio: row.hasAudio === true,
+    photos,
+    media: { videoUrl, videoMimeType: mime, videoDurationSec: duration, hasAudio: row.hasAudio === true, photos, chapters: chaptersFor(duration) },
+  };
+}
+
+function asNumber(value: unknown, fallback = 0): number {
+  const number = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : Number.NaN;
+  return Number.isFinite(number) ? number : fallback;
+}
+
+function photosFrom(record: Record<string, unknown>, mode: string): { label: string; token: string; timestampSec: number; bytes: Buffer }[] {
+  const value = record.photos ?? record.frames;
+  if (!Array.isArray(value)) return [];
+  const photos: { label: string; token: string; timestampSec: number; bytes: Buffer }[] = [];
+  for (const item of value) {
+    const photo = asRecord(item);
+    if (!photo) continue;
+    const raw = photo.dataUrl ?? photo.base64;
+    const bytes = decodeDataUrl(raw, 'image', 2_000_000);
+    if (!bytes || !looksLikeJpeg(bytes)) continue;
+    photos.push({
+      label: text(photo.label, 80) || 'Photo',
+      token: bytes.toString('base64'),
+      timestampSec: Math.max(0, Math.round(asNumber(photo.timestampSec, photos.length * 4))),
+      bytes,
+    });
+  }
+  return prepareFrames(mode, photos);
+}
+
+export function ingestEstimateMedia(id: string, body: unknown, query: Request['query'] = {}): StoredEstimate | null {
+  const row = findEstimate(id);
+  if (!row) return null;
+  const record = asRecord(body) ?? {};
+  let next = row;
+  const videoRaw = record.videoBase64 ?? record.video;
+  const videoBytes = typeof videoRaw === 'string' ? decodeDataUrl(videoRaw, 'video', 40_000_000) : null;
+  if (videoBytes && videoBytes.length > 32) {
+    const mime = text(record.videoMimeType, 80) || text(query.mime, 80) || 'video/webm';
+    const written = writeVideoFile(id, videoBytes, mime);
+    const duration = Math.max(0, Math.round(asNumber(record.videoDurationSec ?? query.durationSec, 0)));
+    const hasAudio = record.hasAudio === true || record.hasAudio === 'true' || query.hasAudio === '1' || query.hasAudio === 'true';
+    next = updateEstimateRecord(id, { videoExt: written.ext, videoMimeType: written.mime, videoDurationSec: duration, hasAudio }) || next;
+  }
+  const photos = photosFrom(record, modeFromTradeLabel(row.trade) || row.trade || 'hvac');
+  if (photos.length) {
+    const frames = writeFrameFiles(id, photos.map((photo) => ({ label: photo.label, bytes: photo.bytes, timestampSec: photo.timestampSec })));
+    next = updateEstimateRecord(id, { frames }) || next;
+  }
+  return findEstimate(id) || next;
+}
+
+export function attachEstimateVideo(id: string, bytes: Buffer, mime: string, durationSec: number, hasAudio: boolean): StoredEstimate | null {
+  if (!findEstimate(id) || bytes.length < 32) return null;
+  const written = writeVideoFile(id, bytes, mime || 'video/webm');
+  return updateEstimateRecord(id, {
+    videoExt: written.ext,
+    videoMimeType: written.mime,
+    videoDurationSec: Math.max(0, Math.round(durationSec)),
+    hasAudio,
+  });
+}
+
+async function finishOverview(id: string): Promise<void> {
+  const latest = findEstimate(id);
+  if (!latest) return;
+  const overview = await generateOverview(overviewInput(latest, frameImages(latest)));
+  const after = findEstimate(id);
+  if (!after || after.analysisPending === false) return;
+  if (overview.source !== 'openai') {
+    updateEstimateRecord(id, { analysisPending: false });
+    return;
+  }
+  updateEstimateRecord(id, {
+    overview,
+    issueTitle: overview.headline,
+    issueSummary: overview.problemSummary,
+    analysisPending: false,
+  });
+}
+
+export async function settleOverview(id: string, sync: boolean): Promise<void> {
+  const row = findEstimate(id);
+  if (!row) return;
+  if (row.overview?.source !== 'openai') polishStoredOverview(row);
+  const pending = Boolean(process.env.OPENAI_API_KEY?.trim()) && findEstimate(id)?.overview?.source !== 'openai';
+  if (!pending) {
+    updateEstimateRecord(id, { analysisPending: false });
+    return;
+  }
+  if (sync) {
+    await finishOverview(id);
+    return;
+  }
+  void finishOverview(id).catch((error) => logError(error instanceof Error ? error.message : 'overview failed'));
+}
+
+function canWriteEstimate(req: Request, row: StoredEstimate): boolean {
+  if (authorizeOwner(req, ownerOf(row)).ok) return true;
+  const origin = requestOrigin(req);
+  return Boolean(origin) && ownerIdForPost(origin, ownerOf(row)) === ownerOf(row);
+}
+
+function readRawBody(req: Request, limit: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(Object.assign(new Error('payload'), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+function mediaDenied(req: Request, res: Response, row: StoredEstimate): boolean {
+  const token = typeof req.query.t === 'string' ? req.query.t : '';
+  const parsed = readMediaToken(token);
+  if (parsed && parsed.estimateId === row.id && parsed.ownerId !== ownerOf(row)) {
+    applyPublicCors(req, res);
+    res.status(403).json({ error: 'This recording belongs to another owner.' });
+    return true;
+  }
+  if (!verifyMediaToken(token, row.id, ownerOf(row))) {
+    applyPublicCors(req, res);
+    res.status(401).json({ error: 'Sign in required.' });
+    return true;
+  }
+  return false;
 }
 
 export function mountDashboardApi(app: Express): void {
@@ -607,10 +909,10 @@ export function mountDashboardApi(app: Express): void {
       res.status(guard.status).json({ error: guard.error });
       return;
     }
-    res.json({ estimates: listNewest(ownerId) });
+    res.json({ estimates: listStored(ownerId).map((row) => presentEstimate(row, req)) });
   });
 
-  app.post('/api/dashboard/estimates', (req, res) => {
+  app.post('/api/dashboard/estimates', async (req, res) => {
     const origin = requestOrigin(req);
     const locked = tradeModeError(origin, estimateMode(req.body));
     if (locked) {
@@ -620,7 +922,90 @@ export function mountDashboardApi(app: Express): void {
     const ownerId = ownerIdForPost(origin, requestedOwnerId(req.body, req.query.ownerId));
     const record = asRecord(req.body) ?? {};
     const saved = saveDashboardEstimate({ ...record, ownerId });
-    res.status(201).json({ estimate: saved.estimate });
+    ingestEstimateMedia(saved.estimate.id, req.body, req.query);
+    const sync = req.query.syncAnalysis === 'true';
+    await settleOverview(saved.estimate.id, sync);
+    const row = findEstimate(saved.estimate.id);
+    res.status(201).json({ estimate: row ? presentEstimate(row, req) : saved.estimate });
+  });
+
+  app.post('/api/dashboard/estimates/:id/media', async (req, res) => {
+    const existing = findEstimate(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Estimate not found.' });
+      return;
+    }
+    if (!canWriteEstimate(req, existing)) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const type = (req.get('content-type') || '').toLowerCase();
+    try {
+      if (type.startsWith('video/') || type.startsWith('application/octet-stream')) {
+        const bytes = await readRawBody(req, 50 * 1024 * 1024);
+        const duration = asNumber(req.query.durationSec, 0);
+        const hasAudio = req.query.hasAudio !== '0' && req.query.hasAudio !== 'false';
+        attachEstimateVideo(existing.id, bytes, type.startsWith('video/') ? type.split(';')[0] : 'video/webm', duration, hasAudio);
+      } else if (type.includes('multipart/form-data')) {
+        const bytes = await readRawBody(req, 50 * 1024 * 1024);
+        const parsed = parseMultipart(bytes, type);
+        const video = parsed.files.find((file) => file.name === 'video' || file.mime.startsWith('video/'));
+        if (video) {
+          const duration = asNumber(parsed.fields.videoDurationSec || req.query.durationSec, 0);
+          const hasAudio = parsed.fields.hasAudio !== '0' && parsed.fields.hasAudio !== 'false';
+          attachEstimateVideo(existing.id, video.data, video.mime || 'video/webm', duration, hasAudio);
+        }
+        if (parsed.fields.photos) {
+          try {
+            ingestEstimateMedia(existing.id, { photos: JSON.parse(parsed.fields.photos) }, req.query);
+          } catch {
+            /* photos field was not JSON */
+          }
+        }
+      } else {
+        ingestEstimateMedia(existing.id, req.body, req.query);
+      }
+    } catch (error) {
+      const status = error && typeof error === 'object' && 'status' in error && error.status === 413 ? 413 : 400;
+      res.status(status).json({ error: status === 413 ? 'Video is too large.' : 'Could not save the call media.' });
+      return;
+    }
+    const row = findEstimate(existing.id);
+    res.status(201).json({ estimate: row ? presentEstimate(row, req) : { id: existing.id } });
+  });
+
+  app.get('/api/dashboard/media/:estimateId/video', (req, res) => {
+    const row = findEstimate(req.params.estimateId);
+    if (!row || !row.videoExt) {
+      applyPublicCors(req, res);
+      res.status(404).json({ error: 'No call video for this estimate.' });
+      return;
+    }
+    if (mediaDenied(req, res, row)) return;
+    const file = videoFile(row.id, row.videoExt);
+    if (!file) {
+      applyPublicCors(req, res);
+      res.status(404).json({ error: 'No call video for this estimate.' });
+      return;
+    }
+    sendVideo(req, res, file, row.videoMimeType || 'video/webm');
+  });
+
+  app.get('/api/dashboard/media/:estimateId/frames/:frameId', (req, res) => {
+    const row = findEstimate(req.params.estimateId);
+    if (!row) {
+      applyPublicCors(req, res);
+      res.status(404).json({ error: 'Photo not found.' });
+      return;
+    }
+    if (mediaDenied(req, res, row)) return;
+    const file = frameFile(row.id, req.params.frameId);
+    if (!file) {
+      applyPublicCors(req, res);
+      res.status(404).json({ error: 'Photo not found.' });
+      return;
+    }
+    sendFrame(req, res, file);
   });
 
   app.patch('/api/dashboard/estimates/:id', (req, res) => {
@@ -637,7 +1022,8 @@ export function mountDashboardApi(app: Express): void {
       res.status(result.status).json({ error: result.error });
       return;
     }
-    res.json({ estimate: result.estimate });
+    const row = findEstimate(result.estimate.id);
+    res.json({ estimate: row ? presentEstimate(row, req) : result.estimate });
   });
 
   app.delete('/api/dashboard/estimates', (req, res) => {

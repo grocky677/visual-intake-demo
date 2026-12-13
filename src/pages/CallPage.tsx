@@ -161,8 +161,11 @@ export function CallPage() {
     }
     // Everything that unlocks sound has to happen here, inside the tap and before any await.
     const ctx = unlockAudio();
+    // Resume inside this click so the mixed mic + agent track is not left suspended.
+    void ctx.resume();
     const audioEl = createCallAudio();
     const mixer = createCallMixer(ctx);
+    mixer.resume();
     const resolved = resolveCedarProvider({ pastedKey: readLiveKey(), openaiConfigured, configLoaded });
     if (!resolved.provider) {
       audioEl.remove();
@@ -330,13 +333,13 @@ export function CallPage() {
         <main className="page">
           <section className="done-card">
             <p className="kicker">Visual job brief</p>
-            <h1 className="serif">{session.saveError ? 'The brief did not save' : 'Sent to the desk'}</h1>
+            <h1 className="serif">{session.saveError ? 'The brief did not save' : "Brief saved — you're all set!"}</h1>
             {brief && (
               <p className={`badge badge-${brief.urgency}`} data-testid="done-urgency">
                 {URGENCY_LABEL[brief.urgency]}
               </p>
             )}
-            <p data-testid="done-summary">{session.saveError || brief?.summary}</p>
+            <p data-testid="done-summary">{session.saveError || 'Your call, photos, and video are saved. You can leave this page.'}</p>
             <p className="fine">
               {businessName} will review the frames. A lead tech approves any estimate before it is final. Nothing on this call was a binding price.
             </p>

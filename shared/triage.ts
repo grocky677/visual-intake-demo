@@ -1,4 +1,6 @@
 import { clip } from './clean';
+import { relabelGenericFrames } from './frameSet';
+import { stripPromptLeak } from './promptLeak';
 import { safetyBanner as applianceSafetyBanner } from './copy/appliance';
 import { safetyBanner as autoSafetyBanner } from './copy/autoBody';
 import { safetyBanner as electricalSafetyBanner } from './copy/electrical';
@@ -142,11 +144,12 @@ export type LocalBrief = {
 };
 
 function userTextOf(transcript: TranscriptLine[]): string {
-  return transcript
-    .filter((line) => line.role === 'user')
-    .map((line) => line.text)
-    .join('\n')
-    .trim();
+  return stripPromptLeak(
+    transcript
+      .filter((line) => line.role === 'user')
+      .map((line) => line.text)
+      .join('\n'),
+  );
 }
 
 function findListed(text: string, items: string[]): string {
@@ -389,6 +392,7 @@ export function buildLocalBrief(input: {
   snapshotLabels: string[];
 }): LocalBrief {
   const userText = userTextOf(input.transcript);
+  const snapshotLabels = relabelGenericFrames(input.mode, input.snapshotLabels);
   const fields =
     input.mode === 'hvac'
       ? hvacFields(userText)
@@ -400,8 +404,8 @@ export function buildLocalBrief(input: {
   const said = userText
     ? `${who} reported: “${clip(userText, 240)}”.`
     : `${who} finished the guided camera walkthrough without an extra spoken description.`;
-  const frames = input.snapshotLabels.length
-    ? `Saved frames: ${input.snapshotLabels.join(', ')}.`
+  const frames = snapshotLabels.length
+    ? `Saved frames: ${snapshotLabels.join(', ')}.`
     : 'No still frames were saved.';
   const focus =
     input.mode === 'hvac'

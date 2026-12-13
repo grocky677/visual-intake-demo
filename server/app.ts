@@ -23,7 +23,10 @@ import {
   resolveRealtimeVoice,
   type TurnDetection,
 } from '../shared/prompts';
-import { structureBrief } from './structure';
+import { buildLocalBrief } from '../shared/triage';
+import { prepareFrames } from '../shared/frameSet';
+import { stripPromptLeak } from '../shared/promptLeak';
+import { ingestEstimateMedia, publishBriefEstimate, settleOverview } from './dashboardEstimates';
 import { applyPublicCors, modeFitsOrigin, ownerIdForPost } from './cors';
 import { applyDashboardCors, dashboardCorsMiddleware, mountDashboardApi, requestedOwnerId } from './dashboardEstimates';
 import { runtimeBusinessName } from './siteConfig';
@@ -80,7 +83,7 @@ app.use((req, res, next) => {
 });
 app.use('/api/dashboard', dashboardCorsMiddleware);
 app.use(express.json({
-  limit: '20mb',
+  limit: '50mb',
   verify: (req, _res, buf) => {
     (req as RawRequest).rawBody = Buffer.from(buf);
   },
@@ -448,8 +451,8 @@ app.post('/api/briefs', async (req, res) => {
       res.status(403).json({ error: 'Video quotes are paused for today.' });
       return;
     }
-    const transcript = parseTranscript(req.body.transcript);
-    const rawShots = Array.isArray(req.body.snapshots) ? req.body.snapshots.slice(0, 12) : [];
+    const transcript = parseTranscript(req.body.transcript).map((line) => ({ ...line, text: stripPromptLeak(line.text) })).filter((line) => line.text);
+    const rawShots = Array.isArray(req.body.snapshots) ? req.body.snapshots.slice(0, 24) : [];
     const snapshots: { label: string; base64: string; capturedAt: number; quality: string }[] = [];
     for (const shot of rawShots) {
       const record = asRecord(shot);
@@ -460,17 +463,24 @@ app.post('/api/briefs', async (req, res) => {
       const quality = typeof record?.quality === 'string' ? record.quality.slice(0, 16) : '';
       snapshots.push({ label, base64, capturedAt, quality });
     }
+    const earliest = snapshots.reduce((min, shot) => Math.min(min, shot.capturedAt), snapshots[0]?.capturedAt ?? Date.now());
+    const preparedShots = prepareFrames(req.body.mode, snapshots.map((shot) => ({
+      ...shot,
+      token: shot.base64,
+      timestampSec: Math.max(0, Math.round((shot.capturedAt - earliest) / 1000)),
+    }))).slice(0, 12);
     const customerName = typeof req.body.customerName === 'string' ? cleanPersonName(req.body.customerName) : '';
     const intake = cleanIntake(req.body.mode, req.body.intake);
     const intakeText = intakeSummaryText(req.body.mode, intake);
-    const structured = await structureBrief({
+    const spoken = intake && intakeText
+      ? [{ role: 'user' as const, text: stripPromptLeak(intake.problem.replace(/[.\s]+$/, '') + ' (' + intake.duration.toLowerCase() + ').'), at: Date.now() }, ...transcript]
+      : transcript;
+    // Local structure returns immediately. Quoting and the OpenAI overview run after the 201.
+    const structured = buildLocalBrief({
       mode: req.body.mode,
       customerName,
-      // The pre-call form counts as the customer's own words when structuring the brief.
-      transcript: intake && intakeText ? [{ role: 'user', text: intake.problem.replace(/[.\s]+$/, '') + ' (' + intake.duration.toLowerCase() + ').', at: Date.now() }, ...transcript] : transcript,
-      snapshotLabels: snapshots.map((shot) => shot.label),
-      images: snapshots,
-      practice: Boolean(req.body.practice),
+      transcript: spoken,
+      snapshotLabels: preparedShots.map((shot) => shot.label),
     });
     const createdAt = Date.now();
     const brief = await createBrief({
@@ -487,8 +497,8 @@ app.post('/api/briefs', async (req, res) => {
       prepNotes: structured.prepNotes,
       transcript,
       source: req.body.practice ? 'practice' : 'live',
-      structuredBy: structured.structuredBy,
-      snapshots,
+      structuredBy: 'local',
+      snapshots: preparedShots.map((shot) => ({ label: shot.label, base64: shot.base64, capturedAt: shot.capturedAt, quality: shot.quality })),
       stage: 'new_call',
       address: '',
       assignedTech: '',
@@ -499,15 +509,36 @@ app.post('/api/briefs', async (req, res) => {
       safetyAlerts: [],
       consentAt: decision.consentAt,
       recordingOptOut: decision.recordingOptOut,
-      qualityScore: typeof req.body.qualityScore === 'number' ? req.body.qualityScore : captureQualityScore(req.body.mode, snapshots.map((shot) => shot.label)),
+      qualityScore: typeof req.body.qualityScore === 'number' ? req.body.qualityScore : captureQualityScore(req.body.mode, preparedShots.map((shot) => shot.label)),
       latencyMs: typeof req.body.latencyMs === 'number' && Number.isFinite(req.body.latencyMs) ? Math.round(req.body.latencyMs) : null,
     }, tenant.id);
     await recordSpendNanos(0, new Date(), tenant.id, 1, 0);
     await noteTestCall(tenant.id);
     void emitTenantEvent(tenant.id, 'call.completed', { briefId: brief.id, mode: brief.mode });
-    const quoted = await ensureQuote(brief.id, false, tenant.id, ownerId);
+    const estimate = publishBriefEstimate(brief, ownerId, { allowUnquoted: true });
+    if (estimate) {
+      ingestEstimateMedia(estimate.id, {
+        photos: preparedShots.map((shot) => ({
+          label: shot.label,
+          dataUrl: `data:image/jpeg;base64,${shot.base64}`,
+          timestampSec: shot.timestampSec,
+        })),
+      });
+    }
+    const syncQuote = req.query.syncAnalysis === 'true' || Boolean(req.body.practice);
+    if (syncQuote) {
+      if (estimate) await settleOverview(estimate.id, true);
+      const quoted = await ensureQuote(brief.id, false, tenant.id, ownerId);
+      console.log(`brief created ${brief.id} ${brief.mode} ${brief.urgency} ${brief.source}`);
+      res.status(201).json({ ...(quoted ?? brief), intakeToken: brief.intakeToken, estimateId: estimate?.id || '' });
+      return;
+    }
+    if (estimate) void settleOverview(estimate.id, false);
+    void ensureQuote(brief.id, false, tenant.id, ownerId).catch((error) => {
+      console.error(redact(error instanceof Error ? error.message : 'quote after save failed', secret));
+    });
     console.log(`brief created ${brief.id} ${brief.mode} ${brief.urgency} ${brief.source}`);
-    res.status(201).json({ ...(quoted ?? brief), intakeToken: brief.intakeToken });
+    res.status(201).json({ ...brief, intakeToken: brief.intakeToken, estimateId: estimate?.id || '' });
   } catch (error) {
     console.error(redact(error instanceof Error ? error.message : 'brief create failed', secret));
     res.status(500).json({ error: 'Could not save the visual brief.' });

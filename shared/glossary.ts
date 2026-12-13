@@ -78,10 +78,10 @@ export const GLOSSARY_TEXT = [GLOSSARY_HEADER, HVAC_GLOSSARY_BRANDS, HVAC_GLOSSA
 /** Short hint for the speech transcriber. Kept compact so the session shape stays compatible. */
 export const TRANSCRIPTION_PROMPT = TRADE_KEYTERMS.join(', ');
 
-const PLUMBING_TERMS = ['shutoff', 'supply line', 'drain', 'P-trap', 'fixture', 'faucet', 'water heater', 'leak'];
-const ROOFING_TERMS = ['shingle', 'flashing', 'underlayment', 'drip edge', 'ridge', 'soffit', 'stain'];
-const ELECTRICAL_TERMS = ['outlet', 'switch', 'breaker', 'GFCI', 'junction', 'panel door'];
-const APPLIANCE_TERMS = ['model sticker', 'error code', 'gasket', 'drain pump', 'washer', 'dryer', 'refrigerator', 'dishwasher'];
+export const PLUMBING_TERMS = ['shutoff', 'supply line', 'drain', 'P-trap', 'fixture', 'faucet', 'water heater', 'leak'];
+export const ROOFING_TERMS = ['shingle', 'flashing', 'underlayment', 'drip edge', 'ridge', 'soffit', 'stain'];
+export const ELECTRICAL_TERMS = ['outlet', 'switch', 'breaker', 'GFCI', 'junction', 'panel door'];
+export const APPLIANCE_TERMS = ['model sticker', 'error code', 'gasket', 'drain pump', 'washer', 'dryer', 'refrigerator', 'dishwasher'];
 
 /** Glossary lines for one live session. Other trades' terms are omitted so the call cannot drift. */
 export function glossaryFor(mode: Mode): string {
@@ -93,12 +93,16 @@ export function glossaryFor(mode: Mode): string {
   return 'Appliance words: model sticker, error code, gasket, drain pump. Do not invent a model number.';
 }
 
-/** Speech-transcriber hint for one trade. Compact, and free of the other trades' vocabulary. */
+/**
+ * Short hint for the speech transcriber. A long comma-separated vocabulary list
+ * gets echoed into the transcript ("R&I, R&R, blend, OEM, ADAS..."), so each
+ * trade gets one sentence with a few real words instead of the whole dictionary.
+ */
 export function transcriptionPromptFor(mode: Mode): string {
-  if (mode === 'hvac') return HVAC_KEYTERMS.join(', ');
-  if (mode === 'auto-body') return AUTO_KEYTERMS.join(', ');
-  if (mode === 'plumbing') return PLUMBING_TERMS.join(', ');
-  if (mode === 'roofing') return ROOFING_TERMS.join(', ');
-  if (mode === 'electrical') return ELECTRICAL_TERMS.join(', ');
-  return APPLIANCE_TERMS.join(', ');
+  if (mode === 'hvac') return 'HVAC service call. Words you may hear: TXV, capacitor, furnace, thermostat.';
+  if (mode === 'auto-body') return 'Auto body estimate. Words you may hear: bumper cover, fender, hood, VIN.';
+  if (mode === 'plumbing') return 'Plumbing call. Words you may hear: shutoff, supply line, drain, leak.';
+  if (mode === 'roofing') return 'Roofing call. Words you may hear: shingle, flashing, stain.';
+  if (mode === 'electrical') return 'Electrical call. Words you may hear: outlet, switch, breaker, GFCI.';
+  return 'Appliance call. Words you may hear: model sticker, error code, gasket.';
 }
