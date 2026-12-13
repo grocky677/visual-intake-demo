@@ -8,6 +8,7 @@ import { copyText, formatWhen } from '../format';
 import { DEFAULT_BUSINESS_NAME } from '../../shared/clean';
 import { STAGE_LABEL, STAGES, type CrmStage } from '../../shared/crm';
 import { MODES } from '../../shared/modes';
+import { PUBLIC_SITE_MODE } from '../../shared/site';
 import { formatRange, formatUsd } from '../../shared/pricing';
 import { URGENCY_LABEL, type Mode, type Urgency, type VisualBrief } from '../../shared/types';
 
@@ -74,7 +75,7 @@ export function DashboardPage() {
   useEffect(() => {
     let cancel = false;
     setLoading(true);
-    Promise.all([listBriefs({ ...filters, q }), getCrmSummary()])
+    Promise.all([listBriefs({ ...filters, mode: PUBLIC_SITE_MODE, q }), getCrmSummary()])
       .then(([rows, totals]) => {
         if (cancel) return;
         setBriefs(rows);
@@ -196,16 +197,6 @@ export function DashboardPage() {
         </div>
         <div className="filters">
           <FilterGroup
-            label="Niche"
-            value={filters.mode}
-            options={[
-              ['', 'All'],
-              ['hvac', 'HVAC'],
-              ['auto-body', 'Auto Body'],
-            ]}
-            onChange={(mode) => setFilters((prev) => ({ ...prev, mode: mode as Filters['mode'] }))}
-          />
-          <FilterGroup
             label="Stage"
             value={filters.stage}
             options={[['', 'All'], ...STAGES.map((stage) => [stage, STAGE_LABEL[stage]] as [string, string])]}
@@ -293,8 +284,8 @@ export function DashboardPage() {
               </button>
             </span>
           </label>
-          {(['hvac', 'auto-body'] as const).map((mode) => {
-            const url = `${origin}${MODES[mode].path}`;
+          {(['hvac'] as const).map((mode) => {
+            const url = `${origin}/`;
             return (
               <div className="copy-row" key={mode}>
                 <div>
@@ -313,8 +304,8 @@ export function DashboardPage() {
             <h2 className="serif">Website embed</h2>
             <p className="fine">Paste this on the shop site. The frame asks for the camera and microphone. No extra service is required.</p>
           </div>
-          {(['hvac', 'auto-body'] as const).map((mode) => {
-            const embedUrl = `${origin}/embed/${mode}`;
+          {(['hvac'] as const).map((mode) => {
+            const embedUrl = `${origin}/embed/hvac`;
             const snippet = `<iframe src="${embedUrl}" title="Start a video quote" style="width:100%;max-width:420px;height:740px;border:0;border-radius:16px" allow="camera; microphone; autoplay"></iframe>`;
             return (
               <div className="copy-row" key={`embed-${mode}`}>

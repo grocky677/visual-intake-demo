@@ -18,7 +18,7 @@ export const MODES: Record<Mode, ModeInfo> = {
     id: 'hvac',
     label: 'Heating & Cooling',
     short: 'HVAC',
-    businessModel: 'Heating & Cooling / Plumbing',
+    businessModel: 'Heating & Cooling',
     headline: 'Show the system.',
     path: '/call/hvac',
     summary: 'Thermostat, equipment, the data plate, and any leak or ice — so the technician rolls with the right context.',

@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { HvacSurvey } from '../components/HvacSurvey';
 import { SettingsModal } from '../components/SettingsModal';
@@ -16,6 +16,7 @@ import { contactGaps, emptyHvacDraft, hvacCallPlan, surveyGaps, surveyToIntake, 
 import { INTAKE, missingIntake, type Intake } from '../../shared/intake';
 import { requiredShots } from '../../shared/crm';
 import { frameCoach } from '../../shared/frameQuality';
+import { isPublicSiteMode, PUBLIC_SITE_MODE } from '../../shared/site';
 import { URGENCY_LABEL, isMode, type Mode } from '../../shared/types';
 import {
   RECORDING_NO_DETAIL,
@@ -37,7 +38,7 @@ export function CallPage() {
   const slug = hosted ? params.slug || '' : 'noblezu-demo';
   const routeMode = isMode(params.mode) ? params.mode : null;
   const [tenantMode, setTenantMode] = useState<Mode | null>(null);
-  const mode = routeMode || tenantMode;
+  const mode: Mode = PUBLIC_SITE_MODE;
   const session = useCallSession();
   const info = mode ? MODES[mode] : null;
   const [businessName, setBusinessName] = useState(DEFAULT_BUSINESS_NAME);
@@ -58,7 +59,6 @@ export function CallPage() {
   const [entryError, setEntryError] = useState('');
   const [captions, setCaptions] = useState(false);
   const [recordingChoice, setRecordingChoice] = useState<RecordingChoice | null>(null);
-  const [accent, setAccent] = useState('');
   const [logoUrl, setLogoUrl] = useState('');
   const [consentText, setConsentText] = useState('');
   const [disclaimer, setDisclaimer] = useState('');
@@ -78,7 +78,6 @@ export function CallPage() {
         }
         setBusinessName(config.name || DEFAULT_BUSINESS_NAME);
         setOpenaiConfigured(Boolean(config.openaiConfigured));
-        setAccent(config.accentColor || '');
         setLogoUrl(config.logoUrl || '');
         setConsentText(config.consentText || '');
         setDisclaimer(config.disclaimer || '');
@@ -102,7 +101,20 @@ export function CallPage() {
     document.title = `${businessModelLabel(info.id)} · ${businessName}`;
   }, [info, businessName]);
 
-  if (!hosted && (!mode || !info)) return <Navigate to="/" replace />;
+  if (routeMode && !isPublicSiteMode(routeMode)) return <Navigate to="/" replace />;
+  if (hosted && tenantMode && !isPublicSiteMode(tenantMode)) {
+    return (
+      <Shell>
+        <main className="page">
+          <section className="entry-card">
+            <h1 className="serif">Heating & Cooling</h1>
+            <p className="lede" data-testid="closed-message">This link is not available.</p>
+          </section>
+        </main>
+      </Shell>
+    );
+  }
+  if (!hosted && !info) return <Navigate to="/" replace />;
   if (hosted && gate === 'loading') {
     return (
       <Shell>
@@ -393,9 +405,8 @@ export function CallPage() {
         )
       }
     >
-      <main className={embed ? 'page embed' : 'page'} style={accent ? ({ ['--accent']: accent, ['--gold']: accent, ['--pine']: accent, ['--pine-2']: accent } as CSSProperties) : undefined}>
+      <main className={embed ? 'page embed' : 'page'}>
         <section className="entry-card">
-          <Link className="back" to="/">All modes</Link>
           {logoUrl ? <img className="tenant-logo" alt="" src={logoUrl} /> : null}
           <p className="entry-business" data-testid="business-name">{businessName}</p>
           <h1 className="serif trade-headline" data-testid="trade-headline">{businessModelLabel(activeMode)}</h1>
