@@ -1,3 +1,9 @@
+import { shots as applianceShots } from './copy/appliance';
+import { shots as autoShots } from './copy/autoBody';
+import { shots as electricalShots } from './copy/electrical';
+import { shots as hvacShots } from './copy/hvac';
+import { shots as plumbingShots } from './copy/plumbing';
+import { shots as roofingShots } from './copy/roofing';
 import type { Mode, Urgency } from './types';
 import type { PriceTotals, QuoteLineInput, QuoteMathAudit } from './pricing';
 import type { LineEvidence } from './evidence';
@@ -144,42 +150,14 @@ export function collectSafetyAlerts(brief: {
 
 export type MissedShot = { label: string; pattern: RegExp };
 
-export const HVAC_SHOTS: MissedShot[] = [
-  { label: 'Data plate / model and serial', pattern: /plate|serial|data label/i },
-  { label: 'Wide shot of the unit', pattern: /wide|outdoor|condenser|furnace|air handler|indoor unit/i },
-  { label: 'Close-up of the issue, wiring, or capacitor', pattern: /close|wiring|capacitor|issue|damage|board|fuse/i },
-  { label: 'Thermostat or error code', pattern: /thermostat|error/i },
-];
-
-export const AUTO_SHOTS: MissedShot[] = [
-  { label: 'Wide vehicle angle', pattern: /wide|walkaround|full vehicle|vehicle angle/i },
-  { label: 'Close-up of the damage', pattern: /close|damage|dent|scratch|scrape|bumper|fender/i },
-  { label: 'Adjacent panel or gap', pattern: /gap|adjacent/i },
-  { label: 'VIN on the door jamb', pattern: /vin|jamb/i },
-];
+export const HVAC_SHOTS: MissedShot[] = hvacShots;
+export const AUTO_SHOTS: MissedShot[] = autoShots;
 
 const TRADE_SHOTS: Partial<Record<Mode, MissedShot[]>> = {
-  plumbing: [
-    { label: 'Wide shot of the fixture', pattern: /wide|fixture|sink|toilet|under/i },
-    { label: 'Close-up of the leak or issue', pattern: /close|leak|drip|issue|damage/i },
-    { label: 'Shutoff valve', pattern: /shut|valve/i },
-    { label: 'Brand or model sticker', pattern: /brand|model|sticker|label/i },
-  ],
-  roofing: [
-    { label: 'Ground-level roof overview', pattern: /wide|overview|roof/i },
-    { label: 'Close-up of the damage', pattern: /close|damage|shingle|missing/i },
-    { label: 'Interior stain if any', pattern: /interior|stain|ceiling/i },
-  ],
-  electrical: [
-    { label: 'Wide shot of the area', pattern: /wide|panel|room|area/i },
-    { label: 'The device or outlet', pattern: /outlet|switch|device|fixture/i },
-    { label: 'Breaker label if it is safe to photograph the door', pattern: /breaker|panel|label/i },
-  ],
-  'appliance-repair': [
-    { label: 'The appliance', pattern: /wide|appliance|washer|dryer|range|fridge|refrigerator/i },
-    { label: 'Model sticker', pattern: /model|sticker|serial|label/i },
-    { label: 'The error or the problem area', pattern: /error|close|damage|issue/i },
-  ],
+  plumbing: plumbingShots,
+  roofing: roofingShots,
+  electrical: electricalShots,
+  'appliance-repair': applianceShots,
 };
 
 export function requiredShots(mode: Mode): MissedShot[] {

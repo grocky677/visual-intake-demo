@@ -1,0 +1,77 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+const SLUGS = ['hvac', 'plumbing', 'roofing', 'electrical', 'appliance-repair', 'auto-body'];
+const HEADLINES = {
+  hvac: 'Heating & Cooling',
+  plumbing: 'Plumbing',
+  roofing: 'Roofing',
+  electrical: 'Electrical',
+  'appliance-repair': 'Appliance Repair',
+  'auto-body': 'Auto Body & Detailing',
+};
+
+const slug = (process.env.TRADE_SLUG || '').trim();
+if (!SLUGS.includes(slug)) {
+  console.error('TRADE_SLUG must be one of: ' + SLUGS.join(', '));
+  process.exit(1);
+}
+
+const api = (process.env.API_BASE_URL || 'https://visual-intake-demo.onrender.com').trim().replace(/\/+$/, '');
+let parsed;
+try {
+  parsed = new URL(api);
+} catch {
+  console.error('API_BASE_URL must be an absolute http(s) URL.');
+  process.exit(1);
+}
+if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+  console.error('API_BASE_URL must be an absolute http(s) URL.');
+  process.exit(1);
+}
+
+const env = {
+  ...process.env,
+  TRADE_SLUG: slug,
+  VITE_TRADE_SLUG: slug,
+  VITE_API_BASE_URL: api,
+};
+
+const result = spawnSync(process.execPath, [path.join('node_modules', 'vite', 'bin', 'vite.js'), 'build'], {
+  stdio: 'inherit',
+  env,
+});
+if (result.status !== 0) process.exit(result.status ?? 1);
+
+const outDir = path.resolve('dist-trade');
+const widgetTest = path.join(outDir, 'widget-test.html');
+if (existsSync(widgetTest)) rmSync(widgetTest);
+
+const manifestPath = path.join(outDir, 'manifest.webmanifest');
+if (existsSync(manifestPath)) {
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  manifest.name = HEADLINES[slug];
+  manifest.short_name = HEADLINES[slug];
+  manifest.description = HEADLINES[slug] + '. Live visual intake in the phone browser.';
+  manifest.start_url = '/';
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+}
+
+const indexPath = path.join(outDir, 'index.html');
+const html = readFileSync(indexPath, 'utf8');
+const banned = [/Noblezu/i, /Ember/i, /All modes/, /Heating & Cooling \/ Plumbing/];
+for (const pattern of banned) {
+  if (pattern.test(html)) {
+    console.error('dist-trade/index.html contains ' + pattern);
+    process.exit(1);
+  }
+}
+const assets = html.match(/assets\/[^"]+\.js/g) || [];
+let bundle = '';
+for (const asset of assets) bundle += readFileSync(path.join(outDir, asset), 'utf8');
+if (!bundle.includes(api)) {
+  console.error('Built JavaScript does not call ' + api);
+  process.exit(1);
+}
+console.log('Built ' + slug + ' into dist-trade/ with API ' + api);

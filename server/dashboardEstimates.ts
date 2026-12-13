@@ -4,11 +4,11 @@ import type { Express, NextFunction, Request, Response } from 'express';
 import type { JobQuote } from '../shared/crm';
 import { MODES } from '../shared/modes';
 import type { Mode, VisualBrief } from '../shared/types';
+import { DASHBOARD_ORIGIN, applyPublicCors, publicCorsMiddleware, publicCorsOrigin } from './cors';
 import { logError, logInfo } from './log';
 import { deliverQuote, deliveryConfig } from './notify';
 
-/** Jet Owner Dashboard reads this store cross-origin. */
-export const DASHBOARD_ORIGIN = 'https://noblezu-landing.onrender.com';
+export { DASHBOARD_ORIGIN };
 
 const DEFAULT_FILE = '/tmp/jet-dashboard-estimates.json';
 
@@ -84,20 +84,11 @@ export function resetDashboardEstimates(): void {
 }
 
 export function dashboardCorsOrigin(origin: string | undefined): string {
-  if (!origin) return '*';
-  if (origin === DASHBOARD_ORIGIN) return origin;
-  if (/^http:\/\/localhost(?::\d+)?$/.test(origin)) return origin;
-  if (/^http:\/\/127\.0\.0\.1(?::\d+)?$/.test(origin)) return origin;
-  return '*';
+  return publicCorsOrigin(origin) ?? '';
 }
 
 export function applyDashboardCors(req: Request, res: Response): void {
-  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
-  res.setHeader('Access-Control-Allow-Origin', dashboardCorsOrigin(origin || undefined));
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  res.setHeader('Access-Control-Max-Age', '86400');
-  res.setHeader('Vary', 'Origin');
+  applyPublicCors(req, res);
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -574,10 +565,5 @@ export function mountDashboardApi(app: Express): void {
 }
 
 export function dashboardCorsMiddleware(req: Request, res: Response, next: NextFunction): void {
-  applyDashboardCors(req, res);
-  if (req.method === 'OPTIONS') {
-    res.sendStatus(204);
-    return;
-  }
-  next();
+  publicCorsMiddleware(req, res, next);
 }

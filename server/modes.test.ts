@@ -33,9 +33,10 @@ test('pre-call headline is the business model, and the camera prompt stays the s
   assert.equal(MODES['auto-body'].headline, 'Walk the damage.');
 });
 
-test('landing cards lead with the trade name and do not show the action phrase', () => {
+test('the combined public landing no longer lists the six trades', () => {
   const source = readFileSync(new URL('../src/pages/HomePage.tsx', import.meta.url), 'utf8');
-  assert.match(source, /\{mode\.label\}/);
-  assert.doesNotMatch(source, /mode\.headline/);
-  assert.doesNotMatch(source, /Show the system|Walk the damage|Show the leak|Stay on the ground/);
+  assert.match(source, /Archived/);
+  assert.doesNotMatch(source, /MODE_LIST/);
+  assert.doesNotMatch(source, /mode-grid/);
+  assert.doesNotMatch(source, /Heating & Cooling|Plumbing|Roofing|Auto Body|Electrical|Appliance/);
 });

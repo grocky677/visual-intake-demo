@@ -7,6 +7,7 @@ import { qrSvg } from '../shared/qr';
 import { DEMO_SLUG, demoSlugForMode, ensureContrast, normalizeSlug, slugError } from '../shared/tenant';
 import { isMode } from '../shared/types';
 import { authOf, requireAdmin, tenantOf } from './access';
+import { applyPublicCors } from './cors';
 import { hashPassword, loginBlocked, loginWithPassword, logout, magicToken, publicUser, redeemMagic, resolveAuth, setViewTenant } from './auth';
 import { openDatabase } from './db';
 import { recordAudit } from './store';
@@ -40,10 +41,8 @@ import {
   updateTenant,
 } from './tenants';
 
-function widgetCors(res: Response): void {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+function widgetCors(req: Request, res: Response): void {
+  applyPublicCors(req, res);
 }
 
 function originOf(req: Request): string {
@@ -86,21 +85,21 @@ function draftFromBody(body: unknown, tradeFallback: PricebookDraft['trade']): P
 }
 
 export function mountTenantApi(app: Express): void {
-  app.options('/api/public/tenants/:slug/widget-config', (_req, res) => {
-    widgetCors(res);
+  app.options('/api/public/tenants/:slug/widget-config', (req, res) => {
+    widgetCors(req, res);
     res.status(204).end();
   });
-  app.options('/api/public/tenants/:slug/widget-ping', (_req, res) => {
-    widgetCors(res);
+  app.options('/api/public/tenants/:slug/widget-ping', (req, res) => {
+    widgetCors(req, res);
     res.status(204).end();
   });
-  app.options('/api/public/tenants/:slug/widget-event', (_req, res) => {
-    widgetCors(res);
+  app.options('/api/public/tenants/:slug/widget-event', (req, res) => {
+    widgetCors(req, res);
     res.status(204).end();
   });
 
   app.get('/api/public/tenants/:slug/widget-config', async (req, res) => {
-    widgetCors(res);
+    widgetCors(req, res);
     const config = await publicTenantConfig(req.params.slug);
     if (!config) {
       res.status(404).json({ error: 'Unknown business.' });
@@ -110,13 +109,13 @@ export function mountTenantApi(app: Express): void {
   });
 
   app.post('/api/public/tenants/:slug/widget-ping', async (req, res) => {
-    widgetCors(res);
+    widgetCors(req, res);
     await markWidget(req.params.slug, originOf(req), 'ping');
     res.json({ ok: true });
   });
 
   app.post('/api/public/tenants/:slug/widget-event', async (req, res) => {
-    widgetCors(res);
+    widgetCors(req, res);
     const kind = req.body?.type === 'start' ? 'start' : 'open';
     await markWidget(req.params.slug, originOf(req), kind);
     res.json({ ok: true });
