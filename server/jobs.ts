@@ -5,6 +5,7 @@ import { groundLines } from '../shared/evidence';
 import { CATALOG_VERSION, mathAudit, priceQuote, type LineKind, type QuoteLineInput } from '../shared/pricing';
 import { DEMO_TENANT_ID } from '../shared/tenant';
 import type { PublicQuote } from '../shared/publicQuote';
+import { fenceJobFromAnswers, quoteFence } from '../shared/fenceQuote';
 import { bookingSlots, slotAllowed } from '../shared/slots';
 import type { BriefStatus, VisualBrief } from '../shared/types';
 import { analyzeJob } from './analyze';
@@ -71,10 +72,12 @@ export async function ensureQuote(id: string, force = false, tenantId = DEMO_TEN
   const analysis = await analyzeJob(brief, business);
   const card = await loadRateCard(tenantId, brief.mode);
   const now = Date.now();
-  const priced = priceQuote(analysis.lines, card, {
-    taxRateBps: card.taxRateBps,
-    creditDiagnosticFee: card.creditDiagnosticFee,
-  });
+  const priced = brief.mode === 'fence'
+    ? quoteFence(fenceJobFromAnswers(brief.fields || {}), card)
+    : priceQuote(analysis.lines, card, {
+      taxRateBps: card.taxRateBps,
+      creditDiagnosticFee: card.creditDiagnosticFee,
+    });
   const catalogVersion = card.catalogVersion || CATALOG_VERSION;
   const audit = mathAudit(priced, now, catalogVersion);
   const max = card.maxQuoteCents ?? 0;

@@ -2,6 +2,7 @@ import { cleanBusinessName } from './clean';
 import { greetingFirst as applianceFirst, niche as applianceNiche } from './copy/appliance';
 import { greetingFirst as autoFirst, niche as autoNiche } from './copy/autoBody';
 import { greetingFirst as electricalFirst, niche as electricalNiche } from './copy/electrical';
+import { greetingFirst as fenceFirst, niche as fenceNiche } from './copy/fence';
 import { greetingFirst as hvacFirst, niche as hvacNiche } from './copy/hvac';
 import { greetingFirst as plumbingFirst, niche as plumbingNiche } from './copy/plumbing';
 import { greetingFirst as roofingFirst, niche as roofingNiche } from './copy/roofing';
@@ -52,6 +53,7 @@ export function nicheName(mode: Mode): string {
   if (mode === 'plumbing') return plumbingNiche;
   if (mode === 'roofing') return roofingNiche;
   if (mode === 'electrical') return electricalNiche;
+  if (mode === 'fence') return fenceNiche;
   return applianceNiche;
 }
 
@@ -61,6 +63,7 @@ function greetingFirst(mode: Mode): string {
   if (mode === 'plumbing') return plumbingFirst;
   if (mode === 'roofing') return roofingFirst;
   if (mode === 'electrical') return electricalFirst;
+  if (mode === 'fence') return fenceFirst;
   return applianceFirst;
 }
 
@@ -108,6 +111,13 @@ function visionItems(mode: Mode): { items: string; notices: string; photo: strin
       items: 'the device or outlet, the switch, or the breaker door from a safe distance with the panel closed',
       notices: 'a dead device, scorch marks, or a labeled breaker door that stays closed',
       photo: 'the device',
+    };
+  }
+  if (mode === 'fence') {
+    return {
+      items: 'the fence line, a corner, a gate opening, a slope, old posts, the ground, or the house tie-in',
+      notices: 'the run from corner to corner, a grade change, an old fence to remove, or an obstacle on the line',
+      photo: 'the fence line',
     };
   }
   return {
@@ -158,6 +168,7 @@ function safety(mode: Mode): string {
   if (mode === 'plumbing') return SAFETY_SHARED + ' Do not tell them to solder, glue, or open a wall.';
   if (mode === 'roofing') return SAFETY_SHARED + ' Tell them to stay off the roof and off ladders.';
   if (mode === 'electrical') return SAFETY_SHARED + ' Do not tell them to open the panel or touch bare wires.';
+  if (mode === 'fence') return SAFETY_SHARED + ' Tell them to stay on the ground and not to dig. Keep them clear of utility boxes.';
   return SAFETY_SHARED + ' Do not tell them to bypass a safety switch or open a sealed system.';
 }
 
@@ -198,7 +209,7 @@ export function requiredShotLine(mode: Mode): string {
 }
 
 export function systemInstruction(mode: Mode, businessName: string): string {
-  const name = cleanBusinessName(businessName);
+  const name = mode === 'fence' ? 'Jet Fence & Gate' : cleanBusinessName(businessName);
   const focus = mode === 'hvac' ? HVAC_FOCUS : mode === 'auto-body' ? AUTO_FOCUS : tradeFocus(mode);
   const consent = 'Recording: this call is recorded to prepare the estimate. Say that in the greeting. If the customer already opted out of a saved recording, do not claim a recording is being stored.';
   return [persona(name), tradeLock(mode), consent, PATIENCE, vision(mode), universal(mode), focus, requiredShotLine(mode), glossaryFor(mode), safety(mode), CLOSING].join('\n\n');
@@ -216,7 +227,9 @@ function captureTool(mode: Mode) {
             ? 'Roof overview, Missing material, or Interior stain.'
             : mode === 'electrical'
               ? 'Device, Outlet, or Breaker door.'
-              : 'Appliance, Model sticker, or Error code.';
+              : mode === 'fence'
+                ? 'Fence line, Corner, or Gate.'
+                : 'Appliance, Model sticker, or Error code.';
   return {
     type: 'function' as const,
     name: 'capture_clear_shot',
@@ -333,7 +346,8 @@ export function buildRealtimeClientSecret(mode: Mode, businessName: string, _voi
 }
 
 export function greetingInstructions(mode: Mode, businessName: string, recordingOptOut = false): string {
-  return greetingFrom(businessName, greetingFirst(mode), nicheName(mode), recordingOptOut);
+  const name = mode === 'fence' ? 'Jet Fence & Gate' : businessName;
+  return greetingFrom(name, greetingFirst(mode), nicheName(mode), recordingOptOut);
 }
 
 export function resumeGreetingInstructions(): string {
@@ -347,6 +361,12 @@ export function kickoffText(mode: Mode): string {
   }
   if (mode === 'auto-body') {
     return 'The customer just joined the live visual call. Greet them in one or two short sentences and ask them to start a well-lit walkaround at the front driver-side corner. Do not promise a binding quote.' + lock;
+  }
+  if (mode === 'fence') {
+    return 'The customer just joined the live visual call for Jet Fence & Gate. Greet them in one or two short sentences, introduce Jet Fence & Gate, and ask them to point the camera at the nearest fence corner. Do not quote a price or give repair steps.' + lock;
+  }
+  if (mode === 'roofing') {
+    return 'The customer just joined the live visual call. Greet them in one or two short sentences and ask them to point your camera at the roof from the ground. Tell them to stay off the roof. Do not quote a price or give repair steps.' + lock;
   }
   return 'The customer just joined the live visual call. Greet them in one or two short sentences and ask them to point the camera at the problem. Do not quote a price or give repair steps.' + lock;
 }

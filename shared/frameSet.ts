@@ -21,6 +21,7 @@ const SEQUENCES: Record<string, string[]> = {
   roofing: ['Roof overview', 'Missing material', 'Interior stain', 'Model / serial sticker'],
   electrical: ['Device overview', 'Outlet or switch', 'Breaker door', 'Model / serial sticker'],
   'appliance-repair': ['Appliance overview', 'Model / serial sticker', 'Error code', 'Close-up of the issue'],
+  fence: ['Fence line', 'Corner', 'Gate location', 'Slope or grade', 'Existing fence', 'Obstacle', 'Ground and soil', 'House tie-in'],
 };
 
 export const FRAME_CAP = 12;

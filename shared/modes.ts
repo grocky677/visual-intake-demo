@@ -1,6 +1,7 @@
 import { mode as applianceMode } from './copy/appliance';
 import { mode as autoMode } from './copy/autoBody';
 import { mode as electricalMode } from './copy/electrical';
+import { mode as fenceMode } from './copy/fence';
 import { mode as hvacMode } from './copy/hvac';
 import { mode as plumbingMode } from './copy/plumbing';
 import { mode as roofingMode } from './copy/roofing';
@@ -26,6 +27,7 @@ export const MODES: Record<Mode, ModeInfo> = {
   roofing: roofingMode,
   electrical: electricalMode,
   'appliance-repair': applianceMode,
+  fence: fenceMode,
 };
 
 export const MODE_LIST: ModeInfo[] = [
@@ -35,6 +37,7 @@ export const MODE_LIST: ModeInfo[] = [
   MODES.roofing,
   MODES.electrical,
   MODES['appliance-repair'],
+  MODES.fence,
 ];
 
 /** Dominant headline on /b/:slug, /call/:trade, and /embed/:trade. */
@@ -49,6 +52,7 @@ export function preCallHelper(mode: Mode): string {
   if (mode === 'plumbing') return 'Show us the leak.';
   if (mode === 'electrical') return 'Show us the device. Leave the panel closed.';
   if (mode === 'appliance-repair') return 'Show us the sticker and the symptom.';
+  if (mode === 'fence') return 'Point your camera along the fence line.';
   return MODES[mode].headline;
 }
 

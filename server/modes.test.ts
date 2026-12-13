@@ -10,6 +10,7 @@ test('pre-call headline is the business model, and the camera prompt stays the s
   assert.equal(businessModelLabel('electrical'), 'Electrical');
   assert.equal(businessModelLabel('roofing'), 'Roofing');
   assert.equal(businessModelLabel('appliance-repair'), 'Appliance Repair');
+  assert.equal(businessModelLabel('fence'), 'Fence & Gate Pros');
 
   assert.equal(preCallHelper('hvac'), 'Show us the system.');
   assert.equal(preCallHelper('auto-body'), 'Show us the damage.');
@@ -17,6 +18,7 @@ test('pre-call headline is the business model, and the camera prompt stays the s
   assert.equal(preCallHelper('roofing'), 'Stay on the ground.');
   assert.match(preCallHelper('electrical'), /Leave the panel closed/);
   assert.match(preCallHelper('appliance-repair'), /sticker/i);
+  assert.equal(preCallHelper('fence'), 'Point your camera along the fence line.');
 
   assert.equal(businessModelForTemplate('general-contracting'), 'General Contracting');
   assert.equal(businessModelForTemplate('hvac'), 'Heating & Cooling / Plumbing');

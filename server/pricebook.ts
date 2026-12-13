@@ -161,8 +161,8 @@ export function starterDraft(mode: Mode): PricebookDraft {
     taxRateBps: card.taxRateBps,
     partsMarkupBps: card.partsMarkupBps,
     creditDiagnosticFee: card.creditDiagnosticFee,
-    minQuoteCents: 0,
-    maxQuoteCents: 0,
+    minQuoteCents: card.minQuoteCents ?? 0,
+    maxQuoteCents: card.maxQuoteCents ?? 0,
     items: Object.entries(card.parts).map(([code, part]) => ({
       code,
       name: part.name,

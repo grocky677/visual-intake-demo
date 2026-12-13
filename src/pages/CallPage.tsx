@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
+import { FrostedQuoteCard } from '../components/FrostedQuoteCard';
 import { SettingsModal } from '../components/SettingsModal';
 import { Shell } from '../components/Shell';
 import { formatElapsed } from '../format';
@@ -23,6 +24,8 @@ import {
   tradeHeadline,
 } from '../runtimeCopy';
 import { frameCoach } from '../../shared/frameQuality';
+import { fenceJobFromAnswers, quoteFence, SAMPLE_FENCE_JOB } from '../../shared/fenceQuote';
+import { priceQuote, rateCardFor, type QuoteLineInput } from '../../shared/pricing';
 import { URGENCY_LABEL, isMode, type Mode } from '../../shared/types';
 import {
   RECORDING_NO_DETAIL,
@@ -41,7 +44,8 @@ const STANDALONE =
   import.meta.env.VITE_TRADE_SLUG === 'roofing' ||
   import.meta.env.VITE_TRADE_SLUG === 'electrical' ||
   import.meta.env.VITE_TRADE_SLUG === 'appliance-repair' ||
-  import.meta.env.VITE_TRADE_SLUG === 'auto-body';
+  import.meta.env.VITE_TRADE_SLUG === 'auto-body' ||
+  import.meta.env.VITE_TRADE_SLUG === 'fence';
 
 export function CallPage() {
   const params = useParams();
@@ -114,7 +118,8 @@ export function CallPage() {
 
   useEffect(() => {
     if (!info) return;
-    document.title = `${STANDALONE ? tradeHeadline(info.id) : businessModelLabel(info.id)} · ${businessName}`;
+    const headline = STANDALONE ? tradeHeadline(info.id) : businessModelLabel(info.id);
+    document.title = headline === businessName ? headline : `${headline} · ${businessName}`;
   }, [info, businessName]);
 
   if (!hosted && (!mode || !info)) return <Navigate to="/" replace />;
@@ -385,7 +390,7 @@ export function CallPage() {
           <h1 className="serif trade-headline" data-testid="trade-headline">{STANDALONE ? tradeHeadline(activeMode) : businessModelLabel(activeMode)}</h1>
           <p className="trade-helper" data-testid="trade-helper">{preCallHelper(activeMode)}</p>
           <p className="lede">A live visual call for dispatch. The camera stays in the browser.</p>
-          <ol className="checklist">
+          <ol className="checklist" data-testid="guided-steps">
             {info.shots.map((shot) => (
               <li key={shot}>{shot}</li>
             ))}
@@ -430,7 +435,7 @@ export function CallPage() {
                 />
               </label>
               <div className={`field${formTried && !duration ? ' invalid' : ''}`}>
-                <span>How long has it been like this?</span>
+                <span>{INTAKE[activeMode].durationLabel || 'How long has it been like this?'}</span>
                 <div className="chips" role="group" aria-label="How long" data-testid="intake-duration">
                   {INTAKE[activeMode].durationOptions.map((option) => (
                     <button key={option} type="button" className="chip" aria-pressed={duration === option} onClick={() => setDuration(option)}>
@@ -475,6 +480,9 @@ export function CallPage() {
                 ),
               )}
             </div>
+            {(activeMode === 'fence' || activeMode === 'roofing') && (
+              <RangeCard mode={activeMode} problem={problem} extras={extras} />
+            )}
             <div
               className={`consent-banner${formTried && !recordingChoice ? ' invalid' : ''}`}
               data-testid="consent-banner"
@@ -556,6 +564,49 @@ export function CallPage() {
         realtimeModel={realtimeModel}
       />
     </Shell>
+  );
+}
+
+function RangeCard({ mode, problem, extras }: { mode: Mode; problem: string; extras: Record<string, string> }) {
+  if (mode === 'fence') {
+    const typed = fenceJobFromAnswers({ ...extras, problem });
+    const sample = typed.linearFeet <= 0;
+    const priced = quoteFence(sample ? SAMPLE_FENCE_JOB : typed);
+    return (
+      <FrostedQuoteCard
+        title={sample ? 'Sample · Jet Fence & Gate' : 'Jet Fence & Gate'}
+        lines={priced.lines.map((line) => ({
+          id: line.id,
+          label: line.description,
+          lowCents: line.lowCents,
+          highCents: line.highCents,
+          note: line.notes,
+        }))}
+        lowCents={priced.grandLowCents}
+        highCents={priced.grandHighCents}
+        note={
+          sample
+            ? 'Sample range for 120 ft of 6 ft wood privacy with one walk gate. Type the run above and this card follows the price book. Not a binding price. Posts set in concrete are included in the per-foot rate.'
+            : 'Range from the fence price book: linear feet times the material and height, plus gates, removal, and adders. Not a binding price. The crew confirms feet and grade on site.'
+        }
+      />
+    );
+  }
+  const card = rateCardFor('roofing');
+  const lines: QuoteLineInput[] = [
+    { id: 'look', code: 'DIAG', description: 'Ground-level roof look', kind: 'diagnostic', scenario: 'base', qtyHundredths: 100, taxable: false, creditsTowardRepair: false, notes: '', priceSource: 'card' },
+    { id: 'shingles', code: 'SHINGLE-BDL', description: 'Architectural shingles, example repair', kind: 'part', scenario: 'base', qtyHundredths: 300, taxable: true, creditsTowardRepair: false, notes: '', priceSource: 'card' },
+    { id: 'flash', code: 'FLASHING', description: 'Step and drip flashing', kind: 'part', scenario: 'base', qtyHundredths: 100, taxable: true, creditsTowardRepair: false, notes: '', priceSource: 'card' },
+  ];
+  const priced = priceQuote(lines, card, { creditDiagnosticFee: false });
+  return (
+    <FrostedQuoteCard
+      title="Roofing range"
+      lines={priced.lines.map((line) => ({ id: line.id, label: line.description, lowCents: line.lowCents, highCents: line.highCents }))}
+      lowCents={priced.grandLowCents}
+      highCents={priced.grandHighCents}
+      note="Sample from the roofing price book, not a binding price. Stay on the ground. The crew confirms the repair after the walkthrough."
+    />
   );
 }
 

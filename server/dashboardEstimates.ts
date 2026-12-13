@@ -114,6 +114,7 @@ const TRADE: Record<Mode, string> = {
   'auto-body': 'Auto Body',
   electrical: 'Electrical',
   'appliance-repair': 'Appliance Repair',
+  fence: 'Fence & Gate Pros',
 };
 
 const URGENCY: Record<VisualBrief['urgency'], string> = {
@@ -841,6 +842,9 @@ function equipmentFrom(brief: VisualBrief): string {
     fields['Pre-call: Appliance'],
     fields['Pre-call: Brand and model if you can see it'],
     fields['Pre-call: What is affected'],
+    fields['Pre-call: Fence material'],
+    fields['Pre-call: Height'],
+    fields['Pre-call: How big is the run'],
     fields.equipmentType,
     fields.model,
   ].map((item) => (item || '').trim()).filter(Boolean);
@@ -1194,7 +1198,10 @@ export function mountDashboardApi(app: Express): void {
       res.status(guard.status).json({ error: guard.error });
       return;
     }
-    res.json({ estimates: listStored(ownerId).map((row) => presentEstimate(row, req)) });
+    const tradeQuery = typeof req.query.trade === 'string' ? req.query.trade.trim() : '';
+    const tradeMode = tradeQuery ? modeFromTradeLabel(tradeQuery) : null;
+    const rows = listStored(ownerId).filter((row) => !tradeQuery || (tradeMode !== null && modeFromTradeLabel(row.trade) === tradeMode));
+    res.json({ estimates: rows.map((row) => presentEstimate(row, req)) });
   });
 
   app.post('/api/dashboard/estimates', async (req, res) => {

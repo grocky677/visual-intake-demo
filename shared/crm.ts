@@ -1,6 +1,7 @@
 import { shots as applianceShots } from './copy/appliance';
 import { shots as autoShots } from './copy/autoBody';
 import { shots as electricalShots } from './copy/electrical';
+import { shots as fenceShots } from './copy/fence';
 import { shots as hvacShots } from './copy/hvac';
 import { shots as plumbingShots } from './copy/plumbing';
 import { shots as roofingShots } from './copy/roofing';
@@ -158,6 +159,7 @@ const TRADE_SHOTS: Partial<Record<Mode, MissedShot[]>> = {
   roofing: roofingShots,
   electrical: electricalShots,
   'appliance-repair': applianceShots,
+  fence: fenceShots,
 };
 
 export function requiredShots(mode: Mode): MissedShot[] {

@@ -84,7 +84,7 @@ Briefs, quotes, consent timestamps, daily spend, keyframe bytes, and the quote a
 
 ## One-trade static sites
 
-`npm run build:trade` reads `TRADE_SLUG` (`hvac`, `plumbing`, `appliance-repair`, or `auto-body`), optional `OWNER_ID` (default `demo`), optional `BUSINESS_NAME`, and `API_BASE_URL` (default `https://visual-intake-demo.onrender.com`). Roofing and electrical are not build targets. It writes a static site to `dist-trade/`. On Render Static Sites, set `publishPath` to `dist-trade` and add a rewrite from `/*` to `/index.html`.
+`npm run build:trade` reads `TRADE_SLUG` (`hvac`, `plumbing`, `roofing`, `fence`, `appliance-repair`, or `auto-body`), optional `OWNER_ID` (default `demo`), optional `BUSINESS_NAME`, and `API_BASE_URL` (default `https://visual-intake-demo.onrender.com`). `VITE_TRADE` is accepted as an alias for `TRADE_SLUG`. Electrical is not a build target. A fence build with no `BUSINESS_NAME` is branded Jet Fence & Gate, and a roofing build is branded Jet Roofing. It writes a static site to `dist-trade/`. On Render Static Sites, set `publishPath` to `dist-trade` and add a rewrite from `/*` to `/index.html`.
 
 ```bash
 TRADE_SLUG=hvac API_BASE_URL=https://visual-intake-demo.onrender.com npm run build:trade

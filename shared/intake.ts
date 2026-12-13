@@ -1,6 +1,7 @@
 import { intake as applianceIntake } from './copy/appliance';
 import { intake as autoIntake } from './copy/autoBody';
 import { intake as electricalIntake } from './copy/electrical';
+import { intake as fenceIntake } from './copy/fence';
 import { intake as hvacIntake } from './copy/hvac';
 import { intake as plumbingIntake } from './copy/plumbing';
 import { intake as roofingIntake } from './copy/roofing';
@@ -27,6 +28,8 @@ export type IntakeConfig = {
   problemLabel: string;
   problemPlaceholder: string;
   durationOptions: string[];
+  /** Replaces the default "how long" question when this trade is not a repair. */
+  durationLabel?: string;
   fields: IntakeField[];
 };
 
@@ -40,6 +43,7 @@ export const INTAKE: Record<Mode, IntakeConfig> = {
   roofing: roofingIntake,
   electrical: electricalIntake,
   'appliance-repair': applianceIntake,
+  fence: fenceIntake,
 };
 
 function clean(value: unknown, max: number): string {

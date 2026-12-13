@@ -41,7 +41,9 @@ test('booking links follow the owner, then the trade, then an env override', () 
     assert.equal(bookingBaseUrl('demo', 'Plumbing'), 'https://jet-plumbing.onrender.com');
     assert.equal(bookingBaseUrl('demo', 'Appliance Repair'), 'https://jet-appliance-repair.onrender.com');
     assert.equal(bookingBaseUrl('demo', 'Auto Body'), 'https://jet-auto-body.onrender.com');
-    assert.equal(bookingBaseUrl('demo', 'Roofing'), 'https://jet-hvac.onrender.com');
+    assert.equal(bookingBaseUrl('demo', 'Roofing'), 'https://jet-roofing.onrender.com');
+    assert.equal(bookingBaseUrl('demo', 'Fence & Gate Pros'), 'https://jet-fence.onrender.com');
+    assert.equal(bookingPageUrl('demo', 'fence', 'tok_fence'), 'https://jet-fence.onrender.com/book/tok_fence');
     assert.equal(bookingPageUrl('jayver', 'HVAC', 'tok_1'), 'https://jet-jayver-hvac.onrender.com/book/tok_1');
     process.env.BOOKING_BASE_URL = 'https://booking.example/root/';
     assert.equal(bookingBaseUrl('demo', 'HVAC'), 'https://booking.example/root');

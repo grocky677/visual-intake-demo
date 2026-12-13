@@ -901,6 +901,27 @@ select, textarea { width: 100%; background: #171614; color: var(--champagne); bo
 .keyframe-timeline time { display: block; color: var(--muted); font-size: 12px; }
 .send-quote { display: grid; gap: 10px; margin: 12px 0; }
 .quote-page .quote-range { font-family: var(--serif); font-size: 42px; margin: 8px 0; }
+.quote-card {
+  margin: 18px 0;
+  padding: 16px 16px 14px;
+  border-radius: 22px;
+  border: 1px solid rgba(201, 173, 114, 0.35);
+  background: rgba(17, 17, 16, 0.55);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28);
+}
+.quote-card h2 { margin: 0; font-size: 28px; line-height: 1; }
+.quote-card .quote-range { font-family: var(--serif); font-size: 34px; margin: 8px 0 12px; }
+.quote-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.quote-lines li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+  font-size: 14px;
+}
+.quote-lines strong { font-weight: 600; color: var(--gold); text-align: right; white-space: nowrap; }
 .slot-list { display: grid; gap: 8px; }
 .page.embed { width: min(440px, calc(100% - 16px)); padding-top: 12px; }
 .page.embed .entry-card { padding: 16px; }
