@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Express, NextFunction, Request, Response } from 'express';
+import type { EstimateBooking, EstimateNotification } from '../shared/booking';
 import type { JobQuote } from '../shared/crm';
 import { MODES } from '../shared/modes';
 import { DEFAULT_OWNER_ID, normalizeOwnerId } from '../shared/ownerId';
@@ -17,17 +18,21 @@ import {
   parseMultipart,
   publicBaseFor,
   readMediaToken,
+  deleteEstimateMedia,
   sendFrame,
   sendVideo,
   signMediaToken,
   verifyMediaToken,
   videoFile,
+  videoMetaForFile,
   writeFrameFiles,
   writeVideoFile,
   type StoredFrame,
 } from './estimateMedia';
+import { bookingPageUrl, businessNameFor, customerFirstName, ensurePendingBooking, reviseOwnerBooking } from './bookingLink';
 import { logError, logInfo } from './log';
 import { deliverQuote, deliveryConfig } from './notify';
+import { sendApprovalEmail } from './quoteNotifications';
 import { deterministicOverview, generateOverview, looksLikeKeywordSoup, type CallOverview, type OverviewInput } from './overview';
 
 /** Jet Owner Dashboard reads this store cross-origin. */
@@ -35,7 +40,7 @@ export { DASHBOARD_ORIGIN };
 
 const DEFAULT_FILE = '/tmp/jet-dashboard-estimates.json';
 
-export type DashboardStatus = 'pending_approval' | 'approved' | 'hold';
+export type DashboardStatus = 'pending_approval' | 'approved' | 'hold' | 'booked';
 
 export type DashboardMedia = {
   type: 'image' | 'video';
@@ -74,9 +79,12 @@ export type DashboardEstimate = {
   total: number;
   ownerNote: string;
   approvedAt: string | null;
+  /** Null until the owner approves or asks to send the booking email. `url` is the customer booking link. */
+  booking: (EstimateBooking & { url: string }) | null;
+  notifications: EstimateNotification[];
 };
 
-type StoredEstimate = DashboardEstimate & {
+export type StoredEstimate = Omit<DashboardEstimate, 'booking'> & {
   sessionId: string;
   intakeId: string;
   videoExt?: string;
@@ -86,6 +94,8 @@ type StoredEstimate = DashboardEstimate & {
   frames?: StoredFrame[];
   overview?: CallOverview | null;
   analysisPending?: boolean;
+  booking: EstimateBooking | null;
+  notifications: EstimateNotification[];
 };
 
 const TRADE: Record<Mode, string> = {
@@ -138,7 +148,7 @@ function longText(value: unknown, max: number): string {
 }
 
 function isStatus(value: unknown): value is DashboardStatus {
-  return value === 'pending_approval' || value === 'approved' || value === 'hold';
+  return value === 'pending_approval' || value === 'approved' || value === 'hold' || value === 'booked';
 }
 
 function priceOf(value: unknown): number | null {
@@ -178,7 +188,69 @@ function publicEstimate(row: StoredEstimate): DashboardEstimate {
     total: row.total,
     ownerNote: row.ownerNote,
     approvedAt: row.approvedAt,
+    booking: presentedBooking(row),
+    notifications: row.notifications || [],
   };
+}
+
+function presentedBooking(row: StoredEstimate): (EstimateBooking & { url: string }) | null {
+  if (!row.booking?.token) return null;
+  return { ...row.booking, url: bookingPageUrl(ownerOf(row), row.trade, row.booking.token) };
+}
+
+function readBooking(value: unknown): EstimateBooking | null {
+  const record = asRecord(value);
+  if (!record || typeof record.token !== 'string' || record.token.length < 32) return null;
+  const status = record.status === 'booked' || record.status === 'cancelled' ? record.status : 'pending';
+  const window = record.window === 'morning' || record.window === 'afternoon' || record.window === 'evening' ? record.window : '';
+  const history: EstimateBooking['history'] = [];
+  if (Array.isArray(record.history)) {
+    for (const item of record.history) {
+      const entry = asRecord(item);
+      if (!entry) continue;
+      if (entry.window !== 'morning' && entry.window !== 'afternoon' && entry.window !== 'evening') continue;
+      if (typeof entry.date !== 'string' || typeof entry.bookedAt !== 'string') continue;
+      history.push({
+        date: entry.date.slice(0, 10),
+        window: entry.window,
+        notes: text(entry.notes, 500),
+        bookedAt: entry.bookedAt.slice(0, 40),
+      });
+      if (history.length >= 12) break;
+    }
+  }
+  return {
+    token: record.token.slice(0, 200),
+    status,
+    createdAt: typeof record.createdAt === 'string' && record.createdAt ? record.createdAt.slice(0, 40) : new Date().toISOString(),
+    date: typeof record.date === 'string' ? record.date.slice(0, 10) : '',
+    window,
+    notes: typeof record.notes === 'string' ? record.notes.replace(/\u0000/g, '').slice(0, 500) : '',
+    bookedAt: typeof record.bookedAt === 'string' && record.bookedAt ? record.bookedAt.slice(0, 40) : null,
+    cancelledAt: typeof record.cancelledAt === 'string' && record.cancelledAt ? record.cancelledAt.slice(0, 40) : null,
+    history,
+  };
+}
+
+function readNotifications(value: unknown): EstimateNotification[] {
+  if (!Array.isArray(value)) return [];
+  const notes: EstimateNotification[] = [];
+  for (const item of value) {
+    const record = asRecord(item);
+    if (!record) continue;
+    const type = record.type === 'booking_confirmed' || record.type === 'quote_approved' ? record.type : '';
+    if (!type || record.channel !== 'email') continue;
+    notes.push({
+      type,
+      channel: 'email',
+      at: typeof record.at === 'string' ? record.at.slice(0, 40) : '',
+      to: text(record.to, 160),
+      result: text(record.result, 40) || 'skipped',
+      subject: text(record.subject, 200),
+    });
+    if (notes.length >= 40) break;
+  }
+  return notes;
 }
 
 function clock(ms: number): string {
@@ -288,6 +360,8 @@ function readStored(value: unknown): StoredEstimate | null {
     frames: readFrames(record.frames),
     overview: readOverview(record.overview),
     analysisPending: record.analysisPending === true,
+    booking: readBooking(record.booking),
+    notifications: readNotifications(record.notifications),
   };
 }
 
@@ -388,9 +462,13 @@ function normalizeBody(
     lineItems,
     total,
     ownerNote: text(body.ownerNote, 2000) || text(body.note, 2000),
-    approvedAt: status === 'approved' ? (typeof body.approvedAt === 'string' && body.approvedAt ? body.approvedAt : new Date().toISOString()) : null,
+    approvedAt: status === 'approved' || status === 'booked'
+      ? (typeof body.approvedAt === 'string' && body.approvedAt ? body.approvedAt : status === 'approved' ? new Date().toISOString() : null)
+      : null,
     sessionId: identity.sessionId,
     intakeId: identity.intakeId,
+    booking: null,
+    notifications: [],
   };
 }
 
@@ -485,6 +563,8 @@ export function saveDashboardEstimate(body: unknown): { created: boolean; estima
     lineItems: reviewed || !sentLines ? existing.lineItems : fresh.lineItems,
     total: reviewed ? existing.total : sentTotal ? fresh.total : sentLines ? fresh.lineItems.reduce((sum, item) => sum + item.price, 0) : existing.total,
     analysisPending: sentSummary && fresh.issueSummary && !looksLikeKeywordSoup(fresh.issueSummary) ? false : existing.analysisPending,
+    booking: existing.booking ?? null,
+    notifications: existing.notifications || [],
   };
   memory = rows.map((item) => (item.id === existing.id ? next : item));
   persist();
@@ -492,14 +572,14 @@ export function saveDashboardEstimate(body: unknown): { created: boolean; estima
   return { created: false, estimate: publicEstimate(next) };
 }
 
-export function patchDashboardEstimate(id: string, body: unknown): { ok: true; estimate: DashboardEstimate } | { ok: false; status: number; error: string } {
+export function patchDashboardEstimate(id: string, body: unknown): { ok: true; estimate: DashboardEstimate; notify: boolean } | { ok: false; status: number; error: string } {
   const safeId = text(id, 80);
   const existing = load().find((item) => item.id === safeId);
   if (!existing) return { ok: false, status: 404, error: 'Estimate not found.' };
   const record = asRecord(body);
   if (!record) return { ok: false, status: 400, error: 'Missing estimate updates.' };
   if (record.status !== undefined && !isStatus(record.status)) {
-    return { ok: false, status: 400, error: 'Status must be pending_approval, approved, or hold.' };
+    return { ok: false, status: 400, error: 'Status must be pending_approval, approved, hold, or booked.' };
   }
   let lineItems = existing.lineItems;
   if (record.lineItems !== undefined) {
@@ -515,14 +595,83 @@ export function patchDashboardEstimate(id: string, body: unknown): { ok: true; e
   } else if (record.lineItems !== undefined) {
     total = lineItems.reduce((sum, item) => sum + item.price, 0);
   }
-  const status = isStatus(record.status) ? record.status : existing.status;
+  let status: DashboardStatus = isStatus(record.status) ? record.status : existing.status;
   const ownerNote = typeof record.ownerNote === 'string' ? text(record.ownerNote, 2000) : existing.ownerNote;
-  const approvedAt = status === 'approved' ? (existing.status === 'approved' && existing.approvedAt ? existing.approvedAt : new Date().toISOString()) : null;
-  const next: StoredEstimate = { ...existing, status, lineItems, total, ownerNote, approvedAt };
+  let approvedAt = status === 'approved'
+    ? (existing.approvedAt && (existing.status === 'approved' || existing.status === 'booked') ? existing.approvedAt : new Date().toISOString())
+    : status === 'booked'
+      ? (existing.approvedAt || new Date().toISOString())
+      : null;
+  const sendNotification = record.sendNotification === true;
+  const becameApproved = status === 'approved' && existing.status !== 'approved';
+  const notify = becameApproved || sendNotification;
+  let booking = existing.booking ?? null;
+  if (notify) booking = ensurePendingBooking(booking);
+  if (record.booking !== undefined) {
+    const revised = reviseOwnerBooking(booking, record.booking);
+    if (!revised.ok) return { ok: false, status: 400, error: revised.error };
+    booking = revised.booking;
+    if (revised.cancel && record.status === undefined) {
+      status = 'approved';
+      approvedAt = existing.approvedAt || new Date().toISOString();
+    }
+    if (revised.schedule && record.status === undefined) {
+      status = 'booked';
+      approvedAt = existing.approvedAt || new Date().toISOString();
+    }
+  }
+  const next: StoredEstimate = {
+    ...existing,
+    status,
+    lineItems,
+    total,
+    ownerNote,
+    approvedAt,
+    booking,
+    notifications: existing.notifications || [],
+  };
   memory = load().map((item) => (item.id === existing.id ? next : item));
   persist();
-  if (status === 'approved' && existing.status !== 'approved') void notifyApproved(publicEstimate(next));
-  return { ok: true, estimate: publicEstimate(next) };
+  return { ok: true, estimate: publicEstimate(next), notify };
+}
+
+export function deleteOneEstimate(id: string): { ok: true; id: string } | { ok: false; status: number; error: string } {
+  const safeId = text(id, 80);
+  const rows = load();
+  const existing = rows.find((item) => item.id === safeId);
+  if (!existing) return { ok: false, status: 404, error: 'Estimate not found.' };
+  memory = rows.filter((item) => item.id !== existing.id);
+  persist();
+  try {
+    deleteEstimateMedia(existing.id);
+  } catch (error) {
+    logError(error instanceof Error ? error.message : 'estimate media could not be removed');
+  }
+  logInfo(`dashboard estimate deleted ${existing.id}`);
+  return { ok: true, id: existing.id };
+}
+
+export function findEstimateByBookingToken(token: string): StoredEstimate | undefined {
+  if (!/^[A-Za-z0-9_-]{32,200}$/.test(token)) return undefined;
+  return load().find((item) => item.booking?.token === token);
+}
+
+export function saveCustomerBooking(
+  id: string,
+  booking: EstimateBooking,
+  contact: { email: string; phone: string },
+  notification: EstimateNotification,
+): StoredEstimate | null {
+  const existing = findEstimate(id);
+  if (!existing) return null;
+  return updateEstimateRecord(id, {
+    booking,
+    status: 'booked',
+    approvedAt: existing.approvedAt || new Date().toISOString(),
+    email: existing.email || contact.email,
+    phone: existing.phone || contact.phone,
+    notifications: [...(existing.notifications || []), notification].slice(-40),
+  });
 }
 
 export function clearDashboardEstimates(ownerId = DEFAULT_OWNER_ID): void {
@@ -532,20 +681,54 @@ export function clearDashboardEstimates(ownerId = DEFAULT_OWNER_ID): void {
   logInfo(`dashboard estimates cleared for ${owner}`);
 }
 
-async function notifyApproved(estimate: DashboardEstimate): Promise<void> {
+export async function deliverApprovalNotice(id: string): Promise<void> {
+  const row = findEstimate(id);
+  if (!row?.booking?.token) return;
+  const businessName = businessNameFor(ownerOf(row), row.trade);
+  const url = bookingPageUrl(ownerOf(row), row.trade, row.booking.token);
+  const first = customerFirstName(row.customerName);
+  let result: { result: string; subject: string } = { result: 'skipped', subject: '' };
   try {
-    const config = deliveryConfig();
-    if (!config.twilio && !config.smtp && !config.webhook) return;
-    await deliverQuote({
-      toPhone: estimate.phone,
-      toEmail: estimate.email,
-      smsBody: `Your ${estimate.trade} estimate was approved. Total $${estimate.total}.`,
-      emailSubject: `Your ${estimate.trade} estimate was approved`,
-      emailBody: `${estimate.customerName || 'Hello'}, your estimate for ${estimate.issueTitle || estimate.trade} was approved. Total $${estimate.total}.`,
-      payload: { id: estimate.id, status: 'approved', total: estimate.total, source: estimate.source },
+    result = await sendApprovalEmail({
+      to: row.email,
+      businessName,
+      customerName: first,
+      approvedAmount: row.total,
+      equipment: row.equipment,
+      headline: row.issueTitle,
+      summary: row.issueSummary,
+      bookingUrl: url,
     });
   } catch {
-    /* Approval is already stored. A missing mailbox or SMS sender must not undo it. */
+    result = { result: 'error', subject: '' };
+  }
+  const latest = findEstimate(id);
+  if (latest) {
+    const entry: EstimateNotification = {
+      type: 'quote_approved',
+      channel: 'email',
+      at: new Date().toISOString(),
+      to: row.email,
+      result: result.result,
+      subject: result.subject,
+    };
+    updateEstimateRecord(id, {
+      notifications: [...(latest.notifications || []), entry].slice(-40),
+    });
+  }
+  try {
+    const config = deliveryConfig();
+    if (!config.twilio && !config.webhook) return;
+    await deliverQuote({
+      toPhone: row.phone,
+      toEmail: '',
+      smsBody: `${businessName}: your estimate is ready. Book a visit: ${url}`,
+      emailSubject: '',
+      emailBody: '',
+      payload: { id: row.id, status: row.status, total: row.total, source: row.source, bookingUrl: url },
+    });
+  } catch {
+    /* The approval and the booking link are already stored. */
   }
 }
 
@@ -988,7 +1171,8 @@ export function mountDashboardApi(app: Express): void {
       res.status(404).json({ error: 'No call video for this estimate.' });
       return;
     }
-    sendVideo(req, res, file, row.videoMimeType || 'video/webm');
+    const meta = videoMetaForFile(file, row.videoMimeType || 'video/webm');
+    sendVideo(req, res, file, meta.mime, meta.filename);
   });
 
   app.get('/api/dashboard/media/:estimateId/frames/:frameId', (req, res) => {
@@ -1008,7 +1192,7 @@ export function mountDashboardApi(app: Express): void {
     sendFrame(req, res, file);
   });
 
-  app.patch('/api/dashboard/estimates/:id', (req, res) => {
+  app.patch('/api/dashboard/estimates/:id', async (req, res) => {
     const existing = load().find((item) => item.id === text(req.params.id, 80));
     if (existing) {
       const guard = authorizeOwner(req, ownerOf(existing));
@@ -1022,8 +1206,28 @@ export function mountDashboardApi(app: Express): void {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    if (result.notify) await deliverApprovalNotice(result.estimate.id);
     const row = findEstimate(result.estimate.id);
     res.json({ estimate: row ? presentEstimate(row, req) : result.estimate });
+  });
+
+  app.delete('/api/dashboard/estimates/:id', (req, res) => {
+    const existing = load().find((item) => item.id === text(req.params.id, 80));
+    if (!existing) {
+      res.status(404).json({ error: 'Estimate not found.' });
+      return;
+    }
+    const guard = authorizeOwner(req, ownerOf(existing));
+    if (!guard.ok) {
+      res.status(guard.status).json({ error: guard.error });
+      return;
+    }
+    const result = deleteOneEstimate(existing.id);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true, id: result.id });
   });
 
   app.delete('/api/dashboard/estimates', (req, res) => {

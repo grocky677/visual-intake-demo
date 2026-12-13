@@ -17,6 +17,7 @@ export function isPublicApi(req: Request): boolean {
   if (/^\/public\/tenants\/[^/]+\/(widget-config|widget-ping|widget-event|logo)$/.test(path) && (method === 'GET' || method === 'POST')) return true;
   if (path === '/auth/login' || path === '/auth/logout' || path === '/auth/me' || path === '/auth/magic-redeem' || path === '/auth/magic-link') return true;
   if (path === '/dashboard' || path.startsWith('/dashboard/')) return true;
+  if ((method === 'GET' || method === 'POST') && /^\/booking\/[^/]+$/.test(path)) return true;
   return false;
 }
 

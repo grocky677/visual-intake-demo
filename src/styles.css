@@ -910,3 +910,78 @@ select, textarea { width: 100%; background: #171614; color: var(--champagne); bo
   .scope-sheet, .scope-sheet * { visibility: visible; }
   .scope-sheet { position: absolute; left: 0; top: 0; width: 100%; background: white; color: black; }
 }
+
+.visit {
+  width: min(480px, 100%);
+  margin: 0 auto;
+  padding: calc(12px + env(safe-area-inset-top)) 16px calc(28px + env(safe-area-inset-bottom));
+}
+.visit-bar { padding: 8px 4px 18px; }
+.visit-brand {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+.visit-card {
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: 28px;
+  padding: 22px 18px 20px;
+  box-shadow: var(--shadow);
+}
+.visit-card h1 { margin: 0 0 8px; font-size: clamp(36px, 10vw, 52px); line-height: 0.95; }
+.visit-amount {
+  margin: 18px 0 0;
+  font-family: var(--serif);
+  font-size: 42px;
+  line-height: 1;
+}
+.visit-form, .visit-done { display: grid; gap: 12px; margin-top: 22px; }
+.visit-field { display: grid; gap: 6px; font-size: 14px; }
+.visit-field input, .visit-field textarea {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--hairline);
+  background: #0c0c0b;
+  color: var(--ink);
+  color-scheme: dark;
+  font-size: 16px;
+}
+.visit-field textarea { min-height: 96px; resize: vertical; }
+.visit-windows { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
+.visit-windows legend { padding: 0; margin-bottom: 4px; font-size: 14px; }
+.visit-window {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: #0c0c0b;
+}
+.visit-window input { accent-color: var(--gold-hi); width: 18px; height: 18px; }
+.visit-window.on { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); }
+.visit-when { margin: 0; font-family: var(--serif); font-size: 28px; line-height: 1.1; }
+.visit-submit {
+  min-height: 52px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--gold-hi);
+  color: #111;
+  font-weight: 700;
+}
+.visit-submit:disabled { opacity: 0.45; }
+.visit-foot {
+  margin: 18px 0 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}

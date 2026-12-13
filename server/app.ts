@@ -28,6 +28,7 @@ import { prepareFrames } from '../shared/frameSet';
 import { stripPromptLeak } from '../shared/promptLeak';
 import { ingestEstimateMedia, publishBriefEstimate, settleOverview } from './dashboardEstimates';
 import { applyPublicCors, modeFitsOrigin, ownerIdForPost } from './cors';
+import { mountBookingRoutes } from './bookingRoutes';
 import { applyDashboardCors, dashboardCorsMiddleware, mountDashboardApi, requestedOwnerId } from './dashboardEstimates';
 import { runtimeBusinessName } from './siteConfig';
 import { resolveAuth } from './auth';
@@ -720,6 +721,7 @@ app.post('/api/integrations/servicem8/webhook', (req, res) => {
 
 mountTenantApi(app);
 mountDashboardApi(app);
+mountBookingRoutes(app);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Not found' });
