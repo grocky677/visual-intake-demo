@@ -430,14 +430,14 @@ function shell(body: string): string {
 export function buildApprovalMail(input: ApprovalMailInput, fromAddress = envelopeAddress()): BuiltMail {
   const fromName = emailFromName(input.businessName);
   const subject = `Book your visit - ${input.businessName}`;
-  const amount = input.amountLabel || formatDollars(input.approvedAmount);
+  // Never tell a customer their approved amount is $0; leave the line out until a real amount exists.
+  const amount = input.amountLabel || (input.approvedAmount > 0 ? formatDollars(input.approvedAmount) : '');
   const lines = [
     greeting(input.customerName),
     '',
     `${input.businessName} finished your estimate. You can book the visit now.`,
-    '',
-    `Approved amount: ${amount}`,
   ];
+  if (amount) lines.push('', `Approved amount: ${amount}`);
   if (input.equipment) lines.push(`Equipment: ${input.equipment}`);
   if (input.headline) lines.push('', input.headline);
   if (input.summary && input.summary !== input.headline) lines.push(input.summary);
@@ -446,8 +446,8 @@ export function buildApprovalMail(input: ApprovalMailInput, fromAddress = envelo
     <p style="margin:0 0 8px;letter-spacing:0.16em;text-transform:uppercase;font-family:Arial,sans-serif;font-size:11px;color:#8a7340;">Jet</p>
     <p style="margin:0 0 12px;font-size:16px;">${escapeHtml(greeting(input.customerName))}</p>
     <p style="margin:0 0 16px;font-size:16px;line-height:1.45;">${escapeHtml(input.businessName)} finished your estimate. You can book the visit now.</p>
-    <p style="margin:0 0 4px;font-family:Arial,sans-serif;font-size:13px;color:#6e675c;">Approved amount</p>
-    <p style="margin:0 0 16px;font-size:28px;">${escapeHtml(amount)}</p>
+    ${amount ? `<p style="margin:0 0 4px;font-family:Arial,sans-serif;font-size:13px;color:#6e675c;">Approved amount</p>
+    <p style="margin:0 0 16px;font-size:28px;">${escapeHtml(amount)}</p>` : ''}
     ${input.equipment ? `<p style="margin:0 0 8px;font-family:Arial,sans-serif;font-size:14px;">Equipment: ${escapeHtml(input.equipment)}</p>` : ''}
     ${input.headline ? `<p style="margin:0 0 8px;font-size:18px;">${escapeHtml(input.headline)}</p>` : ''}
     ${input.summary && input.summary !== input.headline ? `<p style="margin:0 0 20px;font-family:Arial,sans-serif;font-size:14px;line-height:1.5;">${escapeHtml(input.summary)}</p>` : ''}
