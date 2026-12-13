@@ -78,6 +78,17 @@ function sentencesOf(text: string): string[] {
     .filter((part) => part.length > 8 && !looksLikeKeywordSoup(part));
 }
 
+function customerSentences(intakeText: string | undefined, transcript: string | undefined): string[] {
+  // Only the customer's own words describe the problem. Agent greetings and questions never belong in findings.
+  const intake = cleanBlock(intakeText || '');
+  const parts = cleanBlock(transcript || '')
+    .split(/(?=\b(?:Assistant|Customer|User|Caller|AI|Agent)\s*:)/i)
+    .map((part) => part.trim())
+    .filter((part) => part && !/^(?:assistant|ai|agent)\s*:/i.test(part))
+    .map((part) => part.replace(/^(?:customer|user|caller)\s*:\s*/i, ''));
+  return [...sentencesOf(intake), ...parts.flatMap((part) => sentencesOf(part))].filter((line) => !/^(?:hi|hello|thanks|thank you)\b/i.test(line));
+}
+
 function mentioned(text: string, rules: [RegExp, string][]): string[] {
   const found: string[] = [];
   for (const [pattern, label] of rules) {
@@ -128,7 +139,7 @@ export function deterministicOverview(input: OverviewInput): CallOverview {
   if (!headline || looksLikeKeywordSoup(headline)) headline = equipment ? `Visual intake for ${equipment}` : 'Visual intake ready for review';
   headline = clip(headline[0].toUpperCase() + headline.slice(1), 120);
 
-  const said = sentencesOf(spoken)[0] || '';
+  const said = customerSentences(input.intakeText, input.transcript)[0] || '';
   const vehicleBit = equipment ? ` of a ${equipment}` : '';
   const problemSummary = clip(
     [
@@ -181,9 +192,14 @@ function stringList(value: unknown, max: number, itemMax: number): string[] {
   if (!Array.isArray(value)) return [];
   const out: string[] = [];
   for (const item of value) {
-    if (typeof item !== 'string') continue;
-    const line = item.replace(/\s+/g, ' ').trim();
-    if (!line || looksLikeKeywordSoup(line)) continue;
+    const raw = typeof item === 'string'
+      ? item
+      : asRecord(item)
+        ? Object.values(asRecord(item) as Record<string, unknown>).filter((part) => typeof part === 'string').join(' — ')
+        : '';
+    const line = raw.replace(/\s+/g, ' ').trim();
+    if (!line || /^(?:assistant|ai|agent)\s*:/i.test(line) || /\b(?:thanks for calling|hi [A-Z][a-z]+,)/i.test(line)) continue;
+    if (looksLikeKeywordSoup(line)) continue;
     out.push(clip(line, itemMax));
     if (out.length >= max) break;
   }
@@ -234,6 +250,7 @@ export async function generateOverview(input: OverviewInput): Promise<CallOvervi
     'Do not mention panels, parts, or damage the customer did not state.',
     'Never write "Customer photo" or "Saved frames".',
     'Return JSON with keys headline, problemSummary, affectedAreas, keyFindings, recommendedAction, vehicleOrEquipment, transcriptSummary.',
+    'keyFindings must be an array of 3 to 5 plain strings. Each one is a specific, professional observation about the problem (what is damaged or failing, where, how bad, and any measurement or reading). Never quote greetings or the agent\'s questions.',
     `Trade: ${input.trade || input.mode || 'service'}.`,
     `Customer: ${input.customerName || 'not given'}.`,
     `Equipment or vehicle: ${input.equipment || 'not given'}.`,
