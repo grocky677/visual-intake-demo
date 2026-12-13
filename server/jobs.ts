@@ -8,6 +8,7 @@ import type { PublicQuote } from '../shared/publicQuote';
 import { bookingSlots, slotAllowed } from '../shared/slots';
 import type { BriefStatus, VisualBrief } from '../shared/types';
 import { analyzeJob } from './analyze';
+import { publishBriefEstimate } from './dashboardEstimates';
 import { emitTenantEvent } from './hooks';
 import { deliverQuote } from './notify';
 import { loadRateCard } from './pricebook';
@@ -120,6 +121,7 @@ export async function ensureQuote(id: string, force = false, tenantId = DEMO_TEN
     await enqueueQuoteJob(id, 'deterministic fallback queued for retry', tenantId);
     await recordAudit({ briefId: id, kind: 'quote_retry', message: 'Queued a quoting retry after the deterministic fallback.', tenantId });
   }
+  if (saved) publishBriefEstimate(saved);
   return saved;
 }
 

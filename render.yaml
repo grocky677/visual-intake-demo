@@ -24,6 +24,8 @@ services:
         fromDatabase:
           name: visual-intake-db
           property: connectionString
+      - key: PUBLIC_BASE_URL
+        value: https://visual-intake-demo.onrender.com
       - key: OPENAI_REALTIME_MODEL
         value: gpt-realtime-2.1
       - key: OPENAI_REALTIME_VOICE

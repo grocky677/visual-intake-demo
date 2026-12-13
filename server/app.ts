@@ -24,6 +24,7 @@ import {
   type TurnDetection,
 } from '../shared/prompts';
 import { structureBrief } from './structure';
+import { applyDashboardCors, dashboardCorsMiddleware, mountDashboardApi } from './dashboardEstimates';
 import { resolveAuth } from './auth';
 import { demoSlugForMode } from '../shared/tenant';
 import { recordingDecision } from '../shared/recordingConsent';
@@ -63,6 +64,7 @@ app.use((_req, res, next) => {
   res.setHeader('Referrer-Policy', 'no-referrer');
   next();
 });
+app.use('/api/dashboard', dashboardCorsMiddleware);
 app.use(express.json({
   limit: '20mb',
   verify: (req, _res, buf) => {
@@ -662,6 +664,7 @@ app.post('/api/integrations/servicem8/webhook', (req, res) => {
 });
 
 mountTenantApi(app);
+mountDashboardApi(app);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Not found' });
@@ -679,7 +682,8 @@ if (fs.existsSync(clientDir)) {
   });
 }
 
-app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
+  if (req.path.startsWith('/api/dashboard')) applyDashboardCors(req, res);
   const message = error instanceof Error ? error.message : 'Something went wrong.';
   const tooLarge = /entity too large/i.test(message);
   if (!tooLarge) logError(message);
