@@ -594,9 +594,22 @@ function RangeCard({ mode, problem, extras }: { mode: Mode; problem: string; ext
   }
   const card = rateCardFor('roofing');
   const lines: QuoteLineInput[] = [
-    { id: 'look', code: 'DIAG', description: 'Ground-level roof look', kind: 'diagnostic', scenario: 'base', qtyHundredths: 100, taxable: false, creditsTowardRepair: false, notes: '', priceSource: 'card' },
-    { id: 'shingles', code: 'SHINGLE-BDL', description: 'Architectural shingles, example repair', kind: 'part', scenario: 'base', qtyHundredths: 300, taxable: true, creditsTowardRepair: false, notes: '', priceSource: 'card' },
-    { id: 'flash', code: 'FLASHING', description: 'Step and drip flashing', kind: 'part', scenario: 'base', qtyHundredths: 100, taxable: true, creditsTowardRepair: false, notes: '', priceSource: 'card' },
+    { id: 'look', code: 'DIAG', description: 'Ground-level roof inspection', kind: 'diagnostic', scenario: 'base', qtyHundredths: 100, taxable: false, creditsTowardRepair: false, notes: '', priceSource: 'card' },
+    {
+      id: 'shingles',
+      code: 'SHINGLE-BDL',
+      description: 'Architectural shingles, 2 squares (6 bundles)',
+      kind: 'part',
+      scenario: 'base',
+      qtyHundredths: 600,
+      taxable: true,
+      creditsTowardRepair: false,
+      notes: '',
+      priceSource: 'card',
+    },
+    { id: 'flash', code: 'FLASHING', description: 'Step and drip flashing (2)', kind: 'part', scenario: 'base', qtyHundredths: 200, taxable: true, creditsTowardRepair: false, notes: '', priceSource: 'card' },
+    { id: 'underlay', code: 'UNDERLAY', description: 'Synthetic underlayment (1 roll)', kind: 'part', scenario: 'base', qtyHundredths: 100, taxable: true, creditsTowardRepair: false, notes: '', priceSource: 'card' },
+    { id: 'labor', code: 'LABOR', description: 'Repair labor, 6 hr at $85/hr', kind: 'labor', scenario: 'base', qtyHundredths: 600, taxable: true, creditsTowardRepair: false, notes: '', priceSource: 'card' },
   ];
   const priced = priceQuote(lines, card, { creditDiagnosticFee: false });
   return (
@@ -605,7 +618,7 @@ function RangeCard({ mode, problem, extras }: { mode: Mode; problem: string; ext
       lines={priced.lines.map((line) => ({ id: line.id, label: line.description, lowCents: line.lowCents, highCents: line.highCents }))}
       lowCents={priced.grandLowCents}
       highCents={priced.grandHighCents}
-      note="Sample from the roofing price book, not a binding price. Stay on the ground. The crew confirms the repair after the walkthrough."
+      note="Sample repair of about 2 squares of shingles, from the roofing price book, including parts, labor, and tax. Not a binding price. Stay on the ground. The crew confirms the repair after the walkthrough."
     />
   );
 }
