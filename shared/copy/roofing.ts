@@ -39,12 +39,31 @@ export const clientMode = {
 };
 
 export const intake: IntakeConfig = {
-  problemLabel: 'What do you see from the ground?',
-  problemPlaceholder: 'For example: missing shingles after the storm, stain on the ceiling',
+  problemLabel: "What's going on with the roof?",
+  problemPlaceholder: 'For example: leaking into the bedroom after the storm, shingles missing',
   durationOptions: ['Just started today', 'A few days', '1–2 weeks', 'Over a month'],
   fields: [
-    { id: 'symptom', label: 'What is happening', kind: 'choice', options: ['Active leak', 'Missing shingles', 'Interior stain', 'Not sure'], required: true },
+    {
+      id: 'symptom',
+      label: 'What do you need',
+      kind: 'choice',
+      options: ['Leak', 'Missing or damaged shingles', 'Storm damage', 'Full replacement', 'Inspection', 'Not sure'],
+      required: true,
+    },
+    {
+      id: 'material',
+      label: 'Roof type',
+      kind: 'choice',
+      options: ['Asphalt shingles', 'Metal', 'Tile', 'Flat / low slope', 'Not sure'],
+    },
     { id: 'age', label: 'About how old is the roof', kind: 'text', placeholder: 'For example: about 15 years' },
+    { id: 'stories', label: 'How many stories is the home', kind: 'choice', options: ['1 story', '2 stories', '3 or more', 'Not sure'] },
+    {
+      id: 'timing',
+      label: 'When do you want this done',
+      kind: 'choice',
+      options: ['As soon as possible', 'Within a few weeks', 'Within a few months', 'Just looking for options'],
+    },
   ],
 };
 
