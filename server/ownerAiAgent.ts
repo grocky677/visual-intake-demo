@@ -459,7 +459,16 @@ export function mountOwnerAiAgent(app: Express): void {
       return;
     }
     const body = asRecord(req.body) ?? {};
-    const message = typeof body.message === 'string' ? body.message : typeof body.text === 'string' ? body.text : '';
+    let history: unknown = body.messages ?? body.history;
+    let message = typeof body.message === 'string' ? body.message : typeof body.text === 'string' ? body.text : '';
+    if (!message.trim() && Array.isArray(history) && history.length) {
+      // The dashboard sends the whole thread as messages[]; the newest user turn is the question.
+      const last = asRecord(history[history.length - 1]);
+      if (last && last.role === 'user' && typeof last.content === 'string') {
+        message = last.content;
+        history = history.slice(0, -1);
+      }
+    }
     if (!message.trim()) {
       res.status(400).json({ error: 'Message is required.' });
       return;
@@ -469,7 +478,7 @@ export function mountOwnerAiAgent(app: Express): void {
         ownerId,
         message,
         dashboardSnapshot: body.dashboardSnapshot,
-        history: body.messages ?? body.history,
+        history,
       });
       res.json(result);
     } catch {
