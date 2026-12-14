@@ -130,6 +130,7 @@ async function calendarList(ownerId: string) {
         requestedAt: booking?.requestedAt || null,
         proposal: booking?.proposal || null,
         approvedAt: booking?.approvedAt || null,
+        decidedAt: booking?.decidedAt || null,
         customerNote: booking?.notes || '',
       };
     });
