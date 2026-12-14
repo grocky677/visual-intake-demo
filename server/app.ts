@@ -76,7 +76,8 @@ app.use((req, res, next) => {
     next();
     return;
   }
-  applyPublicCors(req, res);
+  if (req.path.startsWith('/api/dashboard')) applyDashboardCors(req, res);
+  else applyPublicCors(req, res);
   if (req.method === 'OPTIONS') {
     res.sendStatus(204);
     return;

@@ -453,7 +453,7 @@ function requestOwnerId(req: Request): string {
 export function mountOwnerAiAgent(app: Express): void {
   app.post('/api/dashboard/ai-agent/chat', async (req: Request, res: ExpressResponse) => {
     const ownerId = requestOwnerId(req);
-    const guard = authorizeOwner(req, ownerId);
+    const guard = await authorizeOwner(req, ownerId);
     if (!guard.ok) {
       res.status(guard.status).json({ error: guard.error });
       return;

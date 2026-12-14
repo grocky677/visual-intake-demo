@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { JAYVER_OWNER_ID, JOHNPAUL_OWNER_ID } from '../shared/ownerId';
 import { JAYVER_HVAC_ORIGIN, JOHNPAUL_AUTO_ORIGIN, TRADE_SITE_ORIGINS, isAllowedPublicOrigin, modeFitsOrigin } from './cors';
 import { JAYVER_OWNER_NAME, JOHNPAUL_OWNER_NAME, issueOwnerToken } from './dashboardAuth';
+import { closeDatabase } from './db';
 import { resetRateLimits } from './limit';
 
 const DASHBOARD = 'https://noblezu-landing.onrender.com';
@@ -94,6 +95,8 @@ test('jayver estimates stay isolated and login is verified on the server', async
     secret: process.env.DASHBOARD_AUTH_SECRET,
     session: process.env.SESSION_SECRET,
     owner: process.env.OWNER_ID,
+    dataDir: process.env.DATA_DIR,
+    databaseUrl: process.env.DATABASE_URL,
   };
   const email = labelAddress('jayver.owner');
   const johnEmail = labelAddress('johnpaul.owner');
@@ -108,6 +111,9 @@ test('jayver estimates stay isolated and login is verified on the server', async
   process.env.JOHNPAUL_LOGIN_PASSWORD_SHA256 = createHash('sha256').update(johnPassword).digest('hex');
   process.env.DASHBOARD_AUTH_SECRET = ['test', 'dashboard', 'secret'].join('-');
   delete process.env.OWNER_ID;
+  process.env.DATA_DIR = path.join(dir, 'db');
+  delete process.env.DATABASE_URL;
+  await closeDatabase();
   resetRateLimits();
   const dash = await import('./dashboardEstimates');
   dash.resetDashboardEstimates();
@@ -478,6 +484,11 @@ test('jayver estimates stay isolated and login is verified on the server', async
     else delete process.env.SESSION_SECRET;
     if (previous.owner) process.env.OWNER_ID = previous.owner;
     else delete process.env.OWNER_ID;
+    await closeDatabase();
+    if (previous.dataDir) process.env.DATA_DIR = previous.dataDir;
+    else delete process.env.DATA_DIR;
+    if (previous.databaseUrl) process.env.DATABASE_URL = previous.databaseUrl;
+    else delete process.env.DATABASE_URL;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
