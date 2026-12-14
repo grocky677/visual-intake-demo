@@ -9,8 +9,8 @@ import { DEFAULT_OWNER_ID, JAYVER_OWNER_ID, JOHNPAUL_OWNER_ID, normalizeOwnerId 
 import type { Mode, VisualBrief } from '../shared/types';
 import { prepareFrames } from '../shared/frameSet';
 import { stripPromptLeak } from '../shared/promptLeak';
-import { DASHBOARD_ORIGIN, applyPublicCors, modeFromTradeLabel, ownerIdForPost, publicCorsMiddleware, publicCorsOrigin, tradeModeError } from './cors';
-import { JAYVER_OWNER_NAME, JOHNPAUL_OWNER_NAME, authorizeOwner, loginOwner, ownerProfile, sessionFromRequest } from './dashboardAuth';
+import { DASHBOARD_ORIGIN, PUBLIC_CORS_HEADERS, applyPublicCors, isOwnerCredentialOrigin, modeFromTradeLabel, ownerIdForPost, publicCorsOrigin, tradeModeError } from './cors';
+import { JAYVER_OWNER_NAME, JOHNPAUL_OWNER_NAME, authorizeOwner, loginOwner, logoutOwner, ownerProfile, ownerSessionCsrfMiddleware, sessionFromRequest } from './dashboardAuth';
 import {
   chaptersFor,
   decodeDataUrl,
@@ -141,6 +141,14 @@ export function dashboardCorsOrigin(origin: string | undefined): string {
 
 export function applyDashboardCors(req: Request, res: Response): void {
   applyPublicCors(req, res);
+  res.setHeader('Access-Control-Allow-Headers', PUBLIC_CORS_HEADERS);
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+  if (origin && isOwnerCredentialOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    return;
+  }
+  res.removeHeader('Access-Control-Allow-Credentials');
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -1129,8 +1137,8 @@ export async function settleOverview(id: string, sync: boolean): Promise<void> {
   void finishOverview(id).catch((error) => logError(error instanceof Error ? error.message : 'overview failed'));
 }
 
-function canWriteEstimate(req: Request, row: StoredEstimate): boolean {
-  if (authorizeOwner(req, ownerOf(row)).ok) return true;
+async function canWriteEstimate(req: Request, row: StoredEstimate): Promise<boolean> {
+  if ((await authorizeOwner(req, ownerOf(row))).ok) return true;
   const origin = requestOrigin(req);
   return Boolean(origin) && ownerIdForPost(origin, ownerOf(row)) === ownerOf(row);
 }
@@ -1170,10 +1178,13 @@ function mediaDenied(req: Request, res: Response, row: StoredEstimate): boolean 
 }
 
 export function mountDashboardApi(app: Express): void {
-  app.post('/api/dashboard/auth/login', (req, res) => {
-    const result = loginOwner(req.body);
+  app.use('/api/dashboard', ownerSessionCsrfMiddleware);
+
+  app.post('/api/dashboard/auth/login', async (req, res) => {
+    const result = await loginOwner(req, res);
     res.setHeader('Cache-Control', 'no-store');
     if (!result.ok) {
+      if (result.retryAfter) res.setHeader('Retry-After', String(result.retryAfter));
       res.status(result.status).json({ error: result.error });
       return;
     }
@@ -1181,9 +1192,19 @@ export function mountDashboardApi(app: Express): void {
     res.status(200).json(result.body);
   });
 
-  app.get('/api/dashboard/auth/me', (req, res) => {
+  app.post('/api/dashboard/auth/logout', async (req, res) => {
+    const result = await logoutOwner(req, res);
     res.setHeader('Cache-Control', 'no-store');
-    const session = sessionFromRequest(req);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/dashboard/auth/me', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const session = await sessionFromRequest(req);
     if (!session) {
       res.status(401).json({ error: 'Sign in required.' });
       return;
@@ -1191,9 +1212,9 @@ export function mountDashboardApi(app: Express): void {
     res.json(ownerProfile(session));
   });
 
-  app.get('/api/dashboard/estimates', (req, res) => {
+  app.get('/api/dashboard/estimates', async (req, res) => {
     const ownerId = queryOwner(req.query.ownerId);
-    const guard = authorizeOwner(req, ownerId);
+    const guard = await authorizeOwner(req, ownerId);
     if (!guard.ok) {
       res.status(guard.status).json({ error: guard.error });
       return;
@@ -1227,7 +1248,7 @@ export function mountDashboardApi(app: Express): void {
       res.status(404).json({ error: 'Estimate not found.' });
       return;
     }
-    if (!canWriteEstimate(req, existing)) {
+    if (!(await canWriteEstimate(req, existing))) {
       res.status(401).json({ error: 'Sign in required.' });
       return;
     }
@@ -1304,7 +1325,7 @@ export function mountDashboardApi(app: Express): void {
   app.patch('/api/dashboard/estimates/:id', async (req, res) => {
     const existing = load().find((item) => item.id === text(req.params.id, 80));
     if (existing) {
-      const guard = authorizeOwner(req, ownerOf(existing));
+      const guard = await authorizeOwner(req, ownerOf(existing));
       if (!guard.ok) {
         res.status(guard.status).json({ error: guard.error });
         return;
@@ -1348,13 +1369,13 @@ export function mountDashboardApi(app: Express): void {
     res.json({ estimate: row ? presentEstimate(row, req) : result.estimate, notificationResult });
   });
 
-  app.delete('/api/dashboard/estimates/:id', (req, res) => {
+  app.delete('/api/dashboard/estimates/:id', async (req, res) => {
     const existing = load().find((item) => item.id === text(req.params.id, 80));
     if (!existing) {
       res.status(404).json({ error: 'Estimate not found.' });
       return;
     }
-    const guard = authorizeOwner(req, ownerOf(existing));
+    const guard = await authorizeOwner(req, ownerOf(existing));
     if (!guard.ok) {
       res.status(guard.status).json({ error: guard.error });
       return;
@@ -1367,9 +1388,9 @@ export function mountDashboardApi(app: Express): void {
     res.json({ ok: true, id: result.id });
   });
 
-  app.delete('/api/dashboard/estimates', (req, res) => {
+  app.delete('/api/dashboard/estimates', async (req, res) => {
     const ownerId = queryOwner(req.query.ownerId);
-    const guard = authorizeOwner(req, ownerId);
+    const guard = await authorizeOwner(req, ownerId);
     if (!guard.ok) {
       res.status(guard.status).json({ error: guard.error });
       return;
@@ -1380,5 +1401,10 @@ export function mountDashboardApi(app: Express): void {
 }
 
 export function dashboardCorsMiddleware(req: Request, res: Response, next: NextFunction): void {
-  publicCorsMiddleware(req, res, next);
+  applyDashboardCors(req, res);
+  if (req.method === 'OPTIONS') {
+    res.sendStatus(204);
+    return;
+  }
+  next();
 }

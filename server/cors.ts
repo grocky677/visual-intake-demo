@@ -45,7 +45,18 @@ const ORIGIN_OWNER: Record<string, string> = {
 };
 
 export const PUBLIC_CORS_METHODS = 'GET, POST, PATCH, DELETE, OPTIONS';
-export const PUBLIC_CORS_HEADERS = 'Content-Type, Authorization, X-Intake-Token';
+export const PUBLIC_CORS_HEADERS = 'Content-Type, Authorization, X-Intake-Token, X-Jet-Session, X-Jet-CSRF';
+
+/** Dashboard origins that may send credentialed owner cookies. The production dashboard is always included. */
+export function isOwnerCredentialOrigin(origin: string | undefined | null): boolean {
+  if (!origin) return false;
+  if (origin === DASHBOARD_ORIGIN) return true;
+  const extra = (process.env.OWNER_DASHBOARD_ORIGINS || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return extra.includes(origin);
+}
 
 /**
  * A known trade host may only open a session for its own trade.

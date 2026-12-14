@@ -210,6 +210,35 @@ export async function applyTenantSchema(db: Sql): Promise<void> {
       at BIGINT NOT NULL
     )`,
   );
+  await exec(
+    db,
+    `CREATE TABLE IF NOT EXISTS owner_credentials (
+      owner_id TEXT PRIMARY KEY,
+      email TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      updated_at BIGINT NOT NULL
+    )`,
+  );
+  await exec(
+    db,
+    `CREATE TABLE IF NOT EXISTS owner_sessions (
+      token_hash TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      email TEXT NOT NULL,
+      csrf_token TEXT NOT NULL,
+      expires_at BIGINT NOT NULL,
+      created_at BIGINT NOT NULL
+    )`,
+  );
+  await exec(
+    db,
+    `CREATE TABLE IF NOT EXISTS owner_login_locks (
+      subject_hash TEXT PRIMARY KEY,
+      failures INTEGER NOT NULL,
+      locked_until BIGINT NOT NULL DEFAULT 0,
+      updated_at BIGINT NOT NULL
+    )`,
+  );
 
   const tenantCol = `TEXT NOT NULL DEFAULT '${DEMO}'`;
   for (const table of ['briefs', 'snapshots', 'audit_events', 'quote_audits', 'quote_jobs', 'media_objects', 'join_links']) {

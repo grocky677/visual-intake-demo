@@ -11,6 +11,7 @@ import { JAYVER_OWNER_ID, JOHNPAUL_OWNER_ID } from '../shared/ownerId';
 import { bookingBaseUrl, bookingPageUrl } from './bookingLink';
 import { JAYVER_HVAC_ORIGIN, JOHNPAUL_AUTO_ORIGIN } from './cors';
 import { JAYVER_OWNER_NAME } from './dashboardAuth';
+import { closeDatabase } from './db';
 import { resetRateLimits } from './limit';
 import { buildApprovalMail } from './quoteNotifications';
 
@@ -116,6 +117,8 @@ test('approval creates a booking token, customers can book, and delete stays per
     smtpUser: process.env.SMTP_USER,
     name: process.env.EMAIL_FROM_NAME,
     base: process.env.BOOKING_BASE_URL,
+    dataDir: process.env.DATA_DIR,
+    databaseUrl: process.env.DATABASE_URL,
   };
   const email = labelAddress('jayver.owner');
   const johnEmail = labelAddress('johnpaul.owner');
@@ -180,6 +183,9 @@ test('approval creates a booking token, customers can book, and delete stays per
   delete process.env.SMTP_USER;
   delete process.env.EMAIL_FROM_NAME;
   delete process.env.BOOKING_BASE_URL;
+  process.env.DATA_DIR = path.join(dir, 'db');
+  delete process.env.DATABASE_URL;
+  await closeDatabase();
   resetRateLimits();
 
   const dash = await import('./dashboardEstimates');
@@ -502,6 +508,9 @@ test('approval creates a booking token, customers can book, and delete stays per
     restore('SMTP_USER', previous.smtpUser);
     restore('EMAIL_FROM_NAME', previous.name);
     restore('BOOKING_BASE_URL', previous.base);
+    await closeDatabase();
+    restore('DATA_DIR', previous.dataDir);
+    restore('DATABASE_URL', previous.databaseUrl);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

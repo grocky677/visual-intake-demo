@@ -10,6 +10,7 @@ import type { VisualBrief } from '../shared/types';
 import { JAYVER_OWNER_ID, JOHNPAUL_OWNER_ID } from '../shared/ownerId';
 import { JAYVER_HVAC_ORIGIN, JOHNPAUL_AUTO_ORIGIN } from './cors';
 import { JAYVER_OWNER_NAME, issueOwnerToken } from './dashboardAuth';
+import { closeDatabase } from './db';
 import { buildApprovalCopy, normalizeUsE164 } from './quoteNotifications';
 import { resetRateLimits } from './limit';
 
@@ -83,6 +84,8 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
     smtpHost: process.env.SMTP_HOST,
     smtpUser: process.env.SMTP_USER,
     smtpPass: process.env.SMTP_PASS,
+    dataDir: process.env.DATA_DIR,
+    databaseUrl: process.env.DATABASE_URL,
   };
   const email = 'jayver.owner@example.test';
   const johnEmail = 'johnpaul.owner@example.test';
@@ -106,6 +109,9 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
   delete process.env.SMTP_HOST;
   delete process.env.SMTP_USER;
   delete process.env.SMTP_PASS;
+  process.env.DATA_DIR = path.join(dir, 'db');
+  delete process.env.DATABASE_URL;
+  await closeDatabase();
   resetRateLimits();
   const dash = await import('./dashboardEstimates');
   dash.resetDashboardEstimates();
@@ -630,6 +636,9 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
     restore('SMTP_HOST', previous.smtpHost);
     restore('SMTP_USER', previous.smtpUser);
     restore('SMTP_PASS', previous.smtpPass);
+    await closeDatabase();
+    restore('DATA_DIR', previous.dataDir);
+    restore('DATABASE_URL', previous.databaseUrl);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
