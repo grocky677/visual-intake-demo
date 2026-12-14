@@ -41,6 +41,7 @@ Owner dashboard routes take the owner from the signed-in session.
 | GET | `/api/crm/summary` | server/app.ts |
 | POST | `/api/dashboard/ai-agent/chat` | server/ownerAiAgent.ts |
 | POST | `/api/dashboard/auth/login` | server/dashboardEstimates.ts |
+| POST | `/api/dashboard/auth/logout` | server/dashboardEstimates.ts |
 | GET | `/api/dashboard/auth/me` | server/dashboardEstimates.ts |
 | DELETE | `/api/dashboard/estimates` | server/dashboardEstimates.ts |
 | GET | `/api/dashboard/estimates` | server/dashboardEstimates.ts |

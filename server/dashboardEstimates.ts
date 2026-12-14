@@ -9,8 +9,8 @@ import { DEFAULT_OWNER_ID, JAYVER_OWNER_ID, JOHNPAUL_OWNER_ID, normalizeOwnerId 
 import type { Mode, VisualBrief } from '../shared/types';
 import { prepareFrames } from '../shared/frameSet';
 import { stripPromptLeak } from '../shared/promptLeak';
-import { DASHBOARD_ORIGIN, applyPublicCors, assignLeadOwner, isAllowedPublicOrigin, modeFromTradeLabel, publicCorsMiddleware, publicCorsOrigin, tradeModeError } from './cors';
-import { JAYVER_OWNER_NAME, JOHNPAUL_OWNER_NAME, loginOwner, ownerFromRequest, ownerProfile, sessionFromRequest } from './dashboardAuth';
+import { DASHBOARD_ORIGIN, PUBLIC_CORS_HEADERS, applyPublicCors, assignLeadOwner, isAllowedPublicOrigin, isOwnerCredentialOrigin, modeFromTradeLabel, publicCorsMiddleware, publicCorsOrigin, tradeModeError } from './cors';
+import { JAYVER_OWNER_NAME, JOHNPAUL_OWNER_NAME, loginOwner, logoutOwner, ownerFromRequest, ownerProfile, ownerSessionCsrfMiddleware, sessionFromRequest } from './dashboardAuth';
 import { FORM_TOKEN_MIN_AGE_MS, issueFormToken, verifyFormToken } from './formToken';
 import { rateLimit } from './limit';
 import { recordSecurityAudit } from './auditLog';
@@ -157,6 +157,14 @@ export function dashboardCorsOrigin(origin: string | undefined): string {
 
 export function applyDashboardCors(req: Request, res: Response): void {
   applyPublicCors(req, res);
+  res.setHeader('Access-Control-Allow-Headers', PUBLIC_CORS_HEADERS);
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+  if (origin && isOwnerCredentialOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    return;
+  }
+  res.removeHeader('Access-Control-Allow-Credentials');
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -1368,10 +1376,13 @@ function mediaDenied(req: Request, res: Response, row: StoredEstimate): boolean 
 }
 
 export function mountDashboardApi(app: Express): void {
-  app.post('/api/dashboard/auth/login', (req, res) => {
-    const result = loginOwner(req.body);
+  app.use('/api/dashboard', ownerSessionCsrfMiddleware);
+
+  app.post('/api/dashboard/auth/login', async (req, res) => {
+    const result = await loginOwner(req, res);
     res.setHeader('Cache-Control', 'no-store');
     if (!result.ok) {
+      if (result.retryAfter) res.setHeader('Retry-After', String(result.retryAfter));
       void recordSecurityAudit({ actor: 'public', action: 'owner_login', ip: req.ip, result: 'denied' });
       res.status(result.status).json({ error: result.error });
       return;
@@ -1379,6 +1390,16 @@ export function mountDashboardApi(app: Express): void {
     void recordSecurityAudit({ actor: result.body.ownerId, action: 'owner_login', ip: req.ip, result: 'ok' });
     logInfo('dashboard owner login ok');
     res.status(200).json(result.body);
+  });
+
+  app.post('/api/dashboard/auth/logout', async (req, res) => {
+    const result = await logoutOwner(req, res);
+    res.setHeader('Cache-Control', 'no-store');
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   app.get('/api/dashboard/auth/me', (req, res) => {

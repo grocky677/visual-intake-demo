@@ -36,7 +36,7 @@ import { resolveAuth } from './auth';
 import { verifyFormToken } from './formToken';
 import { securityHeaders } from './securityHeaders';
 import { hydrateEstimates } from './dashboardEstimates';
-import { ownerFromRequest } from './dashboardAuth';
+import { ownerFromRequest, ownerSessionMiddleware } from './dashboardAuth';
 import { mountAuditViewer } from './auditLog';
 import { mountTwilioSms } from './smsOptOut';
 import { mountUnsubscribe } from './marketingMail';
@@ -96,6 +96,7 @@ app.use((req, res, next) => {
   next();
 });
 app.use('/api/dashboard', dashboardCorsMiddleware);
+app.use(ownerSessionMiddleware);
 app.use((req, res, next) => {
   const path = req.path || '';
   const brief = req.method === 'POST' && path === '/api/briefs';
