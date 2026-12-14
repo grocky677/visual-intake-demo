@@ -29,6 +29,8 @@ export type ApprovalNoticeInput = {
   /** When set, the email is the branded "Book your visit" message and the SMS carries the link. */
   bookingUrl?: string;
   headline?: string;
+  /** SMS is sent only when the lead recorded text consent and the number is not opted out. */
+  allowSms?: boolean;
 };
 
 type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
@@ -257,6 +259,8 @@ async function smsChannel(phone: string, message: string): Promise<NoticeChannel
   if (!phone.trim()) return { to: '', status: 'skipped' };
   const to = normalizeUsE164(phone);
   if (!to) return { to: phone.trim().slice(0, 40), status: 'failed', error: 'The phone number could not be converted to E.164.' };
+  const { isDoNotText } = await import('./smsOptOut');
+  if (await isDoNotText(to)) return { to: '', status: 'skipped' };
   return sendTwilio(to, message);
 }
 
@@ -326,7 +330,7 @@ export async function sendQuoteApprovalNotice(input: ApprovalNoticeInput): Promi
     smsText = copy.message;
   }
   const [sms, email] = await Promise.all([
-    smsChannel(input.customerPhone, smsText),
+    input.allowSms === true ? smsChannel(input.customerPhone, smsText) : Promise.resolve({ to: '', status: 'skipped' as const }),
     emailChannel(input.customerEmail, mail),
   ]);
   logInfo(`quote approval notice sms=${sms.status} email=${email.status}`);

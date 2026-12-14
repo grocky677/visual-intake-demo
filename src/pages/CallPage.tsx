@@ -482,6 +482,8 @@ export function CallPage() {
             {activeMode === 'fence' && (
               <RangeCard mode={activeMode} problem={problem} extras={extras} />
             )}
+            <p className="recording-live" role="status">Recording · AI assistant</p>
+            <button type="button" className="btn btn-ghost" onClick={() => setRecordingChoice('yes')}>I agree</button>
             <div
               className={`consent-banner${formTried && !recordingChoice ? ' invalid' : ''}`}
               data-testid="consent-banner"

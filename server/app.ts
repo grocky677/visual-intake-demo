@@ -10,9 +10,9 @@ import { databaseStatus } from './db';
 import { integrationStatus, livekitToken, pullPricebook, pushEstimate, serviceM8WebhookSecret, serviceTitanWebhookSecret, verifyHmac } from './integrations';
 import { addNote, bookPublic, crmSummary, decideApproval, editEstimate, ensureQuote, freshActivity, publicQuote, sendCustomerQuote, updateCrm } from './jobs';
 import { trackRequest } from './lifecycle';
-import { rateLimitTenant } from './limit';
+import { rateLimitTenant, reserveVisitorAi } from './limit';
 import { isPublicApi, tenantOf } from './access';
-import { logError } from './log';
+import { logError, logWarn } from './log';
 import { mediaDriver, readObject } from './media';
 import { findRecording, saveRecording, saveRecordingPart, sendBytes, sendRecording } from './recording';
 import { redact } from './redact';
@@ -27,12 +27,20 @@ import { buildLocalBrief } from '../shared/triage';
 import { prepareFrames } from '../shared/frameSet';
 import { stripPromptLeak } from '../shared/promptLeak';
 import { ingestEstimateMedia, publishBriefEstimate, settleOverview } from './dashboardEstimates';
-import { applyPublicCors, modeFitsOrigin, ownerIdForPost } from './cors';
+import { applyPublicCors, assignLeadOwner, modeFitsOrigin } from './cors';
 import { mountBookingRoutes } from './bookingRoutes';
-import { applyDashboardCors, dashboardCorsMiddleware, mountDashboardApi, requestedOwnerId } from './dashboardEstimates';
+import { applyDashboardCors, dashboardCorsMiddleware, mountDashboardApi } from './dashboardEstimates';
 import { mountOwnerAiAgent } from './ownerAiAgent';
 import { runtimeBusinessName } from './siteConfig';
 import { resolveAuth } from './auth';
+import { verifyFormToken } from './formToken';
+import { securityHeaders } from './securityHeaders';
+import { hydrateEstimates } from './dashboardEstimates';
+import { ownerFromRequest } from './dashboardAuth';
+import { mountAuditViewer } from './auditLog';
+import { mountTwilioSms } from './smsOptOut';
+import { mountUnsubscribe } from './marketingMail';
+import { briefBody, parsePublic, publicBookBody, publicError, realtimeBody } from './publicSchema';
 import { demoSlugForMode } from '../shared/tenant';
 import { recordingDecision } from '../shared/recordingConsent';
 import { emitTenantEvent } from './hooks';
@@ -60,6 +68,7 @@ export function createApp() {
   const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+app.use(securityHeaders);
 app.use((_req, res, next) => {
   const done = trackRequest();
   res.on('finish', done);
@@ -84,12 +93,18 @@ app.use((req, res, next) => {
   next();
 });
 app.use('/api/dashboard', dashboardCorsMiddleware);
-app.use(express.json({
-  limit: '50mb',
-  verify: (req, _res, buf) => {
-    (req as RawRequest).rawBody = Buffer.from(buf);
-  },
-}));
+app.use((req, res, next) => {
+  const path = req.path || '';
+  const brief = req.method === 'POST' && path === '/api/briefs';
+  const lead = req.method === 'POST' && path === '/api/dashboard/estimates';
+  const limit = brief ? '12mb' : lead ? '2mb' : '256kb';
+  express.json({
+    limit,
+    verify: (inner, _res, buf) => {
+      (inner as RawRequest).rawBody = Buffer.from(buf);
+    },
+  })(req, res, next);
+});
 app.use(async (req, res, next) => {
   try {
     await applyFramePolicy(req, res);
@@ -99,6 +114,11 @@ app.use(async (req, res, next) => {
   next();
 });
 app.use('/api', async (req, res, next) => {
+  try {
+    await hydrateEstimates();
+  } catch {
+    /* logged in hydrate */
+  }
   if (req.path !== '/health' && req.path !== '/probe') {
     const slug = (/\/tenants\/([a-z0-9-]+)/.exec(req.path) || [])[1] || '';
     const hit = rateLimitTenant(req.ip || 'local', slug);
@@ -114,6 +134,10 @@ app.use('/api', async (req, res, next) => {
     res.locals.auth = null;
   }
   if (!isPublicApi(req) && !res.locals.auth) {
+    if (req.path === '/admin/audit-log' && ownerFromRequest(req)) {
+      res.status(403).json({ error: 'Super-admin only.' });
+      return;
+    }
     res.status(401).json({ error: 'Sign in required.' });
     return;
   }
@@ -242,6 +266,16 @@ app.post('/api/realtime/session', async (req, res) => {
     res.status(400).json({ error: 'Choose a trade.' });
     return;
   }
+  if (!parsePublic(realtimeBody, req.body).ok) {
+    res.status(400).json(publicError());
+    return;
+  }
+  const ai = reserveVisitorAi(req.ip || 'local', req.get('origin') || '');
+  if (!ai.ok) {
+    res.setHeader('Retry-After', String(ai.retryAfter));
+    res.status(429).json({ error: 'Too many requests. Try again shortly.' });
+    return;
+  }
   if (!modeFitsOrigin(req.get('origin'), req.body.mode)) {
     res.status(400).json({ error: 'This site only handles its own trade.' });
     return;
@@ -340,6 +374,11 @@ app.post(
       res.status(401).json({ error: 'Recording upload was not authorized.' });
       return;
     }
+    const consented = await getBrief(req.params.id, tenant.id);
+    if (!consented || consented.recordingOptOut || !consented.consentAt) {
+      res.status(403).json({ error: 'Recording consent is required.' });
+      return;
+    }
     const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     const mime = typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : 'video/webm';
     const saved = saveRecording(req.params.id, body, mime);
@@ -362,6 +401,11 @@ app.post('/api/briefs/:id/recording/part', express.raw({ type: () => true, limit
   const token = req.get('x-intake-token') || (typeof req.query.token === 'string' ? req.query.token : '');
   if (!tenant || !(await intakeTokenOk(req.params.id, token, tenant.id))) {
     res.status(401).json({ error: 'Recording upload was not authorized.' });
+    return;
+  }
+  const consented = await getBrief(req.params.id, tenant.id);
+  if (!consented || consented.recordingOptOut || !consented.consentAt) {
+    res.status(403).json({ error: 'Recording consent is required.' });
     return;
   }
   const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
@@ -407,7 +451,7 @@ app.get('/api/briefs/:id/snapshots/:index', async (req, res) => {
     res.status(404).json({ error: 'Snapshot not found.' });
     return;
   }
-  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Cache-Control', 'private, no-store');
   res.type('jpeg').send(bytes);
 });
 
@@ -427,12 +471,34 @@ app.post('/api/briefs', async (req, res) => {
       res.status(400).json({ error: 'Choose a trade.' });
       return;
     }
+    if (!parsePublic(briefBody, req.body).ok) {
+      res.status(400).json(publicError());
+      return;
+    }
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    const ai = reserveVisitorAi(req.ip || 'local', origin);
+    if (!ai.ok) {
+      res.setHeader('Retry-After', String(ai.retryAfter));
+      res.status(429).json({ error: 'Too many requests. Try again shortly.' });
+      return;
+    }
     if (!modeFitsOrigin(origin, req.body.mode)) {
       res.status(400).json({ error: 'This site only handles its own trade.' });
       return;
     }
-    const ownerId = ownerIdForPost(origin, requestedOwnerId(req.body, req.query.ownerId));
+    const record = req.body && typeof req.body === 'object' ? req.body as Record<string, unknown> : {};
+    if (typeof record.hp_company_site === 'string' && record.hp_company_site.trim()) {
+      res.status(201).json({ id: randomUUID(), mode: req.body.mode, status: 'new' });
+      return;
+    }
+    const formToken = typeof record.formToken === 'string' ? record.formToken : '';
+    if (!verifyFormToken(formToken, origin)) {
+      res.status(400).json({ error: 'Refresh the page and try again.' });
+      return;
+    }
+    const assignment = assignLeadOwner(origin);
+    if (assignment.held) logWarn('lead stored as unassigned because this origin has no configured owner');
+    const ownerId = assignment.ownerId;
     const choice = req.body?.consentChoice === 'yes' || req.body?.consentChoice === 'no' ? req.body.consentChoice : null;
     const decision = recordingDecision(choice, Date.now());
     if (!decision) {
@@ -630,6 +696,10 @@ app.get('/api/public/quotes/:token', async (req, res) => {
 });
 
 app.post('/api/public/quotes/:token/book', async (req, res) => {
+  if (!parsePublic(publicBookBody, req.body).ok) {
+    res.status(400).json(publicError());
+    return;
+  }
   const slotStart = typeof req.body?.slotStart === 'number' ? req.body.slotStart : Number(req.body?.slotStart);
   const result = await bookPublic(req.params.token, slotStart);
   if (!result.ok) {
@@ -731,6 +801,9 @@ mountTenantApi(app);
 mountDashboardApi(app);
 mountBookingRoutes(app);
 mountOwnerAiAgent(app);
+mountTwilioSms(app);
+mountUnsubscribe(app);
+mountAuditViewer(app);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Not found' });

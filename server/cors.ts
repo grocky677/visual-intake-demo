@@ -1,7 +1,8 @@
 import type { IncomingMessage } from 'node:http';
 import type { NextFunction, Request, Response } from 'express';
-import { DEFAULT_OWNER_ID, JAYVER_OWNER_ID, JOHNPAUL_OWNER_ID, normalizeOwnerId } from '../shared/ownerId';
 import { isMode, type Mode } from '../shared/types';
+import { isConfiguredOwner, UNASSIGNED_OWNER_ID } from './ownerRegistry';
+import { isProduction } from './production';
 
 /** Jet Owner Dashboard. */
 export const DASHBOARD_ORIGIN = 'https://noblezu-landing.onrender.com';
@@ -9,15 +10,9 @@ export const DASHBOARD_ORIGIN = 'https://noblezu-landing.onrender.com';
 /** The API host. Same-origin calls do not need CORS; this origin is still listed. */
 export const DEMO_ORIGIN = 'https://visual-intake-demo.onrender.com';
 
-/** Personal Heating & Cooling site. Posts land in the jayver estimate slice. */
-export const JAYVER_HVAC_ORIGIN = 'https://jet-jayver-hvac.onrender.com';
-
-/** Personal Auto Body site. Posts land in the johnpaul estimate slice. */
-export const JOHNPAUL_AUTO_ORIGIN = 'https://jet-johnpaul-auto-body.onrender.com';
-
 /**
  * Active standalone trade sites. Electrical was taken down and is intentionally absent.
- * Roofing and fence are live again.
+ * The personal jayver and johnpaul sites were removed.
  */
 export const TRADE_SITE_ORIGINS: readonly string[] = [
   'https://jet-hvac.onrender.com',
@@ -26,22 +21,18 @@ export const TRADE_SITE_ORIGINS: readonly string[] = [
   'https://jet-auto-body.onrender.com',
   'https://jet-roofing.onrender.com',
   'https://jet-fence.onrender.com',
-  JAYVER_HVAC_ORIGIN,
-  JOHNPAUL_AUTO_ORIGIN,
 ] as const;
 
-const RETIRED_TRADES = new Set<Mode>(['electrical']);
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(?::\d+)?$/;
-const LOCKED_SITE = /^https:\/\/jet-(appliance-repair|auto-body|electrical|fence|hvac|plumbing|roofing)(?:-[a-z0-9-]+)?\.onrender\.com$/;
 
-const PERSONAL_ORIGIN_MODE: Record<string, Mode> = {
-  [JAYVER_HVAC_ORIGIN]: 'hvac',
-  [JOHNPAUL_AUTO_ORIGIN]: 'auto-body',
-};
-
-const ORIGIN_OWNER: Record<string, string> = {
-  [JAYVER_HVAC_ORIGIN]: JAYVER_OWNER_ID,
-  [JOHNPAUL_AUTO_ORIGIN]: JOHNPAUL_OWNER_ID,
+/** Exact origins only. A name that merely starts with jet- is not trusted. */
+const ORIGIN_MODE: Record<string, Mode> = {
+  'https://jet-hvac.onrender.com': 'hvac',
+  'https://jet-plumbing.onrender.com': 'plumbing',
+  'https://jet-appliance-repair.onrender.com': 'appliance-repair',
+  'https://jet-auto-body.onrender.com': 'auto-body',
+  'https://jet-roofing.onrender.com': 'roofing',
+  'https://jet-fence.onrender.com': 'fence',
 };
 
 export const PUBLIC_CORS_METHODS = 'GET, POST, PATCH, DELETE, OPTIONS';
@@ -54,20 +45,16 @@ export const PUBLIC_CORS_HEADERS = 'Content-Type, Authorization, X-Intake-Token'
  */
 export function tradeLockedByOrigin(origin: string | undefined): Mode | null {
   if (!origin) return null;
-  const personal = PERSONAL_ORIGIN_MODE[origin];
-  if (personal) return personal;
-  const match = LOCKED_SITE.exec(origin);
-  if (!match || !isMode(match[1])) return null;
-  return match[1];
+  const mode = ORIGIN_MODE[origin];
+  if (!mode || !isMode(mode)) return null;
+  return mode;
 }
 
 export function isAllowedPublicOrigin(origin: string | undefined | null): boolean {
   if (!origin) return false;
   if (origin === DASHBOARD_ORIGIN || origin === DEMO_ORIGIN) return true;
-  if (LOCAL.test(origin)) return true;
-  const locked = tradeLockedByOrigin(origin);
-  if (!locked || RETIRED_TRADES.has(locked)) return false;
-  return true;
+  if (!isProduction() && LOCAL.test(origin)) return true;
+  return Boolean(tradeLockedByOrigin(origin));
 }
 
 /** Access-Control-Allow-Origin value. Null means this browser origin is not allowed. */
@@ -83,8 +70,13 @@ export function dashboardCorsOrigin(origin: string | undefined): string {
 
 export function applyPublicCors(req: Request | IncomingMessage, res: Response): void {
   const raw = typeof req.headers.origin === 'string' ? req.headers.origin : '';
-  const allow = publicCorsOrigin(raw || undefined);
+  const authorization = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+  let allow = publicCorsOrigin(raw || undefined);
+  if (!raw && authorization) allow = null;
   if (allow) res.setHeader('Access-Control-Allow-Origin', allow);
+  if (raw === DASHBOARD_ORIGIN && allow === DASHBOARD_ORIGIN) {
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+  }
   res.setHeader('Access-Control-Allow-Methods', PUBLIC_CORS_METHODS);
   res.setHeader('Access-Control-Allow-Headers', PUBLIC_CORS_HEADERS);
   res.setHeader('Access-Control-Max-Age', '86400');
@@ -137,19 +129,44 @@ export function modeFromTradeLabel(value: string): Mode | null {
   return TRADE_LABELS[key] || null;
 }
 
+function leadOwnerMap(): Record<string, string> {
+  const raw = (process.env.LEAD_OWNER_MAP || '').trim();
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [origin, ownerId] of Object.entries(parsed)) {
+      if (typeof ownerId === 'string' && ownerId.trim()) out[origin] = ownerId.trim().toLowerCase();
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export type LeadAssignment = { ownerId: string; held: boolean };
+
 /**
- * Owner slice for a customer estimate post.
- * Each personal site always writes its own slice. A different browser origin
- * cannot claim a personal slice. A missing origin keeps the requested id so
- * same-process publishing and non-browser clients still work.
+ * The server picks the owner. The visitor's ownerId is ignored.
+ * A mapped or default owner is used only when that id has a configured login.
+ * Anything else is stored under the locked holding owner so the lead is not lost.
+ * Unknown origins and missing Origin headers never land in a real owner's list.
  */
-export function ownerIdForPost(origin: string, requested: string): string {
-  const normalized = normalizeOwnerId(requested);
-  const pinned = ORIGIN_OWNER[origin];
-  if (pinned) return pinned;
-  if (normalized !== DEFAULT_OWNER_ID && origin) return DEFAULT_OWNER_ID;
-  if (normalized !== DEFAULT_OWNER_ID) return normalized;
-  const fromEnv = (process.env.OWNER_ID || '').trim();
-  if (!origin && fromEnv) return normalizeOwnerId(fromEnv);
-  return normalized;
+export function assignLeadOwner(origin: string): LeadAssignment {
+  const allowed = Boolean(origin) && isAllowedPublicOrigin(origin);
+  if (!allowed) return { ownerId: UNASSIGNED_OWNER_ID, held: true };
+  const mapped = leadOwnerMap()[origin];
+  if (mapped) {
+    if (isConfiguredOwner(mapped)) return { ownerId: mapped, held: false };
+    return { ownerId: UNASSIGNED_OWNER_ID, held: true };
+  }
+  const fallback = (process.env.DEFAULT_LEAD_OWNER || '').trim().toLowerCase();
+  if (fallback && isConfiguredOwner(fallback)) return { ownerId: fallback, held: false };
+  return { ownerId: UNASSIGNED_OWNER_ID, held: true };
+}
+
+/** Kept for existing callers. The second argument is ignored on purpose. */
+export function ownerIdForPost(origin: string, _requested?: string): string {
+  return assignLeadOwner(origin).ownerId;
 }

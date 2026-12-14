@@ -11,7 +11,7 @@ import type { VisualBrief } from '../shared/types';
 import { QUOTE_COMPLETION_TOKENS, QUOTE_TIMEOUT_MS, quoteSystemPrompt, quoteTokenFields } from './analyze';
 import { quoteBreakerFailure, quoteBreakerOpen, resetBreakers } from './breaker';
 import { parsePriceCsv, pricebookToCsv, starterDraft, type PriceItem } from './pricebook';
-import { DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASSWORD } from './auth';
+import { issueFormToken } from './formToken';
 
 test('quoting circuit breaker is per tenant', () => {
   resetBreakers();
@@ -80,6 +80,9 @@ function jpeg() {
 test('saved quotes stay frozen, go-live is enforced, csv round-trips, and other tenants get 404', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vi-prod-'));
   process.env.DATA_DIR = dir;
+  process.env.SUPER_ADMIN_EMAIL = 'admin@example.test';
+  process.env.SUPER_ADMIN_PASSWORD = 'Test-Admin-Password-not-real';
+  process.env.DASHBOARD_AUTH_SECRET = 'test-prod-secret';
   delete process.env.DATABASE_URL;
   delete process.env.OPENAI_API_KEY;
   delete process.env.DATA_ENCRYPTION_KEY;
@@ -93,8 +96,15 @@ test('saved quotes stay frozen, go-live is enforced, csv round-trips, and other 
   let cookie = '';
 
   async function json<T>(url: string, init?: RequestInit): Promise<{ status: number; body: T }> {
+    let body = init?.body;
+    if (typeof body === 'string' && init?.method === 'POST' && url.endsWith('/api/briefs')) {
+      const parsed = JSON.parse(body) as Record<string, unknown>;
+      if (!parsed.formToken) parsed.formToken = issueFormToken('', Date.now() - 4_000);
+      body = JSON.stringify(parsed);
+    }
     const response = await fetch(url, {
       ...init,
+      body,
       headers: {
         ...(init?.body && typeof init.body === 'string' ? { 'Content-Type': 'application/json' } : {}),
         ...(cookie ? { Cookie: cookie } : {}),
@@ -127,7 +137,7 @@ test('saved quotes stay frozen, go-live is enforced, csv round-trips, and other 
   };
 
   try {
-    await login(DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASSWORD);
+    await login('admin@example.test', 'Test-Admin-Password-not-real');
     async function makeTenant(slug: string, email: string, password: string) {
       const created = await json<{ page: string }>(`${base}/api/admin/tenants`, {
         method: 'POST',
@@ -166,7 +176,7 @@ test('saved quotes stay frozen, go-live is enforced, csv round-trips, and other 
     const stillDraft = await json<{ status: string }>(`${base}/api/settings/profile`);
     assert.equal(stillDraft.body.status, 'draft');
 
-    await login(DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASSWORD);
+    await login('admin@example.test', 'Test-Admin-Password-not-real');
     const viewed = await json<{ tenant: { id: string; status: string } }>(`${base}/api/admin/view-as`, {
       method: 'POST',
       body: JSON.stringify({ slug: 'gate-shop' }),

@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { VisualBrief } from '../shared/types';
-import { DEMO_OWNER_EMAIL, DEMO_OWNER_PASSWORD } from './auth';
 
 test('sqlite keeps jobs, consent, spend, photos, and audits across a restart', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vi-persist-'));
@@ -85,6 +84,8 @@ test('a public quote link books a window and the health route reports sqlite', a
   process.env.DATA_DIR = dir;
   delete process.env.DATABASE_URL;
   delete process.env.OPENAI_API_KEY;
+  process.env.SUPER_ADMIN_EMAIL = 'admin@example.test';
+  process.env.SUPER_ADMIN_PASSWORD = 'Test-Admin-Password-not-real';
   const { createApp } = await import('./app');
   const { closeDb } = await import('./store');
   const http = await import('node:http');
@@ -103,7 +104,7 @@ test('a public quote link books a window and the health route reports sqlite', a
     const login = await fetch(`${base}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: DEMO_OWNER_EMAIL, password: DEMO_OWNER_PASSWORD }),
+      body: JSON.stringify({ email: 'admin@example.test', password: 'Test-Admin-Password-not-real' }),
     });
     const cookie = (login.headers.get('set-cookie') || '').split(';')[0];
     const listed = (await (await fetch(`${base}/api/briefs/demo-hvac-capacitor`, { headers: { Cookie: cookie } })).json()) as VisualBrief;

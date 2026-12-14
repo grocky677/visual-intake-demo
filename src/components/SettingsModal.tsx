@@ -48,7 +48,7 @@ export function SettingsModal({
         <p className="fine" data-testid="server-keys">
           Server OpenAI key: {openaiConfigured ? 'ready' : 'not set'}.
         </p>
-        <form
+        {import.meta.env.PROD ? <p className="fine">Live calls use the key configured on the server.</p> : <form
           onSubmit={(event) => {
             event.preventDefault();
             writeLiveKey(key);
@@ -84,7 +84,7 @@ export function SettingsModal({
               Clear key
             </button>
           </div>
-        </form>
+        </form>}
       </div>
     </div>
   );

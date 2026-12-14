@@ -4,11 +4,13 @@ import { tradeLockedByOrigin } from './cors';
 import { originAllowed, attachRelay } from './relay';
 import { attachRealtimeRelay } from './realtimeRelay';
 import { inflightRequests, waitForDrain } from './lifecycle';
-import { logInfo } from './log';
+import { logError, logInfo, logWarn } from './log';
 import { startQuoteWorker, stopQuoteWorker } from './queue';
 import { runtimeBusinessName } from './siteConfig';
 import { businessNameNow, closeDb, openDb } from './store';
 import { createApp } from './app';
+import { archiveForRetention, hydrateEstimates } from './dashboardEstimates';
+import { productionBootError } from './production';
 
 const app = createApp();
 const server = http.createServer(app);
@@ -73,7 +75,27 @@ let stopping = false;
 const stopWorker = startQuoteWorker();
 
 async function main(): Promise<void> {
+  const boot = productionBootError();
+  if (boot?.startsWith('Refusing')) {
+    logError(boot);
+    process.exit(1);
+  }
+  if (boot) logWarn(boot);
   await openDb();
+  try {
+    await hydrateEstimates();
+    archiveForRetention();
+  } catch (error) {
+    logError(error instanceof Error ? error.message : 'retention archive failed');
+  }
+  const retentionTimer = setInterval(() => {
+    try {
+      archiveForRetention();
+    } catch (error) {
+      logError(error instanceof Error ? error.message : 'retention archive failed');
+    }
+  }, 24 * 60 * 60 * 1000);
+  retentionTimer.unref();
   server.listen(port, '0.0.0.0', () => {
     logInfo(`Visual Intake listening on http://0.0.0.0:${port}`);
   });

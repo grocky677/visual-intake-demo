@@ -5,6 +5,7 @@ import type { RelayServerMessage } from '../shared/live';
 import { isMode, type Mode } from '../shared/types';
 import { cleanBusinessName } from '../shared/clean';
 import { isAllowedPublicOrigin } from './cors';
+import { isProduction } from './production';
 import { redact } from './redact';
 
 type RelayOptions = {
@@ -165,7 +166,7 @@ export function attachRelay(browser: WebSocket, options: RelayOptions): void {
         fail('This call stays on its own trade.');
         return;
       }
-      const clientKey = typeof message.apiKey === 'string' ? message.apiKey.trim() : '';
+      const clientKey = !isProduction() && typeof message.apiKey === 'string' ? message.apiKey.trim() : '';
       apiKey = clientKey || options.serverApiKey().trim();
       if (!apiKey || apiKey.length > 256) {
         fail('No Gemini API key is set. Add one in Settings, set GEMINI_API_KEY on the server, or use Practice mode.');

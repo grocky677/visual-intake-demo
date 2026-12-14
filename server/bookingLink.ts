@@ -4,14 +4,8 @@ import {
   type BookingWindowId,
   type EstimateBooking,
 } from '../shared/booking';
-import { JAYVER_OWNER_ID, JOHNPAUL_OWNER_ID } from '../shared/ownerId';
 import { modeFromTradeLabel } from './cors';
-import { JAYVER_OWNER_NAME, JOHNPAUL_OWNER_NAME } from './dashboardAuth';
-
-const OWNER_SITES: Record<string, string> = {
-  [JAYVER_OWNER_ID]: 'https://jet-jayver-hvac.onrender.com',
-  [JOHNPAUL_OWNER_ID]: 'https://jet-johnpaul-auto-body.onrender.com',
-};
+import { accountById } from './ownerRegistry';
 
 const TRADE_SITES: Record<string, string> = {
   hvac: 'https://jet-hvac.onrender.com',
@@ -92,7 +86,6 @@ export function bookingBaseUrl(ownerId: string, trade: string): string {
   if (perOwner) return perOwner.replace(/\/$/, '');
   const shared = process.env.BOOKING_BASE_URL?.trim();
   if (shared) return shared.replace(/\/$/, '');
-  if (OWNER_SITES[ownerId]) return OWNER_SITES[ownerId];
   const mode = modeFromTradeLabel(trade);
   if (mode && TRADE_SITES[mode]) return TRADE_SITES[mode];
   return 'https://jet-hvac.onrender.com';
@@ -103,8 +96,8 @@ export function bookingPageUrl(ownerId: string, trade: string, token: string): s
 }
 
 export function businessNameFor(ownerId: string, trade: string): string {
-  if (ownerId === JAYVER_OWNER_ID) return JAYVER_OWNER_NAME;
-  if (ownerId === JOHNPAUL_OWNER_ID) return JOHNPAUL_OWNER_NAME;
+  const account = accountById(ownerId);
+  if (account?.ownerName) return account.ownerName;
   const mode = modeFromTradeLabel(trade);
   if (mode === 'hvac') return 'Jet Heating & Cooling';
   if (mode === 'plumbing') return 'Jet Plumbing';

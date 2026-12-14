@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Request, Response } from 'express';
 import { applyPublicCors } from './cors';
+import { isProduction } from './production';
 
 export type StoredFrame = {
   id: string;
@@ -10,8 +11,14 @@ export type StoredFrame = {
   timestampSec: number;
 };
 
-const TOKEN_MS = 14 * 24 * 60 * 60 * 1000;
-const TOKEN_BUCKET_MS = 24 * 60 * 60 * 1000;
+function mediaTtlMs(): number {
+  const raw = Number(process.env.MEDIA_URL_TTL_MIN || 60);
+  const minutes = Number.isFinite(raw) && raw > 0 ? raw : 60;
+  return minutes * 60 * 1000;
+}
+
+const TOKEN_BUCKET_MS = 60 * 60 * 1000;
+const MAX_TOKEN_LIFE_MS = 2 * 60 * 60 * 1000;
 
 export function mediaRoot(): string {
   const configured = process.env.MEDIA_DIR?.trim();
@@ -30,7 +37,7 @@ export function estimateDir(estimateId: string): string {
 export function mediaSigningSecret(): string {
   const secret = (process.env.DASHBOARD_AUTH_SECRET || process.env.SESSION_SECRET || '').trim();
   if (secret) return secret;
-  if (process.env.NODE_ENV === 'production') return '';
+  if (isProduction()) return '';
   return 'dev-media-signing-key';
 }
 
@@ -42,7 +49,7 @@ export function signMediaToken(estimateId: string, ownerId: string, now = Date.n
   if (!mediaSigningSecret()) return '';
   // Round expiry up to the next UTC day so every dashboard refresh signs the same URL.
   // A changing ?t= made the <video> reload and jump back to 0:00 mid-playback.
-  const exp = Math.ceil((now + TOKEN_MS) / TOKEN_BUCKET_MS) * TOKEN_BUCKET_MS;
+  const exp = Math.ceil((now + mediaTtlMs()) / TOKEN_BUCKET_MS) * TOKEN_BUCKET_MS;
   const payload = `${estimateId}|${ownerId}|${exp}`;
   const body = Buffer.from(payload).toString('base64url');
   return `${body}.${signPayload(payload)}`;
@@ -67,6 +74,7 @@ export function readMediaToken(token: string, now = Date.now()): { estimateId: s
   const [estimateId, ownerId, expRaw] = payload.split('|');
   const exp = Number(expRaw);
   if (!estimateId || !ownerId || !Number.isFinite(exp) || exp <= now) return null;
+  if (exp - now > MAX_TOKEN_LIFE_MS) return null;
   return { estimateId, ownerId, exp };
 }
 
@@ -208,7 +216,7 @@ export function sendVideo(req: Request, res: Response, file: string, mime: strin
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Content-Type', mime || 'video/webm');
   res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
-  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range, Content-Length, Content-Type, Content-Disposition');
   const size = fs.statSync(file).size;
   const method = req.method.toUpperCase();
@@ -242,7 +250,7 @@ export function sendVideo(req: Request, res: Response, file: string, mime: strin
 export function sendFrame(req: Request, res: Response, file: string): void {
   applyPublicCors(req, res);
   res.setHeader('Content-Type', 'image/jpeg');
-  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Type');
   if (req.method.toUpperCase() === 'HEAD') {
     res.setHeader('Content-Length', String(fs.statSync(file).size));

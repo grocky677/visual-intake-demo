@@ -153,7 +153,7 @@ test('fence and roofing are accepted trades, and booking links use their own sit
   assert.equal(modeFromTradeLabel('Roofing'), 'roofing');
   assert.equal(tradeLockedByOrigin('https://jet-fence.onrender.com'), 'fence');
   assert.equal(tradeLockedByOrigin('https://jet-roofing.onrender.com'), 'roofing');
-  assert.equal(tradeLockedByOrigin('https://jet-fence-pr-3.onrender.com'), 'fence');
+  assert.equal(tradeLockedByOrigin('https://jet-fence-pr-3.onrender.com'), null);
   assert.equal(isAllowedPublicOrigin('https://jet-fence.onrender.com'), true);
   assert.equal(isAllowedPublicOrigin('https://jet-roofing.onrender.com'), true);
   assert.equal(isAllowedPublicOrigin('https://jet-electrical.onrender.com'), false);

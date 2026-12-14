@@ -112,12 +112,22 @@ export function mountTenantApi(app: Express): void {
 
   app.post('/api/public/tenants/:slug/widget-ping', async (req, res) => {
     widgetCors(req, res);
+    const { parsePublic, publicError, widgetPingBody } = await import('./publicSchema');
+    if (!parsePublic(widgetPingBody, req.body ?? {}).ok) {
+      res.status(400).json(publicError());
+      return;
+    }
     await markWidget(req.params.slug, originOf(req), 'ping');
     res.json({ ok: true });
   });
 
   app.post('/api/public/tenants/:slug/widget-event', async (req, res) => {
     widgetCors(req, res);
+    const { parsePublic, publicError, widgetEventBody } = await import('./publicSchema');
+    if (!parsePublic(widgetEventBody, req.body ?? {}).ok) {
+      res.status(400).json(publicError());
+      return;
+    }
     const kind = req.body?.type === 'start' ? 'start' : 'open';
     await markWidget(req.params.slug, originOf(req), kind);
     res.json({ ok: true });
@@ -149,22 +159,33 @@ export function mountTenantApi(app: Express): void {
   });
 
   app.post('/api/auth/login', async (req, res) => {
+    const { loginBody, parsePublic, publicError } = await import('./publicSchema');
+    const { recordSecurityAudit } = await import('./auditLog');
+    if (!parsePublic(loginBody, req.body).ok) {
+      res.status(400).json(publicError());
+      return;
+    }
     const email = typeof req.body?.email === 'string' ? req.body.email : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const auth = await loginWithPassword(email, password, req, res);
     if (loginBlocked(res) || res.headersSent) return;
     if (!auth) {
+      void recordSecurityAudit({ actor: 'public', action: 'sign_in', ip: req.ip, result: 'denied' });
       res.status(401).json({ error: 'That email or password is not right.' });
       return;
     }
     if (auth.role === 'owner') await noteOwnerLogin(auth.tenantId);
     await recordAudit({ kind: 'login', message: 'Signed in.', tenantId: auth.tenantId || undefined, data: { role: auth.role } });
+    void recordSecurityAudit({ actor: auth.userId, action: 'sign_in', ip: req.ip, result: 'ok', details: { role: auth.role } });
     const tenant = auth.tenantId ? await tenantById(auth.tenantId) : null;
     res.json({ user: publicUser(auth), tenant });
   });
 
   app.post('/api/auth/logout', async (req, res) => {
+    const { recordSecurityAudit } = await import('./auditLog');
+    const actor = authOf(res)?.userId || 'public';
     await logout(req, res);
+    void recordSecurityAudit({ actor, action: 'sign_out', ip: req.ip, result: 'ok' });
     res.json({ ok: true });
   });
 

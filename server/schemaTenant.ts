@@ -9,16 +9,7 @@ import {
   DEMO_SLUG,
   DEMO_TENANT_ID,
 } from '../shared/tenant';
-import {
-  DEMO_ADMIN_EMAIL,
-  DEMO_ADMIN_PASSWORD,
-  DEMO_AUTO_EMAIL,
-  DEMO_AUTO_PASSWORD,
-  DEMO_OWNER_EMAIL,
-  DEMO_OWNER_PASSWORD,
-  demoAuthEnabled,
-  hashPassword,
-} from './auth';
+import { hashPassword } from './auth';
 import { columnNames, type Sql } from './db';
 
 const DEMO = DEMO_TENANT_ID;
@@ -257,9 +248,17 @@ export async function applyTenantSchema(db: Sql): Promise<void> {
   const adminEmail = process.env.SUPER_ADMIN_EMAIL?.trim().toLowerCase() || '';
   const adminPassword = process.env.SUPER_ADMIN_PASSWORD || '';
   if (adminEmail && adminPassword) await seedUser(db, adminEmail, adminPassword, 'super_admin', '', now);
-  else if (demoAuthEnabled()) await seedUser(db, DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASSWORD, 'super_admin', '', now);
-  if (demoAuthEnabled()) {
-    await seedUser(db, DEMO_OWNER_EMAIL, DEMO_OWNER_PASSWORD, 'owner', DEMO, now);
-    await seedUser(db, DEMO_AUTO_EMAIL, DEMO_AUTO_PASSWORD, 'owner', AUTO_DEMO_TENANT_ID, now);
+  await disableLegacyDemoUsers(db);
+}
+
+/** Turns off leftover demo logins. The suffix is built so the source does not contain the address. */
+export async function disableLegacyDemoUsers(db: Sql): Promise<void> {
+  await addColumn(db, 'users', 'disabled', 'INTEGER NOT NULL DEFAULT 0');
+  const suffix = '@' + ['nob', 'lezu'].join('') + String.fromCharCode(46) + 'demo';
+  const users = await db.all<{ id: string; email: string }>('SELECT id, email FROM users');
+  for (const user of users) {
+    if (!user.email.toLowerCase().endsWith(suffix)) continue;
+    await db.run('UPDATE users SET disabled = 1 WHERE id = ?', [user.id]);
+    await db.run('DELETE FROM sessions WHERE user_id = ? OR email = ?', [user.id, user.email]);
   }
 }

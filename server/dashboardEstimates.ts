@@ -1,5 +1,5 @@
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import type { Express, NextFunction, Request, Response } from 'express';
 import type { EstimateBooking, EstimateNotification } from '../shared/booking';
 import type { JobQuote } from '../shared/crm';
@@ -9,8 +9,14 @@ import { DEFAULT_OWNER_ID, JAYVER_OWNER_ID, JOHNPAUL_OWNER_ID, normalizeOwnerId 
 import type { Mode, VisualBrief } from '../shared/types';
 import { prepareFrames } from '../shared/frameSet';
 import { stripPromptLeak } from '../shared/promptLeak';
-import { DASHBOARD_ORIGIN, applyPublicCors, modeFromTradeLabel, ownerIdForPost, publicCorsMiddleware, publicCorsOrigin, tradeModeError } from './cors';
-import { JAYVER_OWNER_NAME, JOHNPAUL_OWNER_NAME, authorizeOwner, loginOwner, ownerProfile, sessionFromRequest } from './dashboardAuth';
+import { DASHBOARD_ORIGIN, applyPublicCors, assignLeadOwner, isAllowedPublicOrigin, modeFromTradeLabel, publicCorsMiddleware, publicCorsOrigin, tradeModeError } from './cors';
+import { JAYVER_OWNER_NAME, JOHNPAUL_OWNER_NAME, loginOwner, ownerFromRequest, ownerProfile, sessionFromRequest } from './dashboardAuth';
+import { FORM_TOKEN_MIN_AGE_MS, issueFormToken, verifyFormToken } from './formToken';
+import { rateLimit } from './limit';
+import { recordSecurityAudit } from './auditLog';
+import { dashboardEstimateBody, mediaJsonBody, parsePublic, publicError } from './publicSchema';
+import { UNASSIGNED_OWNER_ID } from './ownerRegistry';
+import { isProduction } from './production';
 import {
   chaptersFor,
   decodeDataUrl,
@@ -19,7 +25,6 @@ import {
   parseMultipart,
   publicBaseFor,
   readMediaToken,
-  deleteEstimateMedia,
   sendFrame,
   sendVideo,
   signMediaToken,
@@ -31,7 +36,8 @@ import {
   type StoredFrame,
 } from './estimateMedia';
 import { bookingPageUrl, ensurePendingBooking, reviseOwnerBooking } from './bookingLink';
-import { logError, logInfo } from './log';
+import { queueRemoteEstimates, readLocalEstimates, readRemoteEstimates, writeEstimateBackup, writeLocalEstimates } from './estimateDb';
+import { logError, logInfo, logWarn } from './log';
 import { deterministicOverview, generateOverview, looksLikeKeywordSoup, type CallOverview, type OverviewInput } from './overview';
 import { sendQuoteApprovalNotice, type QuoteNotification } from './quoteNotifications';
 
@@ -88,6 +94,10 @@ export type DashboardEstimate = {
   /** Same value as ownerNote. */
   ownerNotes: string;
   approvedAt: string | null;
+  deletedAt: string | null;
+  archivedAt: string | null;
+  archiveReason: 'retention' | null;
+  restoredAt: string | null;
   /** Null until the owner approves or asks to send the booking email. `url` is the customer booking link. */
   booking: (EstimateBooking & { url: string }) | null;
   notifications: EstimateNotification[];
@@ -105,6 +115,12 @@ export type StoredEstimate = Omit<DashboardEstimate, 'booking'> & {
   analysisPending?: boolean;
   booking: EstimateBooking | null;
   notifications: EstimateNotification[];
+  uploadTokenHash: string;
+  notifiedAt: string | null;
+  textConsent: boolean;
+  textConsentText: string;
+  textConsentAt: string | null;
+  recordingConsent: boolean;
 };
 
 const TRADE: Record<Mode, string> = {
@@ -186,7 +202,29 @@ function priceOf(value: unknown): number | null {
 }
 
 function newId(): string {
-  return `est_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  return `est_${randomUUID()}`;
+}
+
+function sha256(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+export function issueUploadToken(): { token: string; hash: string } {
+  const token = randomBytes(24).toString('base64url');
+  return { token, hash: sha256(token) };
+}
+
+export function uploadTokenMatches(hash: string, presented: string): boolean {
+  if (!hash || !presented) return false;
+  const digest = sha256(presented);
+  const left = Buffer.from(hash);
+  const right = Buffer.from(digest);
+  if (left.length !== right.length) return false;
+  return timingSafeEqual(left, right);
+}
+
+export function isInactiveEstimate(row: { deletedAt?: string | null; archivedAt?: string | null }): boolean {
+  return Boolean(row.deletedAt || row.archivedAt);
 }
 
 function ownerOf(row: { ownerId?: string }): string {
@@ -233,6 +271,10 @@ function publicEstimate(row: StoredEstimate): DashboardEstimate {
     ownerNote: row.ownerNote,
     ownerNotes: row.ownerNotes || row.ownerNote,
     approvedAt: row.approvedAt,
+    deletedAt: row.deletedAt,
+    archivedAt: row.archivedAt,
+    archiveReason: row.archiveReason,
+    restoredAt: row.restoredAt,
     booking: presentedBooking(row),
     notifications: row.notifications || [],
   };
@@ -287,7 +329,7 @@ function clock(ms: number): string {
 function publicBase(): string {
   const fromEnv = (process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/$/, '');
   if (fromEnv) return fromEnv;
-  if (process.env.NODE_ENV === 'production') return 'https://visual-intake-demo.onrender.com';
+  if (isProduction()) return 'https://visual-intake-demo.onrender.com';
   return '';
 }
 
@@ -298,35 +340,49 @@ function absoluteUrl(url: string): string {
   return base + (url.startsWith('/') ? url : `/${url}`);
 }
 
+function rowsFromPayloads(payloads: unknown[]): StoredEstimate[] {
+  return payloads.flatMap((item) => {
+    const row = readStored(item);
+    return row ? [row] : [];
+  });
+}
+
 function load(): StoredEstimate[] {
   if (memory) return memory;
   memory = [];
+  if (process.env.DATABASE_URL?.trim()) return memory;
   try {
-    const file = dashboardEstimatesFile();
-    if (!fs.existsSync(file)) return memory;
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
-    if (!Array.isArray(parsed)) return memory;
-    memory = parsed.flatMap((item) => {
-      const row = readStored(item);
-      return row ? [row] : [];
-    });
+    memory = rowsFromPayloads(readLocalEstimates());
   } catch (error) {
-    logError(error instanceof Error ? error.message : 'dashboard estimates file could not be read');
+    logError(error instanceof Error ? error.message : 'dashboard estimates could not be read');
     memory = [];
   }
   return memory;
 }
 
+/** Reload leads from SQLite, or from Postgres when DATABASE_URL is set. */
+export async function hydrateEstimates(): Promise<void> {
+  if (process.env.DATABASE_URL?.trim()) {
+    try {
+      memory = rowsFromPayloads(await readRemoteEstimates());
+    } catch (error) {
+      logError(error instanceof Error ? error.message : 'dashboard estimates could not be read');
+      memory = memory || [];
+    }
+    return;
+  }
+  memory = null;
+  load();
+}
+
 function persist(): void {
-  const rows = load();
-  const file = dashboardEstimatesFile();
+  const rows = memory === null ? load() : memory;
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(rows));
-    fs.renameSync(tmp, file);
+    if (process.env.DATABASE_URL?.trim()) queueRemoteEstimates(rows);
+    else writeLocalEstimates(rows);
+    writeEstimateBackup(rows);
   } catch (error) {
-    logError(error instanceof Error ? error.message : 'dashboard estimates file could not be written');
+    logError(error instanceof Error ? error.message : 'dashboard estimates could not be written');
   }
 }
 
@@ -437,6 +493,16 @@ function readStored(value: unknown): StoredEstimate | null {
     analysisPending: record.analysisPending === true,
     booking: readBooking(record.booking),
     notifications: readNotifications(record.notifications),
+    deletedAt: normalized.deletedAt,
+    archivedAt: normalized.archivedAt,
+    archiveReason: normalized.archiveReason,
+    restoredAt: normalized.restoredAt,
+    uploadTokenHash: normalized.uploadTokenHash,
+    notifiedAt: normalized.notifiedAt,
+    textConsent: normalized.textConsent,
+    textConsentText: normalized.textConsentText,
+    textConsentAt: normalized.textConsentAt,
+    recordingConsent: normalized.recordingConsent,
   };
 }
 
@@ -549,11 +615,89 @@ function normalizeBody(
     approvedAt: status === 'approved' || status === 'booked'
       ? (typeof body.approvedAt === 'string' && body.approvedAt ? body.approvedAt : status === 'approved' ? new Date().toISOString() : null)
       : null,
+    deletedAt: isoOrNull(body.deletedAt),
+    archivedAt: isoOrNull(body.archivedAt),
+    archiveReason: body.archiveReason === 'retention' ? 'retention' : null,
+    restoredAt: isoOrNull(body.restoredAt),
     sessionId: identity.sessionId,
     intakeId: identity.intakeId,
     booking: null,
     notifications: [],
+    uploadTokenHash: text(body.uploadTokenHash, 128),
+    notifiedAt: isoOrNull(body.notifiedAt),
+    textConsent: body.textConsent === true,
+    textConsentText: text(body.textConsentText, 500),
+    textConsentAt: isoOrNull(body.textConsentAt),
+    recordingConsent: body.recordingConsent === true,
   };
+}
+
+function csvCell(value: string): string {
+  let cell = value ?? '';
+  if (/^[=+\-@\t\r]/.test(cell)) cell = `'${cell}`;
+  if (/[",\r\n]/.test(cell)) return `"${cell.replace(/"/g, '""')}"`;
+  return cell;
+}
+
+function recordingLinks(rows: StoredEstimate[], req: Request): { estimateId: string; kind: 'video' | 'photo'; url: string; expiresAt: string }[] {
+  const links: { estimateId: string; kind: 'video' | 'photo'; url: string; expiresAt: string }[] = [];
+  for (const row of rows) {
+    const base = publicBaseFor(req);
+    const token = signMediaToken(row.id, ownerOf(row));
+    const parsed = token ? readMediaToken(token) : null;
+    const expiresAt = parsed ? new Date(parsed.exp).toISOString() : '';
+    const query = token ? `?t=${encodeURIComponent(token)}` : '';
+    if (row.videoExt && videoFile(row.id, row.videoExt)) {
+      links.push({
+        estimateId: row.id,
+        kind: 'video',
+        url: `${base}/api/dashboard/media/${encodeURIComponent(row.id)}/video${query}`,
+        expiresAt,
+      });
+    }
+    for (const frame of row.frames || []) {
+      links.push({
+        estimateId: row.id,
+        kind: 'photo',
+        url: `${base}/api/dashboard/media/${encodeURIComponent(row.id)}/frames/${frame.id}${query}`,
+        expiresAt,
+      });
+    }
+  }
+  return links;
+}
+
+function leadsToCsv(rows: StoredEstimate[], req: Request, withMedia: boolean): string {
+  const header = ['id', 'createdAt', 'status', 'trade', 'customerName', 'customerPhone', 'customerEmail', 'address', 'issueSummary', 'total', 'approvedAt', 'deletedAt', 'archivedAt', 'videoUrl', 'photoUrls'];
+  const lines = [header.join(',')];
+  const media = withMedia ? recordingLinks(rows, req) : [];
+  for (const row of rows) {
+    const videos = media.filter((item) => item.estimateId === row.id && item.kind === 'video').map((item) => item.url);
+    const photos = media.filter((item) => item.estimateId === row.id && item.kind === 'photo').map((item) => item.url);
+    const cells = [
+      row.id,
+      row.createdAt,
+      row.status,
+      row.trade,
+      row.customerName,
+      row.customerPhone || row.phone,
+      row.customerEmail || row.email,
+      row.address,
+      row.issueSummary,
+      String(row.total),
+      row.approvedAt || '',
+      row.deletedAt || '',
+      row.archivedAt || '',
+      videos.join(' '),
+      photos.join(' '),
+    ];
+    lines.push(cells.map(csvCell).join(','));
+  }
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
+}
+
+function isoOrNull(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.slice(0, 40) : null;
 }
 
 export type OwnerCrmLead = {
@@ -607,10 +751,11 @@ export function patchOwnerEstimate(
   return patchDashboardEstimate(id, body);
 }
 
-function listStored(ownerId = DEFAULT_OWNER_ID): StoredEstimate[] {
+function listStored(ownerId = DEFAULT_OWNER_ID, view: 'active' | 'deleted' = 'active'): StoredEstimate[] {
   const owner = normalizeOwnerId(ownerId);
   return load()
     .filter((item) => ownerOf(item) === owner)
+    .filter((item) => (view === 'deleted' ? isInactiveEstimate(item) : !isInactiveEstimate(item)))
     .slice()
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
 }
@@ -699,6 +844,11 @@ export function saveDashboardEstimate(body: unknown): { created: boolean; estima
     scopeOfWork: sentScope ? fresh.scopeOfWork : existing.scopeOfWork,
     ownerNote: fresh.ownerNote || existing.ownerNote,
     ownerNotes: fresh.ownerNote || existing.ownerNotes || existing.ownerNote,
+    uploadTokenHash: fresh.uploadTokenHash || existing.uploadTokenHash,
+    textConsent: fresh.textConsent || existing.textConsent,
+    textConsentText: fresh.textConsentText || existing.textConsentText,
+    textConsentAt: fresh.textConsentAt || existing.textConsentAt,
+    recordingConsent: fresh.recordingConsent || existing.recordingConsent,
     status: reviewed || !sentStatus ? existing.status : fresh.status,
     approvedAt: reviewed || !sentStatus ? existing.approvedAt : fresh.status === 'approved' ? fresh.approvedAt : null,
     lineItems: reviewed || !sentLines ? existing.lineItems : fresh.lineItems,
@@ -717,9 +867,13 @@ export function patchDashboardEstimate(id: string, body: unknown): { ok: true; e
   const safeId = text(id, 80);
   const existing = load().find((item) => item.id === safeId);
   if (!existing) return { ok: false, status: 404, error: 'Estimate not found.' };
+  if (isInactiveEstimate(existing)) return { ok: false, status: 409, error: 'Recover this lead before editing it.' };
   const record = asRecord(body);
   if (!record) return { ok: false, status: 400, error: 'Missing estimate updates.' };
   const parsedStatus = canonicalStatus(record.status);
+  if (typeof record.status === 'string' && record.status.trim().toLowerCase() === 'paid') {
+    return { ok: false, status: 400, error: 'Paid status is not accepted from this form.' };
+  }
   if (record.status !== undefined && !parsedStatus) {
     return { ok: false, status: 400, error: 'Status must be pending, pending_approval, approved, booked, declined, completed, or hold.' };
   }
@@ -781,20 +935,17 @@ export function patchDashboardEstimate(id: string, body: unknown): { ok: true; e
   return { ok: true, estimate: publicEstimate(next), notify };
 }
 
-export function deleteOneEstimate(id: string): { ok: true; id: string } | { ok: false; status: number; error: string } {
+export function deleteOneEstimate(id: string): { ok: true; id: string; deletedAt: string } | { ok: false; status: number; error: string } {
   const safeId = text(id, 80);
   const rows = load();
   const existing = rows.find((item) => item.id === safeId);
   if (!existing) return { ok: false, status: 404, error: 'Estimate not found.' };
-  memory = rows.filter((item) => item.id !== existing.id);
+  if (existing.deletedAt) return { ok: true, id: existing.id, deletedAt: existing.deletedAt };
+  const deletedAt = new Date().toISOString();
+  memory = rows.map((item) => (item.id === existing.id ? { ...item, deletedAt } : item));
   persist();
-  try {
-    deleteEstimateMedia(existing.id);
-  } catch (error) {
-    logError(error instanceof Error ? error.message : 'estimate media could not be removed');
-  }
-  logInfo(`dashboard estimate deleted ${existing.id}`);
-  return { ok: true, id: existing.id };
+  logInfo(`dashboard estimate soft-deleted ${existing.id}`);
+  return { ok: true, id: existing.id, deletedAt };
 }
 
 export function findEstimateByBookingToken(token: string): StoredEstimate | undefined {
@@ -809,7 +960,7 @@ export function saveCustomerBooking(
   notification: EstimateNotification,
 ): StoredEstimate | null {
   const existing = findEstimate(id);
-  if (!existing) return null;
+  if (!existing || isInactiveEstimate(existing)) return null;
   return updateEstimateRecord(id, {
     booking,
     status: 'booked',
@@ -820,11 +971,61 @@ export function saveCustomerBooking(
   });
 }
 
-export function clearDashboardEstimates(ownerId = DEFAULT_OWNER_ID): void {
+export function clearDashboardEstimates(ownerId = DEFAULT_OWNER_ID): number {
   const owner = normalizeOwnerId(ownerId);
-  memory = load().filter((item) => ownerOf(item) !== owner);
+  const deletedAt = new Date().toISOString();
+  let count = 0;
+  memory = load().map((item) => {
+    if (ownerOf(item) !== owner || isInactiveEstimate(item)) return item;
+    count += 1;
+    return { ...item, deletedAt };
+  });
   persist();
-  logInfo(`dashboard estimates cleared for ${owner}`);
+  logInfo(`dashboard estimates soft-deleted ${count} for ${owner}`);
+  return count;
+}
+
+export function retentionDays(): number | null {
+  if (!Object.prototype.hasOwnProperty.call(process.env, 'RETENTION_DAYS')) return 730;
+  const raw = (process.env.RETENTION_DAYS ?? '').trim();
+  if (!raw || !/^\d+$/.test(raw)) return null;
+  const days = Number(raw);
+  if (!Number.isFinite(days) || days <= 0) return null;
+  return days;
+}
+
+/** Archives leads older than RETENTION_DAYS. Never deletes rows or media files. */
+export function archiveForRetention(now = Date.now()): number {
+  const days = retentionDays();
+  if (days === null) return 0;
+  const cutoff = now - days * 24 * 60 * 60 * 1000;
+  const archivedAt = new Date(now).toISOString();
+  let count = 0;
+  memory = load().map((item) => {
+    if (item.archivedAt || item.deletedAt) return item;
+    const restored = item.restoredAt ? Date.parse(item.restoredAt) : 0;
+    const created = Date.parse(item.createdAt);
+    const ageFrom = Math.max(Number.isFinite(created) ? created : 0, Number.isFinite(restored) ? restored : 0);
+    if (ageFrom > cutoff) return item;
+    count += 1;
+    return { ...item, archivedAt, archiveReason: 'retention' as const };
+  });
+  if (count) {
+    persist();
+    void recordSecurityAudit({ actor: 'system', action: 'retention_archive', result: 'ok', details: { count } });
+  }
+  return count;
+}
+
+export function recoverEstimate(id: string, ownerId: string): { ok: true; estimate: StoredEstimate } | { ok: false; status: number; error: string } {
+  const owner = normalizeOwnerId(ownerId);
+  const existing = findEstimate(id);
+  if (!existing || ownerOf(existing) !== owner) return { ok: false, status: 404, error: 'Estimate not found.' };
+  if (!isInactiveEstimate(existing)) return { ok: false, status: 409, error: 'This lead is not deleted.' };
+  const restoredAt = new Date().toISOString();
+  const next = updateEstimateRecord(id, { deletedAt: null, archivedAt: null, archiveReason: null, restoredAt });
+  if (!next) return { ok: false, status: 404, error: 'Estimate not found.' };
+  return { ok: true, estimate: next };
 }
 
 function emailIn(values: string[]): string {
@@ -1001,10 +1202,6 @@ export function publishBriefEstimate(brief: VisualBrief, ownerId?: string, optio
   }
 }
 
-function queryOwner(value: unknown): string {
-  return normalizeOwnerId(typeof value === 'string' ? value : '');
-}
-
 function presentEstimate(row: StoredEstimate, req: Request): Record<string, unknown> {
   const pub = publicEstimate(row);
   const base = publicBaseFor(req);
@@ -1130,9 +1327,10 @@ export async function settleOverview(id: string, sync: boolean): Promise<void> {
 }
 
 function canWriteEstimate(req: Request, row: StoredEstimate): boolean {
-  if (authorizeOwner(req, ownerOf(row)).ok) return true;
-  const origin = requestOrigin(req);
-  return Boolean(origin) && ownerIdForPost(origin, ownerOf(row)) === ownerOf(row);
+  const session = ownerFromRequest(req);
+  if (session && session.ownerId === ownerOf(row)) return true;
+  const presented = req.get('x-intake-token') || '';
+  return uploadTokenMatches(row.uploadTokenHash, presented);
 }
 
 function readRawBody(req: Request, limit: number): Promise<Buffer> {
@@ -1174,9 +1372,11 @@ export function mountDashboardApi(app: Express): void {
     const result = loginOwner(req.body);
     res.setHeader('Cache-Control', 'no-store');
     if (!result.ok) {
+      void recordSecurityAudit({ actor: 'public', action: 'owner_login', ip: req.ip, result: 'denied' });
       res.status(result.status).json({ error: result.error });
       return;
     }
+    void recordSecurityAudit({ actor: result.body.ownerId, action: 'owner_login', ip: req.ip, result: 'ok' });
     logInfo('dashboard owner login ok');
     res.status(200).json(result.body);
   });
@@ -1192,33 +1392,53 @@ export function mountDashboardApi(app: Express): void {
   });
 
   app.get('/api/dashboard/estimates', (req, res) => {
-    const ownerId = queryOwner(req.query.ownerId);
-    const guard = authorizeOwner(req, ownerId);
-    if (!guard.ok) {
-      res.status(guard.status).json({ error: guard.error });
+    const session = ownerFromRequest(req);
+    const admin = res.locals.auth && (res.locals.auth as { role?: string }).role === 'super_admin';
+    if (!session && !admin) {
+      res.status(401).json({ error: 'Sign in required.' });
       return;
     }
+    const ownerId = session ? session.ownerId : UNASSIGNED_OWNER_ID;
+    const view = req.query.view === 'deleted' ? 'deleted' : 'active';
     const tradeQuery = typeof req.query.trade === 'string' ? req.query.trade.trim() : '';
     const tradeMode = tradeQuery ? modeFromTradeLabel(tradeQuery) : null;
-    const rows = listStored(ownerId).filter((row) => !tradeQuery || (tradeMode !== null && modeFromTradeLabel(row.trade) === tradeMode));
+    const rows = listStored(ownerId, view).filter((row) => !tradeQuery || (tradeMode !== null && modeFromTradeLabel(row.trade) === tradeMode));
     res.json({ estimates: rows.map((row) => presentEstimate(row, req)) });
   });
 
   app.post('/api/dashboard/estimates', async (req, res) => {
     const origin = requestOrigin(req);
+    if (!parsePublic(dashboardEstimateBody, req.body).ok) {
+      res.status(400).json(publicError());
+      return;
+    }
     const locked = tradeModeError(origin, estimateMode(req.body));
     if (locked) {
       res.status(400).json({ error: locked });
       return;
     }
-    const ownerId = ownerIdForPost(origin, requestedOwnerId(req.body, req.query.ownerId));
     const record = asRecord(req.body) ?? {};
-    const saved = saveDashboardEstimate({ ...record, ownerId });
-    ingestEstimateMedia(saved.estimate.id, req.body, req.query);
+    if (typeof record.hp_company_site === 'string' && record.hp_company_site.trim()) {
+      res.status(201).json({ estimate: { id: newId(), status: 'pending_approval' } });
+      return;
+    }
+    const formToken = typeof record.formToken === 'string' ? record.formToken : '';
+    if (!verifyFormToken(formToken, origin)) {
+      res.status(400).json({ error: 'Refresh the page and try again.' });
+      return;
+    }
+    const assignment = assignLeadOwner(origin);
+    if (assignment.held) logWarn('lead stored as unassigned because this origin has no configured owner');
+    const issued = issueUploadToken();
+    const saved = saveDashboardEstimate({ ...record, ownerId: assignment.ownerId, uploadTokenHash: issued.hash });
+    const storedForMedia = findEstimate(saved.estimate.id);
+    const mediaBody = storedForMedia?.recordingConsent ? req.body : { ...record, videoBase64: undefined, video: undefined };
+    ingestEstimateMedia(saved.estimate.id, mediaBody, req.query);
     const sync = req.query.syncAnalysis === 'true';
     await settleOverview(saved.estimate.id, sync);
     const row = findEstimate(saved.estimate.id);
-    res.status(201).json({ estimate: row ? presentEstimate(row, req) : saved.estimate });
+    void recordSecurityAudit({ actor: assignment.ownerId, action: 'lead_create', target: saved.estimate.id, ip: req.ip, result: 'ok' });
+    res.status(201).json({ estimate: row ? presentEstimate(row, req) : saved.estimate, uploadToken: issued.token });
   });
 
   app.post('/api/dashboard/estimates/:id/media', async (req, res) => {
@@ -1231,7 +1451,16 @@ export function mountDashboardApi(app: Express): void {
       res.status(401).json({ error: 'Sign in required.' });
       return;
     }
+    if (isInactiveEstimate(existing)) {
+      res.status(409).json({ error: 'Recover this lead before editing it.' });
+      return;
+    }
     const type = (req.get('content-type') || '').toLowerCase();
+    const videoUpload = type.startsWith('video/') || type.startsWith('application/octet-stream') || type.includes('multipart/form-data');
+    if (videoUpload && !existing.recordingConsent) {
+      res.status(403).json({ error: 'Recording consent is required.' });
+      return;
+    }
     try {
       if (type.startsWith('video/') || type.startsWith('application/octet-stream')) {
         const bytes = await readRawBody(req, 50 * 1024 * 1024);
@@ -1255,6 +1484,10 @@ export function mountDashboardApi(app: Express): void {
           }
         }
       } else {
+        if ((req.get('content-type') || '').includes('json') && !parsePublic(mediaJsonBody, req.body).ok) {
+          res.status(400).json(publicError());
+          return;
+        }
         ingestEstimateMedia(existing.id, req.body, req.query);
       }
     } catch (error) {
@@ -1302,43 +1535,57 @@ export function mountDashboardApi(app: Express): void {
   });
 
   app.patch('/api/dashboard/estimates/:id', async (req, res) => {
+    const session = ownerFromRequest(req);
+    if (!session) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
     const existing = load().find((item) => item.id === text(req.params.id, 80));
-    if (existing) {
-      const guard = authorizeOwner(req, ownerOf(existing));
-      if (!guard.ok) {
-        res.status(guard.status).json({ error: guard.error });
-        return;
-      }
+    if (!existing || ownerOf(existing) !== session.ownerId) {
+      res.status(404).json({ error: 'Estimate not found.' });
+      return;
     }
     const result = patchDashboardEstimate(req.params.id, req.body);
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
       return;
     }
-    const shouldNotify = result.notify;
+    const record = asRecord(req.body) ?? {};
+    const explicitSend = record.sendNotification === true;
+    const alreadySent = Boolean(existing.notifiedAt);
+    const shouldNotify = result.notify && (!alreadySent || explicitSend);
     let notificationResult: QuoteNotification | null = null;
     if (shouldNotify) {
       const current = findEstimate(result.estimate.id);
-      if (current) {
+      if (current && !isInactiveEstimate(current)) {
         try {
-          const bookingUrl = current.booking?.token ? bookingPageUrl(ownerOf(current), current.trade, current.booking.token) : '';
-          notificationResult = await sendQuoteApprovalNotice({
-            businessName: displayBusinessName(current),
-            customerName: current.customerName,
-            customerPhone: current.customerPhone || current.phone,
-            customerEmail: current.customerEmail || current.email,
-            total: current.total,
-            quoteLow: current.quoteLow ?? null,
-            quoteHigh: current.quoteHigh ?? null,
-            equipment: current.equipment || current.overview?.vehicleOrEquipment || '',
-            summary: current.issueSummary || current.overview?.problemSummary || current.issueTitle,
-            headline: current.overview?.headline || current.issueTitle,
-            ...(bookingUrl ? { bookingUrl } : {}),
-          });
-          const latest = findEstimate(current.id) || current;
-          updateEstimateRecord(current.id, {
-            notifications: [...(latest.notifications || []), notificationResult].slice(-40),
-          });
+          const { reserveOwnerSend } = await import('./sendBudget');
+          const allowed = await reserveOwnerSend(session.ownerId);
+          if (!allowed) {
+            logWarn(`daily send limit reached for ${session.ownerId}`);
+          } else {
+            const bookingUrl = current.booking?.token ? bookingPageUrl(ownerOf(current), current.trade, current.booking.token) : '';
+            notificationResult = await sendQuoteApprovalNotice({
+              businessName: displayBusinessName(current),
+              customerName: current.customerName,
+              customerPhone: current.customerPhone || current.phone,
+              customerEmail: current.customerEmail || current.email,
+              total: current.total,
+              quoteLow: current.quoteLow ?? null,
+              quoteHigh: current.quoteHigh ?? null,
+              equipment: current.equipment || current.overview?.vehicleOrEquipment || '',
+              summary: current.issueSummary || current.overview?.problemSummary || current.issueTitle,
+              headline: current.overview?.headline || current.issueTitle,
+              allowSms: current.textConsent === true,
+              ...(bookingUrl ? { bookingUrl } : {}),
+            });
+            const latest = findEstimate(current.id) || current;
+            updateEstimateRecord(current.id, {
+              notifiedAt: latest.notifiedAt || new Date().toISOString(),
+              notifications: [...(latest.notifications || []), notificationResult].slice(-40),
+            });
+            logInfo(`quote notice ${current.id} owner ${session.ownerId} email ${notificationResult.email.status}`);
+          }
         } catch (error) {
           logError(error instanceof Error ? error.message : 'quote approval notice failed');
         }
@@ -1349,14 +1596,14 @@ export function mountDashboardApi(app: Express): void {
   });
 
   app.delete('/api/dashboard/estimates/:id', (req, res) => {
-    const existing = load().find((item) => item.id === text(req.params.id, 80));
-    if (!existing) {
-      res.status(404).json({ error: 'Estimate not found.' });
+    const session = ownerFromRequest(req);
+    if (!session) {
+      res.status(401).json({ error: 'Sign in required.' });
       return;
     }
-    const guard = authorizeOwner(req, ownerOf(existing));
-    if (!guard.ok) {
-      res.status(guard.status).json({ error: guard.error });
+    const existing = load().find((item) => item.id === text(req.params.id, 80));
+    if (!existing || ownerOf(existing) !== session.ownerId) {
+      res.status(404).json({ error: 'Estimate not found.' });
       return;
     }
     const result = deleteOneEstimate(existing.id);
@@ -1364,18 +1611,99 @@ export function mountDashboardApi(app: Express): void {
       res.status(result.status).json({ error: result.error });
       return;
     }
-    res.json({ ok: true, id: result.id });
+    void recordSecurityAudit({ actor: session.ownerId, action: 'lead_delete', target: result.id, ip: req.ip, result: 'ok' });
+    res.json({ ok: true, id: result.id, deletedAt: result.deletedAt });
+  });
+
+  app.post('/api/dashboard/estimates/:id/recover', (req, res) => {
+    const session = ownerFromRequest(req);
+    if (!session) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const result = recoverEstimate(req.params.id, session.ownerId);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    void recordSecurityAudit({ actor: session.ownerId, action: 'lead_recover', target: result.estimate.id, ip: req.ip, result: 'ok' });
+    res.json({ estimate: presentEstimate(result.estimate, req) });
+  });
+
+  app.get('/api/public/form-token', (req, res) => {
+    const origin = requestOrigin(req);
+    if (origin && !isAllowedPublicOrigin(origin)) {
+      res.status(403).json({ error: 'This site is not allowed.' });
+      return;
+    }
+    const hit = rateLimit(`form-token:${req.ip || 'local'}`, 30, 60_000);
+    if (!hit.ok) {
+      res.setHeader('Retry-After', String(hit.retryAfter));
+      res.status(429).json({ error: 'Too many requests. Try again shortly.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ formToken: issueFormToken(origin), minAgeMs: FORM_TOKEN_MIN_AGE_MS });
+  });
+
+  app.get('/api/dashboard/export', (req, res) => {
+    const session = ownerFromRequest(req);
+    if (!session) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const hit = rateLimit(`export:${session.ownerId}`, 10, 60 * 60 * 1000);
+    if (!hit.ok) {
+      res.setHeader('Retry-After', String(hit.retryAfter));
+      res.status(429).json({ error: 'Too many exports. Try again shortly.' });
+      return;
+    }
+    const format = req.query.format === 'csv' ? 'csv' : 'json';
+    const include = typeof req.query.include === 'string' && req.query.include.trim()
+      ? req.query.include.split(',').map((part) => part.trim())
+      : ['leads', 'recordings'];
+    const withDeleted = req.query.deleted === '1';
+    const leads = load()
+      .filter((row) => ownerOf(row) === session.ownerId)
+      .filter((row) => withDeleted || !isInactiveEstimate(row))
+      .slice(0, 10_000);
+    const wantLeads = include.includes('leads');
+    const wantRecordings = include.includes('recordings');
+    const day = new Date().toISOString().slice(0, 10);
+    const filename = `jet-leads-${session.ownerId}-${day}.${format}`;
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    void recordSecurityAudit({
+      actor: session.ownerId,
+      action: 'lead_export',
+      ip: req.ip,
+      result: 'ok',
+      details: { count: leads.length, format },
+    });
+    if (format === 'csv') {
+      res.type('text/csv; charset=utf-8');
+      res.send(leadsToCsv(leads, req, wantRecordings));
+      return;
+    }
+    const recordings = wantRecordings ? recordingLinks(leads, req) : [];
+    res.json({
+      exportedAt: new Date().toISOString(),
+      owner: { ownerId: session.ownerId, ownerName: session.ownerName },
+      leads: wantLeads ? leads.map((row) => publicEstimate(row)) : [],
+      recordings,
+      truncated: leads.length === 10_000,
+    });
   });
 
   app.delete('/api/dashboard/estimates', (req, res) => {
-    const ownerId = queryOwner(req.query.ownerId);
-    const guard = authorizeOwner(req, ownerId);
-    if (!guard.ok) {
-      res.status(guard.status).json({ error: guard.error });
+    const session = ownerFromRequest(req);
+    if (!session) {
+      res.status(401).json({ error: 'Sign in required.' });
       return;
     }
-    clearDashboardEstimates(ownerId);
-    res.json({ ok: true, estimates: [] });
+    const count = clearDashboardEstimates(session.ownerId);
+    res.json({ ok: true, count });
   });
 }
 

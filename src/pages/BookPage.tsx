@@ -48,6 +48,8 @@ export function BookPage() {
   const [editing, setEditing] = useState(true);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
+  const [textConsent, setTextConsent] = useState(false);
+  const [recordingConsent, setRecordingConsent] = useState(false);
 
   useEffect(() => {
     document.title = 'Book your visit · Jet';
@@ -184,6 +186,19 @@ export function BookPage() {
                     onChange={(event) => setNotes(event.target.value)}
                   />
                 </label>
+                <label className="visit-check">
+                  <input type="checkbox" checked={textConsent} onChange={(event) => setTextConsent(event.target.checked)} />
+                  <span>Text me about my estimate. Msg &amp; data rates may apply. Reply STOP to opt out.</span>
+                </label>
+                <label className="visit-check">
+                  <input type="checkbox" checked={recordingConsent} onChange={(event) => setRecordingConsent(event.target.checked)} />
+                  <span>I agree to a recorded AI assistant preparing this estimate.</span>
+                </label>
+                <p className="fine">
+                  <a href="https://noblezu-landing.onrender.com/privacy-policy.html">Privacy</a>
+                  {' · '}
+                  <a href="https://noblezu-landing.onrender.com/terms.html">Terms</a>
+                </p>
                 {formError && <p className="error-banner" role="alert">{formError}</p>}
                 <button type="submit" className="visit-submit" disabled={busy || !date || !arrival}>
                   {busy ? 'Saving…' : state.data.booking.status === 'booked' ? 'Update visit' : 'Confirm'}

@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { Request } from 'express';
-import { DEFAULT_OWNER_ID, JAYVER_OWNER_ID, JOHNPAUL_OWNER_ID } from '../shared/ownerId';
+import { accountById, configuredAccounts, type OwnerAccount } from './ownerRegistry';
 
 /** Shown after a verified login. Addresses and passwords live only in the environment. */
 export const JAYVER_OWNER_NAME = "Jayver's Heating & Cooling";
@@ -8,24 +8,10 @@ export const JOHNPAUL_OWNER_NAME = "JohnPaul's Auto Body & Detailing";
 
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-type OwnerId = typeof JAYVER_OWNER_ID | typeof JOHNPAUL_OWNER_ID;
-
-type OwnerSpec = {
-  ownerId: OwnerId;
-  ownerName: string;
-  emailKey: 'JAYVER_LOGIN_EMAIL' | 'JOHNPAUL_LOGIN_EMAIL';
-  hashKey: 'JAYVER_LOGIN_PASSWORD_SHA256' | 'JOHNPAUL_LOGIN_PASSWORD_SHA256';
-};
-
-const OWNERS: OwnerSpec[] = [
-  { ownerId: JAYVER_OWNER_ID, ownerName: JAYVER_OWNER_NAME, emailKey: 'JAYVER_LOGIN_EMAIL', hashKey: 'JAYVER_LOGIN_PASSWORD_SHA256' },
-  { ownerId: JOHNPAUL_OWNER_ID, ownerName: JOHNPAUL_OWNER_NAME, emailKey: 'JOHNPAUL_LOGIN_EMAIL', hashKey: 'JOHNPAUL_LOGIN_PASSWORD_SHA256' },
-];
-
-type Slot = OwnerSpec & { email: string; hash: string; configured: boolean };
+type Slot = OwnerAccount & { configured: boolean };
 
 export type OwnerSession = {
-  ownerId: OwnerId;
+  ownerId: string;
   ownerName: string;
   email: string;
   iat: number;
@@ -33,7 +19,7 @@ export type OwnerSession = {
 };
 
 export type LoginResult =
-  | { ok: true; status: 200; body: { ok: true; token: string; ownerId: OwnerId; ownerName: string; email: string } }
+  | { ok: true; status: 200; body: { ok: true; token: string; ownerId: string; ownerName: string; email: string } }
   | { ok: false; status: 401 | 503; error: string };
 
 function safeEqual(left: string, right: string): boolean {
@@ -55,13 +41,9 @@ function dummyHash(): string {
 }
 
 function slots(): Slot[] {
-  const placeholder = dummyHash();
-  return OWNERS.map((spec) => {
-    const email = (process.env[spec.emailKey] || '').trim();
-    const hash = (process.env[spec.hashKey] || '').trim().toLowerCase();
-    const configured = Boolean(email && /^[a-f0-9]{64}$/.test(hash));
-    return { ...spec, email: configured ? email : '', hash: configured ? hash : placeholder, configured };
-  });
+  const configured = configuredAccounts();
+  if (configured.length > 0) return configured.map((account) => ({ ...account, configured: true }));
+  return [{ ownerId: 'none', ownerName: '', email: '', hash: dummyHash(), configured: false }];
 }
 
 function passwordHash(password: string): string {
@@ -69,7 +51,7 @@ function passwordHash(password: string): string {
 }
 
 export function issueOwnerToken(ownerId: string, email: string, now = Date.now()): string {
-  const spec = OWNERS.find((owner) => owner.ownerId === ownerId);
+  const spec = accountById(ownerId);
   if (!spec) throw new Error('Unknown owner.');
   const payload: OwnerSession = {
     ownerId: spec.ownerId,
@@ -99,7 +81,7 @@ export function verifyOwnerToken(token: string, now = Date.now()): OwnerSession 
   }
   if (!parsed || typeof parsed !== 'object') return null;
   const record = parsed as Record<string, unknown>;
-  const spec = OWNERS.find((owner) => owner.ownerId === record.ownerId);
+  const spec = accountById(typeof record.ownerId === 'string' ? record.ownerId : '');
   const slot = slots().find((owner) => owner.ownerId === record.ownerId);
   if (!spec || !slot?.configured) return null;
   if (record.ownerName !== spec.ownerName) return null;
@@ -122,10 +104,14 @@ export function sessionFromRequest(req: Request): OwnerSession | null {
   return verifyOwnerToken(token);
 }
 
-/** Demo stays open. Every other slice needs a token for that same owner. */
+/** The signed-in owner. Dashboard routes must use this and ignore ?ownerId=. */
+export function ownerFromRequest(req: Request): OwnerSession | null {
+  return sessionFromRequest(req);
+}
+
+/** Every owner slice needs a token for that same owner. There is no open demo. */
 export function authorizeOwner(req: Request, ownerId: string): { ok: true } | { ok: false; status: 401; error: string } {
-  if (ownerId === DEFAULT_OWNER_ID) return { ok: true };
-  const session = sessionFromRequest(req);
+  const session = ownerFromRequest(req);
   if (!session || session.ownerId !== ownerId) return { ok: false, status: 401, error: 'Sign in required.' };
   return { ok: true };
 }
@@ -158,6 +144,6 @@ export function loginOwner(body: unknown): LoginResult {
   };
 }
 
-export function ownerProfile(session: OwnerSession): { ok: true; ownerId: OwnerId; ownerName: string; email: string } {
+export function ownerProfile(session: OwnerSession): { ok: true; ownerId: string; ownerName: string; email: string } {
   return { ok: true, ownerId: session.ownerId, ownerName: session.ownerName, email: session.email };
 }

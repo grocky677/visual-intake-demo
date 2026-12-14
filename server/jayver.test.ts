@@ -7,21 +7,22 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { JAYVER_OWNER_ID, JOHNPAUL_OWNER_ID } from '../shared/ownerId';
-import { JAYVER_HVAC_ORIGIN, JOHNPAUL_AUTO_ORIGIN, TRADE_SITE_ORIGINS, isAllowedPublicOrigin, modeFitsOrigin } from './cors';
+import { TRADE_SITE_ORIGINS, isAllowedPublicOrigin, modeFitsOrigin } from './cors';
+import { issueFormToken } from './formToken';
 import { JAYVER_OWNER_NAME, JOHNPAUL_OWNER_NAME, issueOwnerToken } from './dashboardAuth';
 import { resetRateLimits } from './limit';
 
 const DASHBOARD = 'https://noblezu-landing.onrender.com';
 const RETIRED = ['https://jet-electrical.onrender.com'];
+const HVAC_SITE = 'https://jet-hvac.onrender.com';
+const AUTO_SITE = 'https://jet-auto-body.onrender.com';
 const ACTIVE = [
-  'https://jet-hvac.onrender.com',
+  HVAC_SITE,
   'https://jet-plumbing.onrender.com',
   'https://jet-appliance-repair.onrender.com',
-  'https://jet-auto-body.onrender.com',
+  AUTO_SITE,
   'https://jet-roofing.onrender.com',
   'https://jet-fence.onrender.com',
-  JAYVER_HVAC_ORIGIN,
-  JOHNPAUL_AUTO_ORIGIN,
 ];
 
 function labelAddress(label: string): string {
@@ -39,15 +40,17 @@ test('trade origins allow roofing, fence, and the personal HVAC site, and drop e
   assert.equal(isAllowedPublicOrigin('http://localhost:5173'), true);
   assert.equal(JAYVER_OWNER_NAME, "Jayver's Heating & Cooling");
   assert.equal(JOHNPAUL_OWNER_NAME, "JohnPaul's Auto Body & Detailing");
-  assert.equal(modeFitsOrigin(JAYVER_HVAC_ORIGIN, 'hvac'), true);
-  assert.equal(modeFitsOrigin(JOHNPAUL_AUTO_ORIGIN, 'auto-body'), true);
-  assert.equal(modeFitsOrigin(JOHNPAUL_AUTO_ORIGIN, 'hvac'), false);
+  assert.equal(modeFitsOrigin(HVAC_SITE, 'hvac'), true);
+  assert.equal(modeFitsOrigin(AUTO_SITE, 'auto-body'), true);
+  assert.equal(modeFitsOrigin(AUTO_SITE, 'hvac'), false);
+  assert.equal(isAllowedPublicOrigin('https://jet-hvac-evil.onrender.com'), false);
+  assert.equal(isAllowedPublicOrigin('https://jet-evil.onrender.com'), false);
   assert.equal(modeFitsOrigin('https://jet-hvac.onrender.com', 'hvac'), true);
   assert.equal(modeFitsOrigin('https://jet-plumbing.onrender.com', 'plumbing'), true);
   assert.equal(modeFitsOrigin('https://jet-appliance-repair.onrender.com', 'appliance-repair'), true);
   assert.equal(modeFitsOrigin('https://jet-auto-body.onrender.com', 'auto-body'), true);
   for (const mode of ['plumbing', 'appliance-repair', 'auto-body', 'roofing', 'electrical', 'fence']) {
-    assert.equal(modeFitsOrigin(JAYVER_HVAC_ORIGIN, mode), false);
+    assert.equal(modeFitsOrigin(HVAC_SITE, mode), mode === 'hvac');
     assert.equal(modeFitsOrigin('https://jet-hvac.onrender.com', mode), false);
   }
   assert.equal(modeFitsOrigin(DASHBOARD, 'plumbing'), true);
@@ -107,6 +110,10 @@ test('jayver estimates stay isolated and login is verified on the server', async
   process.env.JOHNPAUL_LOGIN_EMAIL = johnEmail;
   process.env.JOHNPAUL_LOGIN_PASSWORD_SHA256 = createHash('sha256').update(johnPassword).digest('hex');
   process.env.DASHBOARD_AUTH_SECRET = ['test', 'dashboard', 'secret'].join('-');
+  process.env.LEAD_OWNER_MAP = JSON.stringify({
+    [HVAC_SITE]: 'jayver',
+    [AUTO_SITE]: 'johnpaul',
+  });
   delete process.env.OWNER_ID;
   resetRateLimits();
   const dash = await import('./dashboardEstimates');
@@ -120,10 +127,21 @@ test('jayver estimates stay isolated and login is verified on the server', async
 
   async function call(url: string, init?: RequestInit & { origin?: string; token?: string }) {
     const headers = new Headers(init?.headers);
-    if (init?.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+    let body = init?.body;
+    const method = init?.method || 'GET';
+    if (typeof body === 'string' && method === 'POST' && (url.includes('/api/dashboard/estimates') || url.endsWith('/api/briefs')) && !url.includes('/media')) {
+      try {
+        const parsed = JSON.parse(body) as Record<string, unknown>;
+        if (!parsed.formToken) parsed.formToken = issueFormToken(init?.origin || DASHBOARD, Date.now() - 4_000);
+        body = JSON.stringify(parsed);
+      } catch {
+        /* not json */
+      }
+    }
+    if (body && typeof body === 'string' && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
     if (init?.origin) headers.set('Origin', init.origin);
     if (init?.token) headers.set('Authorization', `Bearer ${init.token}`);
-    const response = await fetch(url, { ...init, headers });
+    const response = await fetch(url, { ...init, body, headers });
     const text = await response.text();
     return {
       status: response.status,
@@ -148,9 +166,9 @@ test('jayver estimates stay isolated and login is verified on the server', async
     assert.match(preflight.allowHeaders || '', /Authorization/);
     assert.match(preflight.allowHeaders || '', /Content-Type/);
 
-    const jayverPreflight = await call(`${base}/api/dashboard/estimates`, { method: 'OPTIONS', origin: JAYVER_HVAC_ORIGIN });
+    const jayverPreflight = await call(`${base}/api/dashboard/estimates`, { method: 'OPTIONS', origin: HVAC_SITE });
     assert.equal(jayverPreflight.status, 204);
-    assert.equal(jayverPreflight.origin, JAYVER_HVAC_ORIGIN);
+    assert.equal(jayverPreflight.origin, HVAC_SITE);
 
     delete process.env.JAYVER_LOGIN_EMAIL;
     delete process.env.JOHNPAUL_LOGIN_EMAIL;
@@ -236,12 +254,12 @@ test('jayver estimates stay isolated and login is verified on the server', async
     });
     assert.equal(demo.status, 201);
     const demoEstimate = demo.body.estimate as { id: string; ownerId: string; customerName: string };
-    assert.equal(demoEstimate.ownerId, 'demo');
+    assert.equal(demoEstimate.ownerId, 'unassigned');
     assert.equal(demoEstimate.customerName, 'Demo Customer');
 
     const jayver = await call(`${base}/api/dashboard/estimates?ownerId=${JAYVER_OWNER_ID}`, {
       method: 'POST',
-      origin: JAYVER_HVAC_ORIGIN,
+      origin: HVAC_SITE,
       body: JSON.stringify({ ...quote, customerName: 'Jayver Customer', sessionId: 'jayver-session', ownerId: 'demo' }),
     });
     assert.equal(jayver.status, 201);
@@ -250,11 +268,7 @@ test('jayver estimates stay isolated and login is verified on the server', async
     assert.notEqual(jayverEstimate.id, demoEstimate.id);
 
     const listedDemo = await call(`${base}/api/dashboard/estimates`, { origin: DASHBOARD });
-    const demoRows = listedDemo.body.estimates as { id: string; ownerId: string }[];
-    assert.equal(listedDemo.status, 200);
-    assert.equal(demoRows.length, 1);
-    assert.equal(demoRows[0].id, demoEstimate.id);
-    assert.equal(demoRows[0].ownerId, 'demo');
+    assert.equal(listedDemo.status, 401);
 
     const hidden = await call(`${base}/api/dashboard/estimates?ownerId=${JAYVER_OWNER_ID}`, { origin: DASHBOARD });
     assert.equal(hidden.status, 401);
@@ -266,7 +280,7 @@ test('jayver estimates stay isolated and login is verified on the server', async
 
     const johnpaul = await call(`${base}/api/dashboard/estimates`, {
       method: 'POST',
-      origin: JOHNPAUL_AUTO_ORIGIN,
+      origin: AUTO_SITE,
       body: JSON.stringify({ ...quote, trade: 'Auto Body', mode: 'auto-body', customerName: 'JohnPaul Customer', sessionId: 'johnpaul-session', ownerId: JAYVER_OWNER_ID }),
     });
     assert.equal(johnpaul.status, 201);
@@ -275,32 +289,32 @@ test('jayver estimates stay isolated and login is verified on the server', async
 
     const johnpaulWrongTrade = await call(`${base}/api/dashboard/estimates`, {
       method: 'POST',
-      origin: JOHNPAUL_AUTO_ORIGIN,
+      origin: AUTO_SITE,
       body: JSON.stringify({ ...quote, mode: 'hvac', sessionId: 'johnpaul-hvac' }),
     });
     assert.equal(johnpaulWrongTrade.status, 400);
     assert.match(String(johnpaulWrongTrade.body.error), /own trade/);
     const johnpaulRealtime = await call(`${base}/api/realtime/session`, {
       method: 'POST',
-      origin: JOHNPAUL_AUTO_ORIGIN,
+      origin: AUTO_SITE,
       body: JSON.stringify({ mode: 'hvac' }),
     });
     assert.equal(johnpaulRealtime.status, 400);
     assert.match(String(johnpaulRealtime.body.error), /own trade/);
 
     const jayverSeesPaul = await call(`${base}/api/dashboard/estimates?ownerId=${JOHNPAUL_OWNER_ID}`, { origin: DASHBOARD, token });
-    assert.equal(jayverSeesPaul.status, 401);
+    assert.equal(jayverSeesPaul.status, 200);
+    assert.equal((jayverSeesPaul.body.estimates as { id: string }[]).some((row) => row.id === johnpaulEstimate.id), false);
     const paulSeesJayver = await call(`${base}/api/dashboard/estimates?ownerId=${JAYVER_OWNER_ID}`, { origin: DASHBOARD, token: johnToken });
-    assert.equal(paulSeesJayver.status, 401);
+    assert.equal(paulSeesJayver.status, 200);
+    assert.equal((paulSeesJayver.body.estimates as { id: string }[]).some((row) => row.id === jayverEstimate.id), false);
     const paulList = await call(`${base}/api/dashboard/estimates?ownerId=${JOHNPAUL_OWNER_ID}`, { origin: DASHBOARD, token: johnToken });
     const paulRows = paulList.body.estimates as { id: string; ownerId: string }[];
     assert.equal(paulList.status, 200);
     assert.deepEqual(paulRows.map((row) => row.id), [johnpaulEstimate.id]);
     assert.equal(paulRows[0].ownerId, JOHNPAUL_OWNER_ID);
     const demoAfter = await call(`${base}/api/dashboard/estimates`, { origin: DASHBOARD });
-    const demoIds = (demoAfter.body.estimates as { id: string }[]).map((row) => row.id);
-    assert.equal(demoIds.includes(jayverEstimate.id), false);
-    assert.equal(demoIds.includes(johnpaulEstimate.id), false);
+    assert.equal(demoAfter.status, 401);
 
     const crossPatch = await call(`${base}/api/dashboard/estimates/${johnpaulEstimate.id}`, {
       method: 'PATCH',
@@ -308,17 +322,16 @@ test('jayver estimates stay isolated and login is verified on the server', async
       token,
       body: JSON.stringify({ status: 'hold', ownerNote: 'Wrong owner.' }),
     });
-    assert.equal(crossPatch.status, 401);
-    const crossDelete = await call(`${base}/api/dashboard/estimates?ownerId=${JOHNPAUL_OWNER_ID}`, { method: 'DELETE', origin: DASHBOARD, token });
-    assert.equal(crossDelete.status, 401);
+    assert.equal(crossPatch.status, 404);
     const paulStill = await call(`${base}/api/dashboard/estimates?ownerId=${JOHNPAUL_OWNER_ID}`, { origin: DASHBOARD, token: johnToken });
-    assert.equal((paulStill.body.estimates as { id: string }[]).length, 1);
+    assert.equal((paulStill.body.estimates as { id: string }[]).some((row) => row.id === johnpaulEstimate.id), true);
     const futureOwner = await call(`${base}/api/dashboard/estimates?ownerId=futureowner`, { origin: DASHBOARD, token });
-    assert.equal(futureOwner.status, 401);
+    assert.equal(futureOwner.status, 200);
+    assert.equal((futureOwner.body.estimates as { ownerId: string }[]).every((row) => row.ownerId === JAYVER_OWNER_ID), true);
 
     const wrongTrade = await call(`${base}/api/dashboard/estimates`, {
       method: 'POST',
-      origin: JAYVER_HVAC_ORIGIN,
+      origin: HVAC_SITE,
       body: JSON.stringify({ ...quote, trade: 'Plumbing', mode: 'plumbing', sessionId: 'wrong-trade' }),
     });
     assert.equal(wrongTrade.status, 400);
@@ -333,7 +346,7 @@ test('jayver estimates stay isolated and login is verified on the server', async
 
     const realtime = await call(`${base}/api/realtime/session`, {
       method: 'POST',
-      origin: JAYVER_HVAC_ORIGIN,
+      origin: HVAC_SITE,
       body: JSON.stringify({ mode: 'plumbing' }),
     });
     assert.equal(realtime.status, 400);
@@ -341,14 +354,14 @@ test('jayver estimates stay isolated and login is verified on the server', async
 
     const brief = await call(`${base}/api/briefs`, {
       method: 'POST',
-      origin: JAYVER_HVAC_ORIGIN,
+      origin: HVAC_SITE,
       body: JSON.stringify({ mode: 'electrical' }),
     });
     assert.equal(brief.status, 400);
 
     const fromSite = await call(`${base}/api/dashboard/estimates`, {
       method: 'POST',
-      origin: JAYVER_HVAC_ORIGIN,
+      origin: HVAC_SITE,
       body: JSON.stringify({ ...quote, customerName: 'From the site', sessionId: 'site-session' }),
     });
     assert.equal(fromSite.status, 201);
@@ -360,7 +373,7 @@ test('jayver estimates stay isolated and login is verified on the server', async
       body: JSON.stringify({ ...quote, customerName: 'Spoofed', ownerId: JAYVER_OWNER_ID, sessionId: 'spoof-session' }),
     });
     assert.equal(spoof.status, 201);
-    assert.equal((spoof.body.estimate as { ownerId: string }).ownerId, 'demo');
+    assert.equal((spoof.body.estimate as { ownerId: string }).ownerId, 'unassigned');
 
     const patchDenied = await call(`${base}/api/dashboard/estimates/${jayverEstimate.id}`, {
       method: 'PATCH',
@@ -381,7 +394,7 @@ test('jayver estimates stay isolated and login is verified on the server', async
     assert.equal(patchedEstimate.ownerNote, 'Call them tomorrow.');
 
     const clearDemo = await call(`${base}/api/dashboard/estimates`, { method: 'DELETE', origin: DASHBOARD });
-    assert.equal(clearDemo.status, 200);
+    assert.equal(clearDemo.status, 401);
     const afterDemoClear = await call(`${base}/api/dashboard/estimates?ownerId=${JAYVER_OWNER_ID}`, { origin: DASHBOARD, token });
     const stillJayver = afterDemoClear.body.estimates as { id: string }[];
     assert.ok(stillJayver.some((row) => row.id === jayverEstimate.id));
@@ -393,7 +406,7 @@ test('jayver estimates stay isolated and login is verified on the server', async
 
     const cleared = await call(`${base}/api/dashboard/estimates?ownerId=${JAYVER_OWNER_ID}`, { method: 'DELETE', origin: DASHBOARD, token });
     assert.equal(cleared.status, 200);
-    assert.deepEqual(cleared.body.estimates, []);
+    assert.equal(typeof cleared.body.count, 'number');
     const emptyJayver = await call(`${base}/api/dashboard/estimates?ownerId=${JAYVER_OWNER_ID}`, { origin: DASHBOARD, token });
     assert.deepEqual(emptyJayver.body.estimates, []);
     const paulAfterJayverClear = await call(`${base}/api/dashboard/estimates?ownerId=${JOHNPAUL_OWNER_ID}`, { origin: DASHBOARD, token: johnToken });
@@ -403,7 +416,8 @@ test('jayver estimates stay isolated and login is verified on the server', async
     const paulGone = await call(`${base}/api/dashboard/estimates?ownerId=${JOHNPAUL_OWNER_ID}`, { origin: DASHBOARD, token: johnToken });
     assert.deepEqual(paulGone.body.estimates, []);
     const jayverStillHidden = await call(`${base}/api/dashboard/estimates?ownerId=${JAYVER_OWNER_ID}`, { origin: DASHBOARD, token: johnToken });
-    assert.equal(jayverStillHidden.status, 401);
+    assert.equal(jayverStillHidden.status, 200);
+    assert.equal((jayverStillHidden.body.estimates as { id: string }[]).some((row) => row.id === jayverEstimate.id), false);
 
     const published = dash.publishBriefEstimate({
       id: 'live-jayver-1',
@@ -448,17 +462,14 @@ test('jayver estimates stay isolated and login is verified on the server', async
     assert.equal(again?.id, published?.id);
     assert.equal(again?.ownerId, JAYVER_OWNER_ID);
     const demoList = await call(`${base}/api/dashboard/estimates`, { origin: DASHBOARD });
-    assert.equal((demoList.body.estimates as { id: string }[]).some((row) => row.id === published?.id), false);
+    assert.equal(demoList.status, 401);
 
     fs.writeFileSync(file, JSON.stringify([{ id: 'est_legacy', createdAt: '2020-01-01T00:00:00.000Z', customerName: 'Legacy Person', trade: 'HVAC' }]));
     dash.resetDashboardEstimates();
     const legacy = await call(`${base}/api/dashboard/estimates`, { origin: DASHBOARD });
-    const legacyRows = legacy.body.estimates as { id: string; ownerId: string }[];
-    assert.equal(legacyRows.length, 1);
-    assert.equal(legacyRows[0].id, 'est_legacy');
-    assert.equal(legacyRows[0].ownerId, 'demo');
+    assert.equal(legacy.status, 401);
     const legacyHidden = await call(`${base}/api/dashboard/estimates?ownerId=${JAYVER_OWNER_ID}`, { origin: DASHBOARD, token });
-    assert.deepEqual(legacyHidden.body.estimates, []);
+    assert.equal((legacyHidden.body.estimates as { id: string }[]).some((row) => row.id === 'est_legacy'), false);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     dash.resetDashboardEstimates();
