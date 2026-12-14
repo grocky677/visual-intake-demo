@@ -11,6 +11,7 @@ import { businessNameNow, closeDb, openDb } from './store';
 import { createApp } from './app';
 import { archiveForRetention, hydrateEstimates } from './dashboardEstimates';
 import { productionBootError } from './production';
+import { runBootLeadCleanup } from './maintenance';
 
 const app = createApp();
 const server = http.createServer(app);
@@ -84,6 +85,7 @@ async function main(): Promise<void> {
   await openDb();
   try {
     await hydrateEstimates();
+    runBootLeadCleanup();
     archiveForRetention();
   } catch (error) {
     logError(error instanceof Error ? error.message : 'retention archive failed');
