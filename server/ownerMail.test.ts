@@ -12,6 +12,9 @@ import {
   flushOwnerLeadAlerts,
   ownerDashboardLink,
 } from './ownerLeadAlert';
+import { deliverOwnerBookingAlert } from './ownerBookingAlert';
+import { ensurePendingBooking } from './bookingLink';
+import { setGmailSmtpSender, sendGmailTest } from './ownerGmail';
 import {
   sendBookingConfirmationNotice,
   sendQuoteApprovalNotice,
@@ -522,12 +525,182 @@ test('lead alerts stop after the per-owner daily cap', async () => {
         issueSummary: 'Second',
       });
       await flushOwnerLeadAlerts();
-      assert.equal(calls.length, 1);
-      assert.match(String(calls[0]?.json.subject), /First Cap/);
+    assert.equal(calls.length, 1);
+    assert.match(String(calls[0]?.json.subject), /First Cap/);
     });
   } finally {
     await flushOwnerLeadAlerts();
     setQuoteNotificationFetcher(null);
+    restore();
+  }
+});
+
+test('owner booking alerts dedupe, fall back when Gmail is not connected, and respect the cap', async () => {
+  const restore = snapshotEnv();
+  const alertOwner = `b${stamp}`.slice(0, 40);
+  const alertEmail = `bookings.${stamp}@example.test`;
+  const capId = `k${stamp}`.slice(0, 40);
+  try {
+    clearMailEnv();
+    process.env.RESEND_API_KEY = 're_test_key';
+    process.env.RESEND_FROM = 'quotes@example.test';
+    process.env.OWNER_LEAD_ALERTS = 'off';
+    process.env.OWNER_LOGINS = JSON.stringify([{
+      ownerId: alertOwner,
+      ownerName: 'Zutai Test Plumbing',
+      email: alertEmail,
+      passwordSha256: HASH,
+    }]);
+    const calls = captureJson();
+    await withEstimates(async (dash) => {
+      const firstAt = '2026-12-17T20:00:00.000Z';
+      const saved = dash.saveDashboardEstimate({
+        ownerId: alertOwner,
+        sessionId: `book-alert-${stamp}`,
+        customerName: 'Hannah Cole',
+        customerEmail: 'hannah@example.test',
+        phone: '555-0199',
+        address: '18 Maple Street',
+        trade: 'Plumbing',
+        issueTitle: 'Leaking pipe',
+        total: 240,
+      });
+      dash.updateEstimateRecord(saved.estimate.id, {
+        booking: {
+          ...ensurePendingBooking(null),
+          status: 'requested',
+          requestedAt: firstAt,
+          startAt: firstAt,
+          endAt: '2026-12-17T21:00:00.000Z',
+        },
+      });
+      assert.equal(await deliverOwnerBookingAlert(saved.estimate.id), 'sent');
+      assert.equal(await deliverOwnerBookingAlert(saved.estimate.id), 'skipped');
+      assert.equal(calls.length, 1);
+      const mail = calls[0]?.json;
+      assert.match(String(mail?.subject), /New booking request - Hannah Cole/);
+      assert.match(String(mail?.text), /not confirmed|Leaking pipe|18 Maple Street|555-0199|\$240/);
+      assert.match(String(mail?.text), /https:\/\/calljetai\.com\/dashboard#\/bookings\?request=/);
+      assert.match(String(mail?.html), /Review and approve/);
+      assert.match(String(mail?.html), /text\/html|Georgia|Sent with Jet/);
+      assert.equal(String(mail?.text).includes('BEGIN:VCALENDAR'), false);
+      assert.equal(mail?.attachments, undefined);
+      assert.equal(mail?.reply_to, alertEmail);
+      assert.equal((mail?.to as string[])?.[0], alertEmail);
+      assert.doesNotMatch(`${mail?.subject}\n${mail?.text}\n${mail?.html}`, /Noblezu|Ember/);
+      const nextAt = '2026-12-18T20:00:00.000Z';
+      const current = dash.findEstimate(saved.estimate.id);
+      assert.ok(current?.booking);
+      dash.updateEstimateRecord(saved.estimate.id, {
+        booking: { ...current.booking, requestedAt: nextAt, startAt: nextAt },
+      });
+      assert.equal(await deliverOwnerBookingAlert(saved.estimate.id), 'sent');
+      assert.equal(calls.length, 2);
+
+      process.env.OWNER_BOOKING_ALERTS = 'off';
+      dash.updateEstimateRecord(saved.estimate.id, {
+        booking: { ...dash.findEstimate(saved.estimate.id)!.booking!, requestedAt: '2026-12-19T20:00:00.000Z' },
+      });
+      assert.equal(await deliverOwnerBookingAlert(saved.estimate.id), 'skipped');
+      assert.equal(calls.length, 2);
+      delete process.env.OWNER_BOOKING_ALERTS;
+
+      process.env.DAILY_SEND_LIMIT_PER_OWNER = '1';
+      process.env.OWNER_LOGINS = JSON.stringify([
+        { ownerId: alertOwner, ownerName: 'Zutai Test Plumbing', email: alertEmail, passwordSha256: HASH },
+        { ownerId: capId, ownerName: 'Cap Plumbing', email: `capbook.${stamp}@example.test`, passwordSha256: HASH },
+      ]);
+      const capped = dash.saveDashboardEstimate({
+        ownerId: capId,
+        sessionId: `cap-book-a-${stamp}`,
+        customerName: 'First Request',
+        trade: 'Plumbing',
+        issueTitle: 'Drain',
+        total: 80,
+      });
+      const second = dash.saveDashboardEstimate({
+        ownerId: capId,
+        sessionId: `cap-book-b-${stamp}`,
+        customerName: 'Second Request',
+        trade: 'Plumbing',
+        issueTitle: 'Drain',
+        total: 90,
+      });
+      for (const item of [capped, second]) {
+        dash.updateEstimateRecord(item.estimate.id, {
+          booking: {
+            ...ensurePendingBooking(null),
+            status: 'requested',
+            requestedAt: new Date().toISOString(),
+            startAt: firstAt,
+            endAt: '2026-12-17T21:00:00.000Z',
+          },
+        });
+      }
+      const before = calls.length;
+      assert.equal(await deliverOwnerBookingAlert(capped.estimate.id), 'sent');
+      assert.equal(await deliverOwnerBookingAlert(second.estimate.id), 'skipped');
+      assert.equal(calls.length, before + 1);
+    });
+  } finally {
+    setQuoteNotificationFetcher(null);
+    restore();
+  }
+});
+
+test('a connected Gmail sends the booking alert from the owner mailbox', async () => {
+  const restore = snapshotEnv();
+  const previousKey = process.env.DATA_ENCRYPTION_KEY;
+  const gmailOwner = `g${stamp}`.slice(0, 40);
+  process.env.DATA_ENCRYPTION_KEY = 'test-encryption-key-for-gmail-32';
+  process.env.OWNER_LOGINS = JSON.stringify([{
+    ownerId: gmailOwner,
+    ownerName: 'Gmail Plumbing',
+    email: `desk.${stamp}@example.test`,
+    passwordSha256: HASH,
+  }]);
+  delete process.env.RESEND_API_KEY;
+  delete process.env.RESEND_FROM;
+  const sent: string[] = [];
+  setGmailSmtpSender(async (input) => {
+    sent.push(input.data);
+  });
+  const calls = captureJson();
+  try {
+    assert.equal((await sendGmailTest(gmailOwner, `owner.${stamp}@gmail.com`, 'abcd efgh ijkl mnop')).ok, true);
+    sent.length = 0;
+    process.env.OWNER_LEAD_ALERTS = 'off';
+    await withEstimates(async (dash) => {
+      const saved = dash.saveDashboardEstimate({
+        ownerId: gmailOwner,
+        sessionId: `gmail-book-${stamp}`,
+        customerName: 'Hannah Cole',
+        trade: 'Plumbing',
+        issueTitle: 'Leaking pipe',
+        total: 240,
+      });
+      dash.updateEstimateRecord(saved.estimate.id, {
+        booking: {
+          ...ensurePendingBooking(null),
+          status: 'requested',
+          requestedAt: '2026-12-17T20:00:00.000Z',
+          startAt: '2026-12-17T20:00:00.000Z',
+          endAt: '2026-12-17T21:00:00.000Z',
+        },
+      });
+      assert.equal(await deliverOwnerBookingAlert(saved.estimate.id), 'sent');
+    });
+    assert.equal(calls.length, 0);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0] || '', /text\/plain/);
+    assert.match(sent[0] || '', /New booking request/);
+    assert.match(sent[0] || '', /Review and approve/);
+    assert.doesNotMatch(sent[0] || '', /BEGIN:VCALENDAR|Noblezu|Ember/);
+  } finally {
+    setGmailSmtpSender(null);
+    setQuoteNotificationFetcher(null);
+    if (previousKey) process.env.DATA_ENCRYPTION_KEY = previousKey;
+    else delete process.env.DATA_ENCRYPTION_KEY;
     restore();
   }
 });

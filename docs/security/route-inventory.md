@@ -21,6 +21,7 @@ Owner dashboard routes take the owner from the signed-in session.
 | GET | `/api/auth/me` | server/tenantHttp.ts |
 | GET | `/api/booking/:token` | server/bookingRoutes.ts |
 | POST | `/api/booking/:token` | server/bookingRoutes.ts |
+| POST | `/api/booking/:token/accept` | server/bookingRoutes.ts |
 | GET | `/api/briefs` | server/app.ts |
 | POST | `/api/briefs` | server/app.ts |
 | DELETE | `/api/briefs/:id` | server/app.ts |
@@ -44,7 +45,10 @@ Owner dashboard routes take the owner from the signed-in session.
 | POST | `/api/dashboard/auth/logout` | server/dashboardEstimates.ts |
 | GET | `/api/dashboard/auth/me` | server/dashboardEstimates.ts |
 | GET | `/api/dashboard/calendar` | server/ownerOffice.ts |
+| POST | `/api/dashboard/calendar/:id/approve` | server/ownerOffice.ts |
 | POST | `/api/dashboard/calendar/:id/cancel` | server/ownerOffice.ts |
+| POST | `/api/dashboard/calendar/:id/decline` | server/ownerOffice.ts |
+| POST | `/api/dashboard/calendar/:id/propose` | server/ownerOffice.ts |
 | POST | `/api/dashboard/calendar/:id/reschedule` | server/ownerOffice.ts |
 | GET | `/api/dashboard/calendar/slots` | server/ownerOffice.ts |
 | DELETE | `/api/dashboard/estimates` | server/dashboardEstimates.ts |
@@ -90,7 +94,10 @@ Owner dashboard routes take the owner from the signed-in session.
 | POST | `/api/realtime/session` | server/app.ts |
 | PUT | `/api/settings` | server/app.ts |
 | GET | `/api/settings/calendar` | server/ownerOffice.ts |
+| POST | `/api/settings/calendar/:id/approve` | server/ownerOffice.ts |
 | POST | `/api/settings/calendar/:id/cancel` | server/ownerOffice.ts |
+| POST | `/api/settings/calendar/:id/decline` | server/ownerOffice.ts |
+| POST | `/api/settings/calendar/:id/propose` | server/ownerOffice.ts |
 | POST | `/api/settings/calendar/:id/reschedule` | server/ownerOffice.ts |
 | GET | `/api/settings/calendar/slots` | server/ownerOffice.ts |
 | POST | `/api/settings/gmail` | server/ownerOffice.ts |

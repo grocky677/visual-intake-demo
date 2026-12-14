@@ -24,6 +24,8 @@ export type OwnerSchedule = {
   blackouts: string[];
   quoteFollowups: boolean;
   appointmentReminders: boolean;
+  /** Customer picks are held until the owner approves. Off keeps instant booking. */
+  requireBookingApproval: boolean;
 };
 
 type ScheduleRow = {
@@ -35,6 +37,7 @@ type ScheduleRow = {
   blackouts_json: string;
   quote_followups: number;
   appointment_reminders: number;
+  require_approval?: number | null;
 };
 
 export function defaultSchedule(): OwnerSchedule {
@@ -47,6 +50,7 @@ export function defaultSchedule(): OwnerSchedule {
     blackouts: [],
     quoteFollowups: true,
     appointmentReminders: true,
+    requireBookingApproval: true,
   };
 }
 
@@ -77,13 +81,14 @@ function fromRow(row: ScheduleRow | undefined): OwnerSchedule {
     blackouts,
     quoteFollowups: Number(row.quote_followups) !== 0,
     appointmentReminders: Number(row.appointment_reminders) !== 0,
+    requireBookingApproval: row.require_approval == null ? true : Number(row.require_approval) !== 0,
   };
 }
 
 export async function loadSchedule(ownerId: string): Promise<OwnerSchedule> {
   const db = await ensureOwnerTables();
   const row = await db.get<ScheduleRow>(
-    `SELECT timezone, slot_minutes, buffer_minutes, horizon_days, hours_json, blackouts_json, quote_followups, appointment_reminders
+    `SELECT timezone, slot_minutes, buffer_minutes, horizon_days, hours_json, blackouts_json, quote_followups, appointment_reminders, require_approval
      FROM owner_schedules WHERE owner_id = ?`,
     [ownerId],
   );
@@ -113,12 +118,13 @@ export async function saveSchedule(ownerId: string, body: unknown): Promise<{ ok
   if (!Number.isInteger(horizonDays) || horizonDays < 1 || horizonDays > 90) return { ok: false, error: 'Customers can book from 1 to 90 days ahead.' };
   const quoteFollowups = record.quoteFollowups === undefined ? current.quoteFollowups : record.quoteFollowups === true;
   const appointmentReminders = record.appointmentReminders === undefined ? current.appointmentReminders : record.appointmentReminders === true;
-  const schedule: OwnerSchedule = { timezone, slotMinutes, bufferMinutes, horizonDays, hours, blackouts, quoteFollowups, appointmentReminders };
+  const requireBookingApproval = record.requireBookingApproval === undefined ? current.requireBookingApproval : record.requireBookingApproval === true;
+  const schedule: OwnerSchedule = { timezone, slotMinutes, bufferMinutes, horizonDays, hours, blackouts, quoteFollowups, appointmentReminders, requireBookingApproval };
   const db = await ensureOwnerTables();
   await db.run(
     `INSERT INTO owner_schedules (
-      owner_id, timezone, slot_minutes, buffer_minutes, horizon_days, hours_json, blackouts_json, quote_followups, appointment_reminders, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      owner_id, timezone, slot_minutes, buffer_minutes, horizon_days, hours_json, blackouts_json, quote_followups, appointment_reminders, require_approval, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(owner_id) DO UPDATE SET
       timezone = excluded.timezone,
       slot_minutes = excluded.slot_minutes,
@@ -128,6 +134,7 @@ export async function saveSchedule(ownerId: string, body: unknown): Promise<{ ok
       blackouts_json = excluded.blackouts_json,
       quote_followups = excluded.quote_followups,
       appointment_reminders = excluded.appointment_reminders,
+      require_approval = excluded.require_approval,
       updated_at = excluded.updated_at`,
     [
       ownerId,
@@ -139,6 +146,7 @@ export async function saveSchedule(ownerId: string, body: unknown): Promise<{ ok
       JSON.stringify(schedule.blackouts),
       schedule.quoteFollowups ? 1 : 0,
       schedule.appointmentReminders ? 1 : 0,
+      schedule.requireBookingApproval ? 1 : 0,
       new Date().toISOString(),
     ],
   );
@@ -151,7 +159,7 @@ export async function busyRanges(ownerId: string, bufferMs: number, ignoreEstima
   const db = await ensureOwnerTables();
   const zone = (await loadSchedule(ownerId)).timezone;
   const rows = await db.all<AppointmentRow>(
-    `SELECT start_ms, blocked_end_ms, estimate_id FROM appointments WHERE owner_id = ? AND status = 'booked'`,
+    `SELECT start_ms, blocked_end_ms, estimate_id FROM appointments WHERE owner_id = ? AND status IN ('booked', 'requested', 'proposed')`,
     [ownerId],
   );
   const ranges: BusyRange[] = [];
@@ -163,8 +171,10 @@ export async function busyRanges(ownerId: string, bufferMs: number, ignoreEstima
   }
   for (const estimate of listOwnerEstimates(ownerId)) {
     if (ignoreEstimateId && estimate.id === ignoreEstimateId) continue;
-    if (estimate.booking?.status !== 'booked') continue;
-    const range = bookedRange(estimate.booking, bufferMs, zone);
+    const booking = estimate.booking;
+    const held = booking?.status;
+    if (!booking || (held !== 'booked' && held !== 'requested' && held !== 'proposed')) continue;
+    const range = bookedRange(booking, bufferMs, zone);
     if (range) ranges.push(range);
   }
   return ranges;

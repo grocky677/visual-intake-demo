@@ -7,7 +7,15 @@ export const BOOKING_WINDOWS = [
 
 export type BookingWindowId = (typeof BOOKING_WINDOWS)[number]['id'];
 
-export type BookingStatus = 'pending' | 'booked' | 'cancelled';
+export type BookingStatus = 'pending' | 'requested' | 'proposed' | 'booked' | 'cancelled';
+
+/** Owner's suggested time while a visit is `proposed`. */
+export type BookingProposal = {
+  startAt: string;
+  endAt: string;
+  note: string;
+  proposedAt: string;
+};
 
 export type BookingHistoryEntry = {
   date: string;
@@ -34,6 +42,13 @@ export type EstimateBooking = {
   endAt?: string | null;
   icsUid?: string;
   icsSequence?: number;
+  /** When the customer asked for a time and the owner has not decided yet. */
+  requestedAt?: string | null;
+  /** When the owner approved, declined, or the hold expired. */
+  decidedAt?: string | null;
+  /** When the visit became booked and the confirmation invite was sent. */
+  approvedAt?: string | null;
+  proposal?: BookingProposal | null;
 };
 
 export type NoticeChannelStatus = 'sent' | 'skipped' | 'not_configured' | 'failed';
@@ -66,6 +81,13 @@ export type EstimateNotification = {
   bookingUrl?: string;
 };
 
+export type PublicBookingProposal = {
+  startAt: string;
+  endAt: string;
+  note: string;
+  timeLabel: string;
+};
+
 export type PublicBookingView = {
   ok: true;
   businessName: string;
@@ -73,6 +95,8 @@ export type PublicBookingView = {
   headline: string;
   approvedAmount: number;
   status: string;
+  /** When true, picking a time holds it until the owner approves. */
+  requiresApproval: boolean;
   booking: {
     status: BookingStatus;
     date: string;
@@ -81,6 +105,7 @@ export type PublicBookingView = {
     startAt?: string;
     endAt?: string;
     timeLabel?: string;
+    proposal?: PublicBookingProposal;
   };
   availableWindows: { id: BookingWindowId; label: string; hours: string }[];
   slots?: { start: number; end: number; label: string; day: string }[];

@@ -84,7 +84,7 @@ export async function scheduleQuoteFollowups(estimateId: string): Promise<void> 
   try {
     const row = findEstimate(estimateId);
     if (!row?.notifiedAt) return;
-    if (row.booking?.status === 'booked') return;
+    if (row.booking?.status === 'booked' || row.booking?.status === 'requested' || row.booking?.status === 'proposed') return;
     const ownerId = normalizeOwnerId(row.ownerId);
     const schedule = await loadSchedule(ownerId);
     if (!schedule.quoteFollowups) return;
@@ -102,12 +102,17 @@ export async function onBookingChanged(estimateId: string): Promise<void> {
     const row = findEstimate(estimateId);
     if (!row) return;
     const ownerId = normalizeOwnerId(row.ownerId);
-    if (row.booking?.status !== 'booked') {
+    const status = row.booking?.status;
+    if (status === 'requested' || status === 'proposed') {
+      await cancelKinds(row.id, ['quote_24h', 'quote_72h', 'appointment_24h']);
+      return;
+    }
+    if (status !== 'booked') {
       await cancelKinds(row.id, ['appointment_24h']);
       return;
     }
     await cancelKinds(row.id, ['quote_24h', 'quote_72h', 'appointment_24h']);
-    const start = row.booking.startAt ? Date.parse(row.booking.startAt) : NaN;
+    const start = row.booking?.startAt ? Date.parse(row.booking.startAt) : NaN;
     if (!Number.isFinite(start)) return;
     const schedule = await loadSchedule(ownerId);
     if (!schedule.appointmentReminders) return;
@@ -179,7 +184,7 @@ async function runJob(job: JobRow): Promise<void> {
     await finish(job.id, 'cancelled', attempts);
     return;
   }
-  if (quoteJob && row.booking?.status === 'booked') {
+  if (quoteJob && (row.booking?.status === 'booked' || row.booking?.status === 'requested' || row.booking?.status === 'proposed')) {
     await finish(job.id, 'skipped', attempts);
     return;
   }
@@ -271,6 +276,9 @@ export function startFollowupWorker(): () => void {
   if (timer) return () => stopFollowupWorker();
   const tick = () => {
     void processFollowups().catch((error) => logError(error instanceof Error ? error.message : 'follow-up worker failed'));
+    void import('./bookingHolds').then((mod) => mod.processBookingHolds()).catch((error) => {
+      logError(error instanceof Error ? error.message : 'booking hold worker failed');
+    });
   };
   timer = setInterval(tick, 30_000);
   timer.unref();

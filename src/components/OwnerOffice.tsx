@@ -12,6 +12,7 @@ type Schedule = {
   blackouts: string[];
   quoteFollowups: boolean;
   appointmentReminders: boolean;
+  requireBookingApproval?: boolean;
 };
 type Visit = {
   estimateId: string;
@@ -215,6 +216,10 @@ export function OwnerSettings() {
           <label className="fine">
             <input type="checkbox" checked={schedule.appointmentReminders} onChange={(event) => setSchedule({ ...schedule, appointmentReminders: event.target.checked })} />
             {' '}Email an appointment reminder about 24 hours before the visit
+          </label>
+          <label className="fine">
+            <input type="checkbox" checked={schedule.requireBookingApproval !== false} onChange={(event) => setSchedule({ ...schedule, requireBookingApproval: event.target.checked })} />
+            {' '}Require approval for bookings. Customers request a time, and you confirm it.
           </label>
           <button className="btn btn-primary" type="submit" disabled={busy}>Save hours</button>
         </form>

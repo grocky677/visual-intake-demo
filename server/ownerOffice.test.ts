@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { buildInvite, googleCalendarUrl, validateInvite } from '../shared/ics';
 import { DEFAULT_WEEK_HOURS, openSlots, zonedWallTime } from '../shared/schedule';
-import { holdSlot, SlotTaken } from './appointments';
+import { holdSlot, releaseEstimate, SlotTaken } from './appointments';
 import { issueOwnerToken } from './dashboardAuth';
 import { openSealed } from './crypto';
 import {
@@ -196,6 +196,52 @@ test('a taken slot cannot be booked twice, including a race', async () => {
   });
   const { slots } = await slotsForOwner(ownerId, { now: zonedWallTime('2026-01-12', '07:00', 'America/New_York') });
   assert.equal(slots.some((slot) => slot.start === nine), false);
+});
+
+test('a requested hold is busy and a release opens the slot', async () => {
+  const ownerId = `req${Date.now().toString(36)}`;
+  const start = zonedWallTime('2027-01-11', '11:00', 'America/New_York');
+  const now = zonedWallTime('2027-01-11', '07:00', 'America/New_York');
+  const estimateId = `${ownerId}-held`;
+  await holdSlot({
+    ownerId,
+    estimateId,
+    startMs: start,
+    endMs: start + 60 * 60_000,
+    blockedEndMs: start + 60 * 60_000,
+    uid: `${ownerId}@jet`,
+    sequence: 0,
+    status: 'requested',
+  });
+  const raced = await Promise.allSettled([
+    holdSlot({
+      ownerId,
+      estimateId: `${ownerId}-a`,
+      startMs: start + 3 * 60 * 60_000,
+      endMs: start + 4 * 60 * 60_000,
+      blockedEndMs: start + 4 * 60 * 60_000,
+      uid: `${ownerId}-a@jet`,
+      sequence: 0,
+      status: 'requested',
+    }),
+    holdSlot({
+      ownerId,
+      estimateId: `${ownerId}-b`,
+      startMs: start + 3 * 60 * 60_000,
+      endMs: start + 4 * 60 * 60_000,
+      blockedEndMs: start + 4 * 60 * 60_000,
+      uid: `${ownerId}-b@jet`,
+      sequence: 0,
+      status: 'requested',
+    }),
+  ]);
+  assert.equal(raced.filter((item) => item.status === 'fulfilled').length, 1);
+  assert.equal(raced.filter((item) => item.status === 'rejected' && item.reason instanceof SlotTaken).length, 1);
+  const held = await slotsForOwner(ownerId, { now });
+  assert.equal(held.slots.some((slot) => slot.start === start), false);
+  await releaseEstimate(estimateId);
+  const open = await slotsForOwner(ownerId, { now });
+  assert.equal(open.slots.some((slot) => slot.start === start), true);
 });
 
 test('gmail app passwords are encrypted, never returned, and only saved after a successful test', async () => {
