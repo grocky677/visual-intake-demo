@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { accountById, configuredAccounts, type OwnerAccount } from './ownerRegistry';
-import { hashPassword, readCookie, sha256, verifyPassword } from './auth';
+import { hashPassword, sha256, verifyPassword } from './auth';
 import { isOwnerCredentialOrigin } from './cors';
 import { openDatabase, type Sql } from './db';
 
@@ -100,7 +100,12 @@ function cookieSecure(req: Request): boolean {
   return Boolean(req.secure);
 }
 
-export function ownerSessionCookie(req: Request, value: string, maxAge: number): string {
+/**
+ * The dashboard on calljetai.com calls this API on another site, so the cookie is cross-site.
+ * Partitioned (CHIPS) keeps it working in private windows and in browsers that block
+ * third-party cookies. partitioned=false builds the older unpartitioned form, used only to clear it.
+ */
+export function ownerSessionCookie(req: Request, value: string, maxAge: number, partitioned = true): string {
   const expires = maxAge > 0 ? new Date(ownerNow() + maxAge * 1000) : new Date(0);
   const bits = [
     OWNER_SESSION_COOKIE + '=' + encodeURIComponent(value),
@@ -110,8 +115,26 @@ export function ownerSessionCookie(req: Request, value: string, maxAge: number):
     'Max-Age=' + Math.max(0, maxAge),
     'Expires=' + expires.toUTCString(),
   ];
-  if (cookieSecure(req)) bits.push('Secure');
+  const secure = cookieSecure(req);
+  if (secure) bits.push('Secure');
+  if (secure && partitioned && ownerCookieSameSite() === 'None') bits.push('Partitioned');
   return bits.join('; ');
+}
+
+/** Every owner session cookie the browser sent: a partitioned one and an older unpartitioned one can coexist. */
+function readOwnerCookies(req: Request): string[] {
+  const out: string[] = [];
+  for (const part of (req.headers.cookie || '').split(';')) {
+    const [key, ...rest] = part.trim().split('=');
+    if (key !== OWNER_SESSION_COOKIE) continue;
+    try {
+      const value = decodeURIComponent(rest.join('='));
+      if (value) out.push(value);
+    } catch {
+      /* skip a malformed value */
+    }
+  }
+  return out;
 }
 
 function cookieMode(req: Request): boolean {
@@ -211,8 +234,7 @@ const attached = new WeakMap<Request, OwnerSession | null>();
 
 async function resolveOwnerSession(req: Request): Promise<OwnerSession | null> {
   try {
-    const cookie = readCookie(req, OWNER_SESSION_COOKIE);
-    if (cookie) {
+    for (const cookie of readOwnerCookies(req)) {
       const session = await sessionFromCookieToken(cookie);
       if (session) return session;
     }
@@ -375,16 +397,16 @@ export async function loginOwner(req: Request, res: Response): Promise<LoginResu
 }
 
 export async function logoutOwner(req: Request, res: Response): Promise<{ ok: true } | { ok: false; status: 503; error: string }> {
-  const token = readCookie(req, OWNER_SESSION_COOKIE);
+  const tokens = readOwnerCookies(req);
   try {
-    if (token) {
+    if (tokens.length) {
       const db = await openDatabase();
-      await db.run('DELETE FROM owner_sessions WHERE token_hash = ?', [sha256(token)]);
+      for (const token of tokens) await db.run('DELETE FROM owner_sessions WHERE token_hash = ?', [sha256(token)]);
     }
   } catch {
     return { ok: false, status: 503, error: 'Owner login is unavailable.' };
   }
-  res.setHeader('Set-Cookie', ownerSessionCookie(req, '', 0));
+  res.setHeader('Set-Cookie', [ownerSessionCookie(req, '', 0), ownerSessionCookie(req, '', 0, false)]);
   return { ok: true };
 }
 
@@ -409,12 +431,11 @@ export async function ownerSessionCsrfMiddleware(req: Request, res: Response, ne
       next();
       return;
     }
-    const cookie = readCookie(req, OWNER_SESSION_COOKIE);
-    if (!cookie) {
-      next();
-      return;
+    let session: OwnerSession | null = null;
+    for (const cookie of readOwnerCookies(req)) {
+      session = await sessionFromCookieToken(cookie);
+      if (session) break;
     }
-    const session = await sessionFromCookieToken(cookie);
     if (!session) {
       next();
       return;
