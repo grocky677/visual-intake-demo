@@ -67,7 +67,10 @@ type RawRequest = Request & { rawBody?: Buffer };
 export function createApp() {
   const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+// Number of proxy hops in front of the app (Render sits behind its CDN edge too).
+// TRUST_PROXY_HOPS lets production use the right hop count so req.ip is the visitor, not an edge node.
+const trustHops = Number.parseInt(process.env.TRUST_PROXY_HOPS || '1', 10);
+app.set('trust proxy', Number.isFinite(trustHops) && trustHops >= 0 && trustHops <= 5 ? trustHops : 1);
 app.use(securityHeaders);
 app.use((_req, res, next) => {
   const done = trackRequest();
