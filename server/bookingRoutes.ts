@@ -121,7 +121,7 @@ export function mountBookingRoutes(app: Express): void {
       return;
     }
     const contact = {
-      email: email.email || row.email || row.customerEmail || '',
+      email: row.email || row.customerEmail || email.email || '',
       phone: phone.phone || row.phone || row.customerPhone || '',
     };
     if (body.start !== undefined && body.start !== '') {
