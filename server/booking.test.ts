@@ -12,6 +12,7 @@ import { bookingBaseUrl, bookingPageUrl } from './bookingLink';
 import { issueFormToken } from './formToken';
 import { JAYVER_OWNER_NAME } from './dashboardAuth';
 import { resetRateLimits } from './limit';
+import { flushOwnerLeadAlerts } from './ownerLeadAlert';
 import { buildApprovalMail } from './quoteNotifications';
 
 const DASHBOARD = 'https://noblezu-landing.onrender.com';
@@ -285,12 +286,14 @@ test('approval creates a booking token, customers can book, and delete stays per
     assert.equal(booking.url, `https://jet-hvac.onrender.com/book/${booking.token}`);
     assert.equal(commands.some((line) => line === 'MAIL FROM:<owner@example.com>'), true);
     assert.equal(commands.some((line) => /via Jet|Jayver/.test(line)), false);
-    assert.match(bodies[0] || '', new RegExp(`From: "${JAYVER_OWNER_NAME.replace(/"/g, '')} via Jet" <owner@example.com>`));
-    assert.match(bodies[0] || '', new RegExp(`https://jet-hvac\\.onrender\\.com/book/${booking.token}`));
-    assert.match(bodies[0] || '', /Book your visit/);
-    assert.match(bodies[0] || '', /Sent with Jet/);
-    assert.match(bodies[0] || '', /text\/html/);
-    assert.doesNotMatch(bodies[0] || '', /Your quote is approved/);
+    const approvalMail = bodies.find((body) => body.includes(`/book/${booking.token}`) && body.includes('Book your visit')) || '';
+    assert.match(approvalMail, new RegExp(`From: "${JAYVER_OWNER_NAME.replace(/"/g, '')} via Jet" <owner@example.com>`));
+    assert.match(approvalMail, new RegExp(`https://jet-hvac\\.onrender\\.com/book/${booking.token}`));
+    assert.match(approvalMail, /Book your visit/);
+    assert.match(approvalMail, /Sent with Jet/);
+    assert.match(approvalMail, /text\/html/);
+    assert.equal(approvalMail.includes(`Reply-To: ${email}`), true);
+    assert.doesNotMatch(approvalMail, /Your quote is approved/);
     const notices = (approved.body.estimate as { notifications: { type: string; channel: string; result: string }[] }).notifications;
     assert.equal(notices.some((item) => item.type === 'quote_approved' && item.channel === 'email' && item.result === 'sent'), true);
 
@@ -302,8 +305,7 @@ test('approval creates a booking token, customers can book, and delete stays per
     });
     const reused = (again.body.estimate as { booking: { token: string } }).booking;
     assert.equal(reused.token, booking.token);
-    assert.equal(bodies.length, 2);
-    assert.match(bodies[1] || '', new RegExp(`/book/${booking.token}`));
+    assert.equal(bodies.filter((body) => body.includes(`/book/${booking.token}`) && body.includes('Book your visit')).length, 2);
 
     const hidden = await call(`${base}/api/booking/not-a-real-token`, { origin: HVAC_SITE });
     assert.equal(hidden.status, 404);
@@ -377,9 +379,11 @@ test('approval creates a booking token, customers can book, and delete stays per
     assert.equal(bookedBody.booking.date, firstDay);
     assert.equal(bookedBody.booking.window, 'morning');
     assert.equal(bookedBody.booking.notes, 'Gate code 1234');
-    assert.match(bodies.at(-1) || '', /Your visit is booked/);
-    assert.match(bodies.at(-1) || '', /Gate code 1234/);
-    assert.match(bodies.at(-1) || '', new RegExp(`/book/${booking.token}`));
+    const confirmation = bodies.find((body) => body.includes('Your visit is booked') && body.includes('Gate code 1234')) || '';
+    assert.match(confirmation, /Your visit is booked/);
+    assert.match(confirmation, /Gate code 1234/);
+    assert.match(confirmation, new RegExp(`/book/${booking.token}`));
+    assert.equal(confirmation.includes(`Reply-To: ${email}`), true);
 
     const secondDay = utcDay(3);
     const moved = await call(`${base}/api/booking/${booking.token}`, {
@@ -496,6 +500,7 @@ test('approval creates a booking token, customers can book, and delete stays per
     assert.doesNotMatch(page, /useCallSession|getUserMedia|Noblezu|Ember/);
     assert.doesNotMatch(tradeApp, /Noblezu|Ember/);
   } finally {
+    await flushOwnerLeadAlerts();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await new Promise<void>((resolve) => smtp.close(() => resolve()));
     dash.resetDashboardEstimates();

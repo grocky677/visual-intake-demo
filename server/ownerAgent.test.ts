@@ -10,6 +10,7 @@ import type { VisualBrief } from '../shared/types';
 import { JAYVER_OWNER_ID, JOHNPAUL_OWNER_ID } from '../shared/ownerId';
 import { issueFormToken } from './formToken';
 import { JAYVER_OWNER_NAME, issueOwnerToken } from './dashboardAuth';
+import { flushOwnerLeadAlerts } from './ownerLeadAlert';
 import { buildApprovalCopy, normalizeUsE164 } from './quoteNotifications';
 import { resetRateLimits } from './limit';
 
@@ -582,7 +583,7 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
     assert.equal(notice.email.to, 'nia.furnace@gmail.com');
     assert.equal(notice.email.providerId, 're_test_123');
     const smsCall = sent.find((item) => item.url.includes('twilio.com'));
-    const emailCall = sent.find((item) => item.url.includes('resend.com'));
+    const emailCall = sent.find((item) => item.url.includes('resend.com') && item.body.includes('"to":["nia.furnace@gmail.com"]'));
     assert.ok(smsCall);
     assert.match(smsCall.body, /To=%2B15551234567/);
     assert.match(decodeURIComponent(smsCall.body.replace(/\+/g, ' ')), /your quote is approved/);
@@ -621,6 +622,7 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
     const afterRow = (after.body.estimates as { id: string; notifications?: unknown[] }[]).find((row) => row.id === quotedId);
     assert.equal(afterRow?.notifications?.length, 2);
   } finally {
+    await flushOwnerLeadAlerts();
     await new Promise((resolve) => server.close(resolve));
     dash.resetDashboardEstimates();
     agent.setOwnerAgentFetcher(null);
