@@ -178,6 +178,9 @@ export async function tryOwnerMailbox(input: OwnerMailInput): Promise<NoticeChan
     subject: input.subject,
     text: input.text,
     html: input.html,
+    // Replies and opt-out requests go to the owner's own Gmail, the same address customers see in From.
+    replyTo: row.gmail,
+    unsubscribe: row.gmail,
     calendar: input.calendar,
   });
   try {
