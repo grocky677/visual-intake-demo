@@ -7,7 +7,10 @@ import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { stripPromptLeak } from '../shared/promptLeak';
 import { buildLocalBrief } from '../shared/triage';
+import { createHash } from 'node:crypto';
 import { chaptersFor, parseByteRange, signMediaToken } from './estimateMedia';
+import { issueOwnerToken } from './dashboardAuth';
+import { issueFormToken } from './formToken';
 import { resetRateLimits } from './limit';
 import { setOverviewFetcher } from './overview';
 
@@ -53,6 +56,10 @@ test('video and photos upload fast, stream with range requests, and stay owner-s
   process.env.DASHBOARD_ESTIMATES_PATH = file;
   process.env.MEDIA_DIR = media;
   process.env.DASHBOARD_AUTH_SECRET = 'test-media-secret';
+  const mediaEmail = ['media', 'example.test'].join('@');
+  process.env.JAYVER_LOGIN_EMAIL = mediaEmail;
+  process.env.JAYVER_LOGIN_PASSWORD_SHA256 = createHash('sha256').update('media-password').digest('hex');
+  process.env.LEAD_OWNER_MAP = JSON.stringify({ [ORIGIN]: 'jayver' });
   delete process.env.PUBLIC_BASE_URL;
   delete process.env.OPENAI_API_KEY;
   resetRateLimits();
@@ -65,12 +72,22 @@ test('video and photos upload fast, stream with range requests, and stay owner-s
   const port = (server.address() as AddressInfo).port;
   const base = `http://127.0.0.1:${port}`;
 
+  const ownerToken = issueOwnerToken('jayver', mediaEmail);
   async function call(url: string, init?: RequestInit & { origin?: string }) {
+    let body = init?.body;
+    const origin = init?.origin ?? ORIGIN;
+    if (typeof body === 'string' && (init?.method || 'GET') === 'POST' && url.includes('/api/dashboard/estimates')) {
+      const parsed = JSON.parse(body) as Record<string, unknown>;
+      if (!parsed.formToken) parsed.formToken = issueFormToken(origin, Date.now() - 4_000);
+      body = JSON.stringify(parsed);
+    }
     const response = await fetch(url, {
       ...init,
+      body,
       headers: {
-        ...(init?.body && typeof init.body === 'string' ? { 'Content-Type': 'application/json' } : {}),
-        Origin: init?.origin ?? ORIGIN,
+        ...(body && typeof body === 'string' ? { 'Content-Type': 'application/json' } : {}),
+        Origin: origin,
+        Authorization: `Bearer ${ownerToken}`,
         ...(init?.headers || {}),
       },
     });
@@ -124,6 +141,7 @@ test('video and photos upload fast, stream with range requests, and stay owner-s
           { label: 'Customer photo', dataUrl: jpeg(2), timestampSec: 9 },
           { label: 'Customer photo', dataUrl: jpeg(3), timestampSec: 14 },
         ],
+        recordingConsent: true,
         videoBase64: video.toString('base64'),
         videoMimeType: 'video/webm',
         videoDurationSec: 45,

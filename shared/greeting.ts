@@ -4,8 +4,8 @@ import { cleanBusinessName } from './clean';
 export function greetingFrom(businessName: string, first: string, niche: string, recordingOptOut = false): string {
   const name = cleanBusinessName(businessName);
   const notice = recordingOptOut
-    ? 'Say that they chose not to save a recording, and you will only keep the photos they take.'
-    : 'Say clearly that this call is recorded to prepare their estimate.';
+    ? 'Say that you are an AI assistant, that they chose not to save a recording, and you will only keep the photos they take. Offer a callback from a person.'
+    : 'Say clearly that you are an AI assistant and that this call is recorded to prepare their estimate, then ask "is that OK?" before any recording starts.';
   return (
     'Greet the customer warmly right away in one short, natural sentence: say hi, introduce yourself as the visual intake assistant for ' +
     name +

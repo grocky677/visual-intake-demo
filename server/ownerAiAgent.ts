@@ -1,6 +1,6 @@
 import type { Express, Request, Response as ExpressResponse } from 'express';
 import { normalizeOwnerId } from '../shared/ownerId';
-import { authorizeOwner } from './dashboardAuth';
+import { ownerFromRequest } from './dashboardAuth';
 import { listOwnerCrm, patchOwnerEstimate, type OwnerCrmLead } from './dashboardEstimates';
 
 /**
@@ -443,21 +443,14 @@ export async function runOwnerAgent(input: {
   return deterministicReply(ownerId, message, input.dashboardSnapshot);
 }
 
-function requestOwnerId(req: Request): string {
-  const query = typeof req.query.ownerId === 'string' ? req.query.ownerId.trim() : '';
-  const body = asRecord(req.body);
-  const fromBody = body && typeof body.ownerId === 'string' ? body.ownerId.trim() : '';
-  return normalizeOwnerId(query || fromBody);
-}
-
 export function mountOwnerAiAgent(app: Express): void {
   app.post('/api/dashboard/ai-agent/chat', async (req: Request, res: ExpressResponse) => {
-    const ownerId = requestOwnerId(req);
-    const guard = authorizeOwner(req, ownerId);
-    if (!guard.ok) {
-      res.status(guard.status).json({ error: guard.error });
+    const session = ownerFromRequest(req);
+    if (!session) {
+      res.status(401).json({ error: 'Sign in required.' });
       return;
     }
+    const ownerId = session.ownerId;
     const body = asRecord(req.body) ?? {};
     let history: unknown = body.messages ?? body.history;
     let message = typeof body.message === 'string' ? body.message : typeof body.text === 'string' ? body.text : '';

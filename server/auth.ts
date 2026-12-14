@@ -3,13 +3,7 @@ import type { Request, Response } from 'express';
 import { AUTO_DEMO_TENANT_ID, DEMO_TENANT_ID } from '../shared/tenant';
 import { openDatabase } from './db';
 import { rateLimit } from './limit';
-
-export const DEMO_ADMIN_EMAIL = 'admin@noblezu.demo';
-export const DEMO_ADMIN_PASSWORD = 'DemoAdmin-noblezu-2026';
-export const DEMO_OWNER_EMAIL = 'owner@noblezu.demo';
-export const DEMO_OWNER_PASSWORD = 'DemoOwner-noblezu-2026';
-export const DEMO_AUTO_EMAIL = 'auto@noblezu.demo';
-export const DEMO_AUTO_PASSWORD = 'DemoAuto-noblezu-2026';
+import { isProduction } from './production';
 
 export const SESSION_COOKIE = 'vi_session';
 const SESSION_MS = 14 * 24 * 60 * 60 * 1000;
@@ -45,12 +39,8 @@ export function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
-export function demoAuthEnabled(): boolean {
-  return process.env.NODE_ENV !== 'production';
-}
-
 function cookieSecure(req: Request): boolean {
-  if (process.env.NODE_ENV === 'production') return true;
+  if (isProduction()) return true;
   return Boolean(req.secure);
 }
 
@@ -124,6 +114,8 @@ export async function resolveAuth(req: Request): Promise<AuthUser | null> {
   );
   if (!row || Number(row.expires_at) < Date.now()) return null;
   if (row.role !== 'super_admin' && row.role !== 'owner') return null;
+  const user = await db.get<{ disabled: number | null }>('SELECT disabled FROM users WHERE id = ?', [row.user_id]);
+  if (user && Number(user.disabled) === 1) return null;
   const home = row.home_tenant_id || '';
   const tenantId = row.tenant_id || (row.role === 'super_admin' ? DEMO_TENANT_ID : home);
   return {
@@ -147,11 +139,11 @@ export async function loginWithPassword(email: string, password: string, req: Re
   const normalized = email.trim().toLowerCase();
   if (!normalized || !password) return null;
   const db = await openDatabase();
-  const row = await db.get<{ id: string; tenant_id: string; email: string; password_hash: string; role: string }>(
-    'SELECT id, tenant_id, email, password_hash, role FROM users WHERE email = ?',
+  const row = await db.get<{ id: string; tenant_id: string; email: string; password_hash: string; role: string; disabled: number | null }>(
+    'SELECT id, tenant_id, email, password_hash, role, disabled FROM users WHERE email = ?',
     [normalized],
   );
-  if (!row || (row.role !== 'super_admin' && row.role !== 'owner') || !verifyPassword(password, row.password_hash)) return null;
+  if (!row || Number(row.disabled) === 1 || (row.role !== 'super_admin' && row.role !== 'owner') || !verifyPassword(password, row.password_hash)) return null;
   const token = randomBytes(32).toString('base64url');
   const now = Date.now();
   const home = row.tenant_id || '';
@@ -209,11 +201,11 @@ export function magicToken(): { raw: string; hash: string; expires: number } {
 export async function redeemMagic(raw: string, req: Request, res: Response): Promise<AuthUser | null> {
   if (!raw || raw.length < 20) return null;
   const db = await openDatabase();
-  const row = await db.get<{ id: string; tenant_id: string; email: string; role: string; magic_expires: number | null }>(
-    'SELECT id, tenant_id, email, role, magic_expires FROM users WHERE magic_hash = ?',
+  const row = await db.get<{ id: string; tenant_id: string; email: string; role: string; magic_expires: number | null; disabled: number | null }>(
+    'SELECT id, tenant_id, email, role, magic_expires, disabled FROM users WHERE magic_hash = ?',
     [sha256(raw)],
   );
-  if (!row || !row.magic_expires || Number(row.magic_expires) < Date.now()) return null;
+  if (!row || Number(row.disabled) === 1 || !row.magic_expires || Number(row.magic_expires) < Date.now()) return null;
   if (row.role !== 'super_admin' && row.role !== 'owner') return null;
   await db.run('UPDATE users SET magic_hash = ?, magic_expires = NULL WHERE id = ?', ['', row.id]);
   const token = randomBytes(32).toString('base64url');

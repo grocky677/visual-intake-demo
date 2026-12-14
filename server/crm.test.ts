@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { AddressInfo } from 'node:net';
 import { priceQuote, rateCardFor } from '../shared/pricing';
-import { DEMO_OWNER_EMAIL, DEMO_OWNER_PASSWORD } from './auth';
+import { issueFormToken } from './formToken';
 import type { VisualBrief } from '../shared/types';
 
 test('crm endpoints filter, approve, edit, and enforce the daily OpenAI cap', async () => {
@@ -17,6 +17,9 @@ test('crm endpoints filter, approve, edit, and enforce the daily OpenAI cap', as
   delete process.env.OPENAI_API_KEY;
   delete process.env.GEMINI_API_KEY;
   process.env.DAILY_OPENAI_CAP_USD = '5.00';
+  process.env.SUPER_ADMIN_EMAIL = 'admin@example.test';
+  process.env.SUPER_ADMIN_PASSWORD = 'Test-Admin-Password-not-real';
+  process.env.DASHBOARD_AUTH_SECRET = 'test-crm-secret';
 
   const { createApp } = await import('./app');
   const { closeDb } = await import('./store');
@@ -68,9 +71,16 @@ test('crm endpoints filter, approve, edit, and enforce the daily OpenAI cap', as
 
   let cookie = '';
   async function json<T>(url: string, init?: RequestInit): Promise<{ status: number; body: T }> {
+    let body = init?.body;
+    if (typeof body === 'string' && init?.method === 'POST' && url.endsWith('/api/briefs')) {
+      const parsed = JSON.parse(body) as Record<string, unknown>;
+      if (!parsed.formToken) parsed.formToken = issueFormToken('', Date.now() - 4_000);
+      body = JSON.stringify(parsed);
+    }
     const response = await fetch(url, {
       ...init,
-      headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}), ...(init?.headers || {}) },
+      body,
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}), ...(init?.headers || {}) },
     });
     const text = await response.text();
     return { status: response.status, body: text ? (JSON.parse(text) as T) : (undefined as T) };
@@ -80,7 +90,7 @@ test('crm endpoints filter, approve, edit, and enforce the daily OpenAI cap', as
     const login = await fetch(`${base}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: DEMO_OWNER_EMAIL, password: DEMO_OWNER_PASSWORD }),
+      body: JSON.stringify({ email: 'admin@example.test', password: 'Test-Admin-Password-not-real' }),
     });
     cookie = (login.headers.get('set-cookie') || '').split(';')[0];
     assert.equal(login.status, 200);

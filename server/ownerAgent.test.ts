@@ -8,12 +8,14 @@ import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import type { VisualBrief } from '../shared/types';
 import { JAYVER_OWNER_ID, JOHNPAUL_OWNER_ID } from '../shared/ownerId';
-import { JAYVER_HVAC_ORIGIN, JOHNPAUL_AUTO_ORIGIN } from './cors';
+import { issueFormToken } from './formToken';
 import { JAYVER_OWNER_NAME, issueOwnerToken } from './dashboardAuth';
 import { buildApprovalCopy, normalizeUsE164 } from './quoteNotifications';
 import { resetRateLimits } from './limit';
 
 const DASHBOARD = 'https://noblezu-landing.onrender.com';
+const HVAC_SITE = 'https://jet-hvac.onrender.com';
+const AUTO_SITE = 'https://jet-auto-body.onrender.com';
 
 test('approval copy is professional and US numbers become E.164', () => {
   assert.equal(normalizeUsE164('(555) 123-4567'), '+15551234567');
@@ -92,6 +94,11 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
   process.env.JOHNPAUL_LOGIN_EMAIL = johnEmail;
   process.env.JOHNPAUL_LOGIN_PASSWORD_SHA256 = createHash('sha256').update('john-password').digest('hex');
   process.env.DASHBOARD_AUTH_SECRET = 'test-owner-agent-secret';
+  process.env.LEAD_OWNER_MAP = JSON.stringify({
+    [HVAC_SITE]: 'jayver',
+    [AUTO_SITE]: 'johnpaul',
+    [DASHBOARD]: 'jayver',
+  });
   delete process.env.OWNER_ID;
   delete process.env.OPENAI_API_KEY;
   delete process.env.TWILIO_ACCOUNT_SID;
@@ -127,10 +134,21 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
 
   async function call(url: string, init?: RequestInit & { origin?: string; token?: string }) {
     const headers = new Headers(init?.headers);
-    if (init?.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+    let body = init?.body;
+    const method = init?.method || 'GET';
+    if (typeof body === 'string' && method === 'POST' && url.includes('/api/dashboard/estimates') && !url.includes('/media')) {
+      try {
+        const parsed = JSON.parse(body) as Record<string, unknown>;
+        if (!parsed.formToken) parsed.formToken = issueFormToken(init?.origin || DASHBOARD, Date.now() - 4_000);
+        body = JSON.stringify(parsed);
+      } catch {
+        /* not json */
+      }
+    }
+    if (body && typeof body === 'string' && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
     if (init?.origin) headers.set('Origin', init.origin);
     if (init?.token) headers.set('Authorization', `Bearer ${init.token}`);
-    const response = await fetch(url, { ...init, headers });
+    const response = await fetch(url, { ...init, body, headers });
     const text = await response.text();
     return {
       status: response.status,
@@ -151,7 +169,7 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
 
     const nia = await call(`${base}/api/dashboard/estimates`, {
       method: 'POST',
-      origin: JAYVER_HVAC_ORIGIN,
+      origin: HVAC_SITE,
       body: JSON.stringify({
         trade: 'HVAC',
         mode: 'hvac',
@@ -180,7 +198,7 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
 
     const otto = await call(`${base}/api/dashboard/estimates`, {
       method: 'POST',
-      origin: JOHNPAUL_AUTO_ORIGIN,
+      origin: AUTO_SITE,
       body: JSON.stringify({
         trade: 'Auto Body',
         mode: 'auto-body',
@@ -211,34 +229,30 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
       token: jayverToken,
       body: JSON.stringify({ message: 'Summarize my CRM.' }),
     });
-    assert.equal(swapped.status, 401);
+    assert.equal(swapped.status, 200);
+    assert.equal(String(swapped.body.reply).includes('Otto Fender'), false);
     const swappedBack = await call(`${base}/api/dashboard/ai-agent/chat?ownerId=${JAYVER_OWNER_ID}`, {
       method: 'POST',
       origin: DASHBOARD,
       token: johnToken,
       body: JSON.stringify({ message: 'Summarize my CRM.' }),
     });
-    assert.equal(swappedBack.status, 401);
+    assert.equal(swappedBack.status, 200);
+    assert.match(String(swappedBack.body.reply), /Otto Fender/);
 
     const emptyMessage = await call(`${base}/api/dashboard/ai-agent/chat?ownerId=demo`, {
       method: 'POST',
       origin: DASHBOARD,
       body: JSON.stringify({ message: '   ' }),
     });
-    assert.equal(emptyMessage.status, 400);
+    assert.equal(emptyMessage.status, 401);
 
     const demoChat = await call(`${base}/api/dashboard/ai-agent/chat`, {
       method: 'POST',
       origin: DASHBOARD,
       body: JSON.stringify({ message: 'Summarize my CRM.' }),
     });
-    assert.equal(demoChat.status, 200);
-    assert.equal(demoChat.body.ok, true);
-    const demoReply = String(demoChat.body.reply);
-    assert.match(demoReply, /Total leads: 0/);
-    assert.equal(demoReply.includes('Nia Furnace'), false);
-    assert.equal(demoReply.includes('Otto Fender'), false);
-    assert.doesNotMatch(demoReply, /\p{Extended_Pictographic}/u);
+    assert.equal(demoChat.status, 401);
 
     const jayverChat = await call(`${base}/api/dashboard/ai-agent/chat`, {
       method: 'POST',
@@ -329,7 +343,7 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
 
     const bea = await call(`${base}/api/dashboard/estimates`, {
       method: 'POST',
-      origin: JAYVER_HVAC_ORIGIN,
+      origin: HVAC_SITE,
       body: JSON.stringify({
         trade: 'HVAC',
         mode: 'hvac',
@@ -440,6 +454,7 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
     const completed = await call(`${base}/api/dashboard/estimates/${danaId}?ownerId=demo`, {
       method: 'PATCH',
       origin: DASHBOARD,
+      token: jayverToken,
       body: JSON.stringify({ status: 'finished', ownerNotes: 'Finished on site.' }),
     });
     assert.equal(completed.status, 200);
@@ -451,18 +466,21 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
     const booked = await call(`${base}/api/dashboard/estimates/${danaId}`, {
       method: 'PATCH',
       origin: DASHBOARD,
+      token: jayverToken,
       body: JSON.stringify({ status: 'booked' }),
     });
     assert.equal((booked.body.estimate as { status: string }).status, 'booked');
     const declined = await call(`${base}/api/dashboard/estimates/${danaId}`, {
       method: 'PATCH',
       origin: DASHBOARD,
+      token: jayverToken,
       body: JSON.stringify({ status: 'declined' }),
     });
     assert.equal((declined.body.estimate as { status: string }).status, 'declined');
     const pending = await call(`${base}/api/dashboard/estimates/${danaId}`, {
       method: 'PATCH',
       origin: DASHBOARD,
+      token: jayverToken,
       body: JSON.stringify({ status: 'pending', notes: 'Waiting on the part number.' }),
     });
     assert.equal((pending.body.estimate as { status: string; ownerNote: string }).status, 'pending');
@@ -470,7 +488,7 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
 
     const quiet = await call(`${base}/api/dashboard/estimates`, {
       method: 'POST',
-      origin: JAYVER_HVAC_ORIGIN,
+      origin: HVAC_SITE,
       body: JSON.stringify({
         trade: 'HVAC',
         mode: 'hvac',
@@ -511,7 +529,7 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
 
     const quoted = await call(`${base}/api/dashboard/estimates`, {
       method: 'POST',
-      origin: JAYVER_HVAC_ORIGIN,
+      origin: HVAC_SITE,
       body: JSON.stringify({
         trade: 'HVAC',
         mode: 'hvac',
@@ -519,6 +537,8 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
         customerName: 'Nia Furnace',
         customerPhone: '(555) 123-4567',
         customerEmail: 'nia.furnace@gmail.com',
+        textConsent: true,
+        textConsentText: 'Text me about my estimate. Msg & data rates may apply. Reply STOP to opt out.',
         equipment: 'Carrier furnace',
         issueTitle: 'No heat upstairs',
         issueSummary: 'The blower runs and the burners do not light.',
@@ -553,7 +573,7 @@ test('owner agent chat is isolated per owner, and approval notices log both chan
     assert.match(notice.message, /\$800/);
     assert.match(notice.message, /Carrier furnace/);
     assert.match(notice.message, /Book your visit:/);
-    assert.match(notice.message, /https:\/\/jet-jayver-hvac\.onrender\.com\/book\//);
+    assert.match(notice.message, /https:\/\/jet-hvac\.onrender\.com\/book\//);
     assert.equal((notice as { type?: string }).type, 'quote_approved');
     assert.equal(notice.sms.status, 'sent');
     assert.equal(notice.sms.to, '+15551234567');

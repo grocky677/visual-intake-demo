@@ -14,6 +14,7 @@ import {
 import { applyPublicCors } from './cors';
 import {
   findEstimateByBookingToken,
+  isInactiveEstimate,
   saveCustomerBooking,
   type StoredEstimate,
 } from './dashboardEstimates';
@@ -58,8 +59,8 @@ export function mountBookingRoutes(app: Express): void {
   app.get('/api/booking/:token', (req, res) => {
     if (limited(req, res)) return;
     const row = findEstimateByBookingToken(req.params.token);
-    if (!row?.booking) {
-      res.status(404).json({ ok: false, error: 'This booking link is not valid.' });
+    if (!row?.booking || isInactiveEstimate(row)) {
+      res.status(404).json({ ok: false, error: 'This booking link is not available.' });
       return;
     }
     res.json(publicView(row));
@@ -68,8 +69,8 @@ export function mountBookingRoutes(app: Express): void {
   app.post('/api/booking/:token', async (req, res) => {
     if (limited(req, res)) return;
     const row = findEstimateByBookingToken(req.params.token);
-    if (!row?.booking) {
-      res.status(404).json({ ok: false, error: 'This booking link is not valid.' });
+    if (!row?.booking || isInactiveEstimate(row)) {
+      res.status(404).json({ ok: false, error: 'This booking link is not available.' });
       return;
     }
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body as Record<string, unknown> : {};

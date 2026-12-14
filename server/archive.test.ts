@@ -17,11 +17,11 @@ test('public CORS echoes the trade sites, jet previews, and the owner dashboard'
   assert.equal(headerOrigin('http://localhost:5173'), 'http://localhost:5173');
   assert.equal(headerOrigin('http://127.0.0.1:4173'), 'http://127.0.0.1:4173');
   for (const origin of TRADE_SITE_ORIGINS) assert.equal(headerOrigin(origin), origin);
-  assert.equal(headerOrigin('https://jet-hvac-pr-42.onrender.com'), 'https://jet-hvac-pr-42.onrender.com');
+  assert.equal(headerOrigin('https://jet-hvac-pr-42.onrender.com'), null);
   assert.equal(headerOrigin('https://evil.example'), null);
   assert.equal(tradeLockedByOrigin('https://jet-hvac.onrender.com'), 'hvac');
   assert.equal(tradeLockedByOrigin('https://jet-appliance-repair.onrender.com'), 'appliance-repair');
-  assert.equal(tradeLockedByOrigin('https://jet-auto-body-pr-9.onrender.com'), 'auto-body');
+  assert.equal(tradeLockedByOrigin('https://jet-auto-body-pr-9.onrender.com'), null);
   assert.equal(tradeLockedByOrigin('https://noblezu-landing.onrender.com'), null);
   assert.equal(tradeLockedByOrigin('https://visual-intake-demo.onrender.com'), null);
 });
@@ -101,7 +101,7 @@ test('GET / is archived and the public API stays open to the trade sites', async
     }
 
     const dashboard = await call('/api/dashboard/estimates', { origin: 'https://noblezu-landing.onrender.com' });
-    assert.equal(dashboard.status, 200);
+    assert.equal(dashboard.status, 401);
     assert.equal(dashboard.origin, 'https://noblezu-landing.onrender.com');
 
     const blocked = await call('/api/dashboard/estimates', { origin: 'https://evil.example' });

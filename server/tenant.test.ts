@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { HVAC_RATE_CARD, priceQuote, type QuoteLineInput } from '../shared/pricing';
 import { linesFromModel } from './analyze';
 import { catalogDataBlock } from './pricebook';
-import { DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASSWORD } from './auth';
+import { issueFormToken } from './formToken';
 import { ensureContrast, sanitizeItemName } from '../shared/tenant';
 import type { VisualBrief } from '../shared/types';
 
@@ -45,6 +45,9 @@ test('furnace replacement and car dent run end to end with tenant isolation', as
   delete process.env.DATABASE_URL;
   delete process.env.OPENAI_API_KEY;
   delete process.env.DATA_ENCRYPTION_KEY;
+  process.env.SUPER_ADMIN_EMAIL = 'admin@example.test';
+  process.env.SUPER_ADMIN_PASSWORD = 'Test-Admin-Password-not-real';
+  process.env.DASHBOARD_AUTH_SECRET = 'test-tenant-secret';
   const { createApp } = await import('./app');
   const { closeDb } = await import('./store');
   const app = createApp();
@@ -55,8 +58,15 @@ test('furnace replacement and car dent run end to end with tenant isolation', as
   let cookie = '';
 
   async function json<T>(url: string, init?: RequestInit): Promise<{ status: number; body: T; headers: Headers }> {
+    let body = init?.body;
+    if (typeof body === 'string' && init?.method === 'POST' && url.endsWith('/api/briefs')) {
+      const parsed = JSON.parse(body) as Record<string, unknown>;
+      if (!parsed.formToken) parsed.formToken = issueFormToken('', Date.now() - 4_000);
+      body = JSON.stringify(parsed);
+    }
     const response = await fetch(url, {
       ...init,
+      body,
       headers: {
         ...(init?.body && typeof init.body === 'string' ? { 'Content-Type': 'application/json' } : {}),
         ...(cookie ? { Cookie: cookie } : {}),
@@ -97,7 +107,7 @@ test('furnace replacement and car dent run end to end with tenant isolation', as
     assert.match(source, /Start Live Video Quote|cfg.label/);
     assert.match(source, /camera; microphone/);
 
-    await login(DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASSWORD);
+    await login('admin@example.test', 'Test-Admin-Password-not-real');
     const reserved = await json<{ available: boolean }>(`${base}/api/admin/slugs/admin`);
     assert.equal(reserved.body.available, false);
 

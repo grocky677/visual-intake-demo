@@ -133,7 +133,8 @@ export async function structureBrief(input: {
     structuredBy: 'local',
   };
   if (input.practice) return safeLocal;
-  const apiKey = (input.apiKey || process.env.GEMINI_API_KEY || '').trim();
+  const clientKey = process.env.NODE_ENV === 'production' || process.env.RENDER === 'true' ? '' : (input.apiKey || '');
+  const apiKey = (clientKey || process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return safeLocal;
   try {
     return await geminiStructure(input, apiKey, local);

@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { JAYVER_OWNER_ID, JOHNPAUL_OWNER_ID } from '../shared/ownerId';
 import { bookingBaseUrl, bookingPageUrl } from './bookingLink';
-import { JAYVER_HVAC_ORIGIN, JOHNPAUL_AUTO_ORIGIN } from './cors';
+import { issueFormToken } from './formToken';
 import { JAYVER_OWNER_NAME } from './dashboardAuth';
 import { resetRateLimits } from './limit';
 import { buildApprovalMail } from './quoteNotifications';
@@ -36,15 +36,15 @@ test('booking links follow the owner, then the trade, then an env override', () 
   delete process.env.BOOKING_BASE_URL;
   delete process.env.BOOKING_BASE_URL_JAYVER;
   try {
-    assert.equal(bookingBaseUrl('jayver', 'Plumbing'), 'https://jet-jayver-hvac.onrender.com');
-    assert.equal(bookingBaseUrl('johnpaul', 'HVAC'), 'https://jet-johnpaul-auto-body.onrender.com');
+    assert.equal(bookingBaseUrl('jayver', 'Plumbing'), 'https://jet-plumbing.onrender.com');
+    assert.equal(bookingBaseUrl('johnpaul', 'HVAC'), 'https://jet-hvac.onrender.com');
     assert.equal(bookingBaseUrl('demo', 'Plumbing'), 'https://jet-plumbing.onrender.com');
     assert.equal(bookingBaseUrl('demo', 'Appliance Repair'), 'https://jet-appliance-repair.onrender.com');
     assert.equal(bookingBaseUrl('demo', 'Auto Body'), 'https://jet-auto-body.onrender.com');
     assert.equal(bookingBaseUrl('demo', 'Roofing'), 'https://jet-roofing.onrender.com');
     assert.equal(bookingBaseUrl('demo', 'Fence & Gate Pros'), 'https://jet-fence.onrender.com');
     assert.equal(bookingPageUrl('demo', 'fence', 'tok_fence'), 'https://jet-fence.onrender.com/book/tok_fence');
-    assert.equal(bookingPageUrl('jayver', 'HVAC', 'tok_1'), 'https://jet-jayver-hvac.onrender.com/book/tok_1');
+    assert.equal(bookingPageUrl('jayver', 'HVAC', 'tok_1'), 'https://jet-hvac.onrender.com/book/tok_1');
     process.env.BOOKING_BASE_URL = 'https://booking.example/root/';
     assert.equal(bookingBaseUrl('demo', 'HVAC'), 'https://booking.example/root');
     assert.equal(bookingBaseUrl('jayver', 'HVAC'), 'https://booking.example/root');
@@ -72,19 +72,19 @@ test('approval mail is multipart, names the business, and carries the booking li
       equipment: 'Carrier furnace, about 12 years',
       headline: 'Furnace will not ignite',
       summary: 'The blower runs but the burners never light.',
-      bookingUrl: 'https://jet-jayver-hvac.onrender.com/book/abc',
+      bookingUrl: 'https://jet-hvac.onrender.com/book/abc',
     });
     assert.match(built.raw, /From: "Front Desk via Jet" <owner@example\.com>/);
     assert.equal(built.raw.includes('MAIL FROM:'), false);
     assert.match(built.raw, /multipart\/alternative/);
     assert.match(built.raw, /text\/plain/);
     assert.match(built.raw, /text\/html/);
-    assert.match(built.html, /https:\/\/jet-jayver-hvac\.onrender\.com\/book\/abc/);
+    assert.match(built.html, /https:\/\/jet-hvac\.onrender\.com\/book\/abc/);
     assert.match(built.html, /Book your visit/);
     assert.match(built.html, /Sent with Jet/);
     assert.match(built.html, /\$665/);
     assert.match(built.html, /Carrier furnace/);
-    assert.match(built.text, /https:\/\/jet-jayver-hvac\.onrender\.com\/book\/abc/);
+    assert.match(built.text, /https:\/\/jet-hvac\.onrender\.com\/book\/abc/);
     assert.doesNotMatch(built.html, /Your quote is approved/);
     assert.doesNotMatch(built.text, /Your quote is approved/);
     assert.doesNotMatch(`${built.html}\n${built.text}\n${built.subject}`, /Noblezu|Ember/);
@@ -172,6 +172,11 @@ test('approval creates a booking token, customers can book, and delete stays per
   process.env.JOHNPAUL_LOGIN_EMAIL = johnEmail;
   process.env.JOHNPAUL_LOGIN_PASSWORD_SHA256 = createHash('sha256').update(johnPassword).digest('hex');
   process.env.DASHBOARD_AUTH_SECRET = ['test', 'dashboard', 'secret'].join('-');
+  process.env.LEAD_OWNER_MAP = JSON.stringify({
+    'https://jet-hvac.onrender.com': 'jayver',
+    'https://jet-auto-body.onrender.com': 'johnpaul',
+    'https://noblezu-landing.onrender.com': 'jayver',
+  });
   process.env.BOOKING_TIMEZONE = 'UTC';
   process.env.SMTP_HOST = '127.0.0.1';
   process.env.SMTP_PORT = String(smtpPort);
@@ -193,10 +198,20 @@ test('approval creates a booking token, customers can book, and delete stays per
 
   async function call(url: string, init?: RequestInit & { origin?: string; token?: string }) {
     const headers = new Headers(init?.headers);
-    if (init?.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+    let body = init?.body;
+    if (typeof body === 'string' && (init?.method || 'GET') === 'POST' && url.includes('/api/dashboard/estimates') && !url.includes('/media')) {
+      try {
+        const parsed = JSON.parse(body) as Record<string, unknown>;
+        if (!parsed.formToken) parsed.formToken = issueFormToken(init?.origin || DASHBOARD, Date.now() - 4_000);
+        body = JSON.stringify(parsed);
+      } catch {
+        /* not json */
+      }
+    }
+    if (body && !headers.has('Content-Type') && typeof body === 'string') headers.set('Content-Type', 'application/json');
     if (init?.origin) headers.set('Origin', init.origin);
     if (init?.token) headers.set('Authorization', `Bearer ${init.token}`);
-    const response = await fetch(url, { ...init, headers });
+    const response = await fetch(url, { ...init, body, headers });
     const text = await response.text();
     return {
       status: response.status,
@@ -238,7 +253,7 @@ test('approval creates a booking token, customers can book, and delete stays per
 
     const created = await call(`${base}/api/dashboard/estimates?ownerId=${JAYVER_OWNER_ID}`, {
       method: 'POST',
-      origin: JAYVER_HVAC_ORIGIN,
+      origin: HVAC_SITE,
       token,
       body: JSON.stringify({ ...quote, sessionId: 'ada-visit' }),
     });
@@ -248,8 +263,8 @@ test('approval creates a booking token, customers can book, and delete stays per
 
     const other = await call(`${base}/api/dashboard/estimates`, {
       method: 'POST',
-      origin: JOHNPAUL_AUTO_ORIGIN,
-      body: JSON.stringify({ ...quote, trade: 'Auto Body', customerName: 'Grace Hopper', sessionId: 'grace-visit', email: labelAddress('grace') }),
+      origin: 'https://jet-auto-body.onrender.com',
+      body: JSON.stringify({ ...quote, trade: 'Auto Body', mode: 'auto-body', customerName: 'Grace Hopper', sessionId: 'grace-visit', email: labelAddress('grace'), recordingConsent: true }),
     });
     assert.equal(other.status, 201);
     const johnEstimate = other.body.estimate as { id: string; ownerId: string };
@@ -267,11 +282,11 @@ test('approval creates a booking token, customers can book, and delete stays per
     assert.ok(booking.createdAt);
     assert.deepEqual(booking.history, []);
     assert.ok(Buffer.from(booking.token, 'base64url').length >= 24);
-    assert.equal(booking.url, `https://jet-jayver-hvac.onrender.com/book/${booking.token}`);
+    assert.equal(booking.url, `https://jet-hvac.onrender.com/book/${booking.token}`);
     assert.equal(commands.some((line) => line === 'MAIL FROM:<owner@example.com>'), true);
     assert.equal(commands.some((line) => /via Jet|Jayver/.test(line)), false);
     assert.match(bodies[0] || '', new RegExp(`From: "${JAYVER_OWNER_NAME.replace(/"/g, '')} via Jet" <owner@example.com>`));
-    assert.match(bodies[0] || '', new RegExp(`https://jet-jayver-hvac\\.onrender\\.com/book/${booking.token}`));
+    assert.match(bodies[0] || '', new RegExp(`https://jet-hvac\\.onrender\\.com/book/${booking.token}`));
     assert.match(bodies[0] || '', /Book your visit/);
     assert.match(bodies[0] || '', /Sent with Jet/);
     assert.match(bodies[0] || '', /text\/html/);
@@ -392,7 +407,7 @@ test('approval creates a booking token, customers can book, and delete stays per
     assert.equal(ownerNotes.some((item) => item.type === 'booking_confirmed' && item.channel === 'email'), true);
 
     const demoList = await call(`${base}/api/dashboard/estimates`, { origin: DASHBOARD });
-    assert.equal((demoList.body.estimates as { id: string }[]).some((row) => row.id === estimate.id), false);
+    assert.equal(demoList.status, 401);
     const paulList = await call(`${base}/api/dashboard/estimates?ownerId=${JOHNPAUL_OWNER_ID}`, { origin: DASHBOARD, token: johnToken });
     const paulRows = paulList.body.estimates as { id: string; booking: unknown }[];
     assert.equal(paulRows.some((row) => row.id === estimate.id), false);
@@ -418,6 +433,7 @@ test('approval creates a booking token, customers can book, and delete stays per
       body: JSON.stringify({
         sessionId: 'mp4-visit',
         trade: 'HVAC',
+        recordingConsent: true,
         customerName: 'Video Customer',
         videoBase64: mp4.toString('base64'),
         videoMimeType: 'video/webm',
@@ -435,7 +451,7 @@ test('approval creates a booking token, customers can book, and delete stays per
     const webm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(32, 1)]);
     const webmUpload = await call(`${base}/api/dashboard/estimates/${johnEstimate.id}/media`, {
       method: 'POST',
-      origin: JOHNPAUL_AUTO_ORIGIN,
+      origin: 'https://jet-auto-body.onrender.com',
       token: johnToken,
       headers: { 'Content-Type': 'video/mp4' },
       body: webm,
@@ -455,7 +471,7 @@ test('approval creates a booking token, customers can book, and delete stays per
       origin: DASHBOARD,
       token,
     });
-    assert.equal(crossDelete.status, 401);
+    assert.equal(crossDelete.status, 404);
     assert.equal(fs.existsSync(path.join(mediaDir, 'video.webm')), true);
     const stillThere = await call(`${base}/api/dashboard/estimates?ownerId=${JOHNPAUL_OWNER_ID}`, { origin: DASHBOARD, token: johnToken });
     assert.equal((stillThere.body.estimates as { id: string }[]).some((row) => row.id === johnEstimate.id), true);
@@ -467,7 +483,7 @@ test('approval creates a booking token, customers can book, and delete stays per
     });
     assert.equal(removed.status, 200);
     assert.equal(removed.body.ok, true);
-    assert.equal(fs.existsSync(mediaDir), false);
+    assert.equal(fs.existsSync(mediaDir), true);
     const afterDelete = await call(`${base}/api/dashboard/estimates?ownerId=${JOHNPAUL_OWNER_ID}`, { origin: DASHBOARD, token: johnToken });
     assert.equal((afterDelete.body.estimates as { id: string }[]).some((row) => row.id === johnEstimate.id), false);
     const jayverStill = await call(`${base}/api/dashboard/estimates?ownerId=${JAYVER_OWNER_ID}`, { origin: DASHBOARD, token });
