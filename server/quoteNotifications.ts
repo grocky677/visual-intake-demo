@@ -259,6 +259,8 @@ async function smsChannel(phone: string, message: string): Promise<NoticeChannel
   if (!phone.trim()) return { to: '', status: 'skipped' };
   const to = normalizeUsE164(phone);
   if (!to) return { to: phone.trim().slice(0, 40), status: 'failed', error: 'The phone number could not be converted to E.164.' };
+  const { isDoNotText } = await import('./smsOptOut');
+  if (await isDoNotText(to)) return { to: '', status: 'skipped' };
   return sendTwilio(to, message);
 }
 

@@ -254,6 +254,7 @@ test('soft delete hides a lead, keeps the file, and recover restores it', async 
     row.deletedAt = null;
     row.restoredAt = null;
     row.createdAt = new Date(Date.now() - 731 * 24 * 60 * 60 * 1000).toISOString();
+    fs.rmSync(`${file}.sqlite`, { force: true });
     fs.writeFileSync(file, JSON.stringify(rows));
     resetDashboardEstimates();
     const archived = archiveForRetention(Date.now());
@@ -271,6 +272,7 @@ test('soft delete hides a lead, keeps the file, and recover restores it', async 
     target.archivedAt = null;
     target.deletedAt = null;
     target.createdAt = new Date(Date.now() - 800 * 24 * 60 * 60 * 1000).toISOString();
+    fs.rmSync(`${file}.sqlite`, { force: true });
     fs.writeFileSync(file, JSON.stringify(kept));
     resetDashboardEstimates();
     assert.equal(archiveForRetention(Date.now()), 0);

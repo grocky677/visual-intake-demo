@@ -3,10 +3,21 @@ import tls from 'node:tls';
 
 export type DeliveryResult = { webhook: string; sms: string; email: string };
 
+export function twilioBasicAuth(): { user: string; pass: string } | null {
+  const sid = process.env.TWILIO_ACCOUNT_SID?.trim() || '';
+  const apiKey = process.env.TWILIO_API_KEY_SID?.trim() || '';
+  const apiSecret = process.env.TWILIO_API_KEY_SECRET?.trim() || '';
+  const token = process.env.TWILIO_AUTH_TOKEN?.trim() || '';
+  if (!sid || !process.env.TWILIO_FROM_NUMBER?.trim()) return null;
+  if (apiKey && apiSecret) return { user: apiKey, pass: apiSecret };
+  if (token) return { user: sid, pass: token };
+  return null;
+}
+
 export function deliveryConfig(): { webhook: boolean; twilio: boolean; smtp: boolean } {
   return {
     webhook: Boolean(process.env.QUOTE_WEBHOOK_URL?.trim()),
-    twilio: Boolean(process.env.TWILIO_ACCOUNT_SID?.trim() && process.env.TWILIO_AUTH_TOKEN?.trim() && process.env.TWILIO_FROM_NUMBER?.trim()),
+    twilio: Boolean(twilioBasicAuth()),
     smtp: Boolean(process.env.SMTP_HOST?.trim() && process.env.SMTP_FROM?.trim()),
   };
 }
@@ -51,10 +62,11 @@ async function postWebhook(payload: unknown): Promise<string> {
 
 async function postTwilio(to: string, body: string): Promise<string> {
   const sid = process.env.TWILIO_ACCOUNT_SID?.trim() || '';
-  const token = process.env.TWILIO_AUTH_TOKEN?.trim() || '';
   const from = process.env.TWILIO_FROM_NUMBER?.trim() || '';
+  const creds = twilioBasicAuth();
+  if (!creds) return 'skipped';
   try {
-    const auth = Buffer.from(`${sid}:${token}`).toString('base64');
+    const auth = Buffer.from(`${creds.user}:${creds.pass}`).toString('base64');
     const form = new URLSearchParams({ To: to, From: from, Body: body });
     const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`, {
       method: 'POST',

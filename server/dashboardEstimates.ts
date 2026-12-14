@@ -1,6 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import type { Express, NextFunction, Request, Response } from 'express';
 import type { EstimateBooking, EstimateNotification } from '../shared/booking';
 import type { JobQuote } from '../shared/crm';
@@ -14,6 +13,8 @@ import { DASHBOARD_ORIGIN, applyPublicCors, assignLeadOwner, isAllowedPublicOrig
 import { JAYVER_OWNER_NAME, JOHNPAUL_OWNER_NAME, loginOwner, ownerFromRequest, ownerProfile, sessionFromRequest } from './dashboardAuth';
 import { FORM_TOKEN_MIN_AGE_MS, issueFormToken, verifyFormToken } from './formToken';
 import { rateLimit } from './limit';
+import { recordSecurityAudit } from './auditLog';
+import { dashboardEstimateBody, mediaJsonBody, parsePublic, publicError } from './publicSchema';
 import { UNASSIGNED_OWNER_ID } from './ownerRegistry';
 import { isProduction } from './production';
 import {
@@ -35,7 +36,7 @@ import {
   type StoredFrame,
 } from './estimateMedia';
 import { bookingPageUrl, ensurePendingBooking, reviseOwnerBooking } from './bookingLink';
-import { mirrorEstimates } from './estimateDb';
+import { queueRemoteEstimates, readLocalEstimates, readRemoteEstimates, writeEstimateBackup, writeLocalEstimates } from './estimateDb';
 import { logError, logInfo, logWarn } from './log';
 import { deterministicOverview, generateOverview, looksLikeKeywordSoup, type CallOverview, type OverviewInput } from './overview';
 import { sendQuoteApprovalNotice, type QuoteNotification } from './quoteNotifications';
@@ -339,36 +340,49 @@ function absoluteUrl(url: string): string {
   return base + (url.startsWith('/') ? url : `/${url}`);
 }
 
+function rowsFromPayloads(payloads: unknown[]): StoredEstimate[] {
+  return payloads.flatMap((item) => {
+    const row = readStored(item);
+    return row ? [row] : [];
+  });
+}
+
 function load(): StoredEstimate[] {
   if (memory) return memory;
   memory = [];
+  if (process.env.DATABASE_URL?.trim()) return memory;
   try {
-    const file = dashboardEstimatesFile();
-    if (!fs.existsSync(file)) return memory;
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
-    if (!Array.isArray(parsed)) return memory;
-    memory = parsed.flatMap((item) => {
-      const row = readStored(item);
-      return row ? [row] : [];
-    });
+    memory = rowsFromPayloads(readLocalEstimates());
   } catch (error) {
-    logError(error instanceof Error ? error.message : 'dashboard estimates file could not be read');
+    logError(error instanceof Error ? error.message : 'dashboard estimates could not be read');
     memory = [];
   }
   return memory;
 }
 
+/** Reload leads from SQLite, or from Postgres when DATABASE_URL is set. */
+export async function hydrateEstimates(): Promise<void> {
+  if (process.env.DATABASE_URL?.trim()) {
+    try {
+      memory = rowsFromPayloads(await readRemoteEstimates());
+    } catch (error) {
+      logError(error instanceof Error ? error.message : 'dashboard estimates could not be read');
+      memory = memory || [];
+    }
+    return;
+  }
+  memory = null;
+  load();
+}
+
 function persist(): void {
-  const rows = load();
-  const file = dashboardEstimatesFile();
+  const rows = memory === null ? load() : memory;
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(rows));
-    fs.renameSync(tmp, file);
-    mirrorEstimates(rows);
+    if (process.env.DATABASE_URL?.trim()) queueRemoteEstimates(rows);
+    else writeLocalEstimates(rows);
+    writeEstimateBackup(rows);
   } catch (error) {
-    logError(error instanceof Error ? error.message : 'dashboard estimates file could not be written');
+    logError(error instanceof Error ? error.message : 'dashboard estimates could not be written');
   }
 }
 
@@ -996,7 +1010,10 @@ export function archiveForRetention(now = Date.now()): number {
     count += 1;
     return { ...item, archivedAt, archiveReason: 'retention' as const };
   });
-  if (count) persist();
+  if (count) {
+    persist();
+    void recordSecurityAudit({ actor: 'system', action: 'retention_archive', result: 'ok', details: { count } });
+  }
   return count;
 }
 
@@ -1355,9 +1372,11 @@ export function mountDashboardApi(app: Express): void {
     const result = loginOwner(req.body);
     res.setHeader('Cache-Control', 'no-store');
     if (!result.ok) {
+      void recordSecurityAudit({ actor: 'public', action: 'owner_login', ip: req.ip, result: 'denied' });
       res.status(result.status).json({ error: result.error });
       return;
     }
+    void recordSecurityAudit({ actor: result.body.ownerId, action: 'owner_login', ip: req.ip, result: 'ok' });
     logInfo('dashboard owner login ok');
     res.status(200).json(result.body);
   });
@@ -1389,6 +1408,10 @@ export function mountDashboardApi(app: Express): void {
 
   app.post('/api/dashboard/estimates', async (req, res) => {
     const origin = requestOrigin(req);
+    if (!parsePublic(dashboardEstimateBody, req.body).ok) {
+      res.status(400).json(publicError());
+      return;
+    }
     const locked = tradeModeError(origin, estimateMode(req.body));
     if (locked) {
       res.status(400).json({ error: locked });
@@ -1414,6 +1437,7 @@ export function mountDashboardApi(app: Express): void {
     const sync = req.query.syncAnalysis === 'true';
     await settleOverview(saved.estimate.id, sync);
     const row = findEstimate(saved.estimate.id);
+    void recordSecurityAudit({ actor: assignment.ownerId, action: 'lead_create', target: saved.estimate.id, ip: req.ip, result: 'ok' });
     res.status(201).json({ estimate: row ? presentEstimate(row, req) : saved.estimate, uploadToken: issued.token });
   });
 
@@ -1460,6 +1484,10 @@ export function mountDashboardApi(app: Express): void {
           }
         }
       } else {
+        if ((req.get('content-type') || '').includes('json') && !parsePublic(mediaJsonBody, req.body).ok) {
+          res.status(400).json(publicError());
+          return;
+        }
         ingestEstimateMedia(existing.id, req.body, req.query);
       }
     } catch (error) {
@@ -1583,6 +1611,7 @@ export function mountDashboardApi(app: Express): void {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    void recordSecurityAudit({ actor: session.ownerId, action: 'lead_delete', target: result.id, ip: req.ip, result: 'ok' });
     res.json({ ok: true, id: result.id, deletedAt: result.deletedAt });
   });
 
@@ -1597,6 +1626,7 @@ export function mountDashboardApi(app: Express): void {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    void recordSecurityAudit({ actor: session.ownerId, action: 'lead_recover', target: result.estimate.id, ip: req.ip, result: 'ok' });
     res.json({ estimate: presentEstimate(result.estimate, req) });
   });
 
@@ -1644,6 +1674,13 @@ export function mountDashboardApi(app: Express): void {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    void recordSecurityAudit({
+      actor: session.ownerId,
+      action: 'lead_export',
+      ip: req.ip,
+      result: 'ok',
+      details: { count: leads.length, format },
+    });
     if (format === 'csv') {
       res.type('text/csv; charset=utf-8');
       res.send(leadsToCsv(leads, req, wantRecordings));

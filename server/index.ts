@@ -9,7 +9,7 @@ import { startQuoteWorker, stopQuoteWorker } from './queue';
 import { runtimeBusinessName } from './siteConfig';
 import { businessNameNow, closeDb, openDb } from './store';
 import { createApp } from './app';
-import { archiveForRetention } from './dashboardEstimates';
+import { archiveForRetention, hydrateEstimates } from './dashboardEstimates';
 import { productionBootError } from './production';
 
 const app = createApp();
@@ -83,6 +83,7 @@ async function main(): Promise<void> {
   if (boot) logWarn(boot);
   await openDb();
   try {
+    await hydrateEstimates();
     archiveForRetention();
   } catch (error) {
     logError(error instanceof Error ? error.message : 'retention archive failed');

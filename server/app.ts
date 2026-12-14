@@ -10,7 +10,7 @@ import { databaseStatus } from './db';
 import { integrationStatus, livekitToken, pullPricebook, pushEstimate, serviceM8WebhookSecret, serviceTitanWebhookSecret, verifyHmac } from './integrations';
 import { addNote, bookPublic, crmSummary, decideApproval, editEstimate, ensureQuote, freshActivity, publicQuote, sendCustomerQuote, updateCrm } from './jobs';
 import { trackRequest } from './lifecycle';
-import { rateLimitTenant } from './limit';
+import { rateLimitTenant, reserveVisitorAi } from './limit';
 import { isPublicApi, tenantOf } from './access';
 import { logError, logWarn } from './log';
 import { mediaDriver, readObject } from './media';
@@ -35,6 +35,12 @@ import { runtimeBusinessName } from './siteConfig';
 import { resolveAuth } from './auth';
 import { verifyFormToken } from './formToken';
 import { securityHeaders } from './securityHeaders';
+import { hydrateEstimates } from './dashboardEstimates';
+import { ownerFromRequest } from './dashboardAuth';
+import { mountAuditViewer } from './auditLog';
+import { mountTwilioSms } from './smsOptOut';
+import { mountUnsubscribe } from './marketingMail';
+import { briefBody, parsePublic, publicBookBody, publicError, realtimeBody } from './publicSchema';
 import { demoSlugForMode } from '../shared/tenant';
 import { recordingDecision } from '../shared/recordingConsent';
 import { emitTenantEvent } from './hooks';
@@ -108,6 +114,11 @@ app.use(async (req, res, next) => {
   next();
 });
 app.use('/api', async (req, res, next) => {
+  try {
+    await hydrateEstimates();
+  } catch {
+    /* logged in hydrate */
+  }
   if (req.path !== '/health' && req.path !== '/probe') {
     const slug = (/\/tenants\/([a-z0-9-]+)/.exec(req.path) || [])[1] || '';
     const hit = rateLimitTenant(req.ip || 'local', slug);
@@ -123,6 +134,10 @@ app.use('/api', async (req, res, next) => {
     res.locals.auth = null;
   }
   if (!isPublicApi(req) && !res.locals.auth) {
+    if (req.path === '/admin/audit-log' && ownerFromRequest(req)) {
+      res.status(403).json({ error: 'Super-admin only.' });
+      return;
+    }
     res.status(401).json({ error: 'Sign in required.' });
     return;
   }
@@ -249,6 +264,16 @@ let acceptedAttempt = 0;
 app.post('/api/realtime/session', async (req, res) => {
   if (!isMode(req.body?.mode)) {
     res.status(400).json({ error: 'Choose a trade.' });
+    return;
+  }
+  if (!parsePublic(realtimeBody, req.body).ok) {
+    res.status(400).json(publicError());
+    return;
+  }
+  const ai = reserveVisitorAi(req.ip || 'local', req.get('origin') || '');
+  if (!ai.ok) {
+    res.setHeader('Retry-After', String(ai.retryAfter));
+    res.status(429).json({ error: 'Too many requests. Try again shortly.' });
     return;
   }
   if (!modeFitsOrigin(req.get('origin'), req.body.mode)) {
@@ -446,7 +471,17 @@ app.post('/api/briefs', async (req, res) => {
       res.status(400).json({ error: 'Choose a trade.' });
       return;
     }
+    if (!parsePublic(briefBody, req.body).ok) {
+      res.status(400).json(publicError());
+      return;
+    }
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    const ai = reserveVisitorAi(req.ip || 'local', origin);
+    if (!ai.ok) {
+      res.setHeader('Retry-After', String(ai.retryAfter));
+      res.status(429).json({ error: 'Too many requests. Try again shortly.' });
+      return;
+    }
     if (!modeFitsOrigin(origin, req.body.mode)) {
       res.status(400).json({ error: 'This site only handles its own trade.' });
       return;
@@ -661,6 +696,10 @@ app.get('/api/public/quotes/:token', async (req, res) => {
 });
 
 app.post('/api/public/quotes/:token/book', async (req, res) => {
+  if (!parsePublic(publicBookBody, req.body).ok) {
+    res.status(400).json(publicError());
+    return;
+  }
   const slotStart = typeof req.body?.slotStart === 'number' ? req.body.slotStart : Number(req.body?.slotStart);
   const result = await bookPublic(req.params.token, slotStart);
   if (!result.ok) {
@@ -762,6 +801,9 @@ mountTenantApi(app);
 mountDashboardApi(app);
 mountBookingRoutes(app);
 mountOwnerAiAgent(app);
+mountTwilioSms(app);
+mountUnsubscribe(app);
+mountAuditViewer(app);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Not found' });
