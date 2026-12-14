@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { DASHBOARD_ORIGIN } from './cors';
-import { OWNER_SESSION_COOKIE, checkOwnerPassword, setOwnerAuthClock } from './dashboardAuth';
+import { OWNER_SESSION_COOKIE, checkOwnerPassword, ownerSessionCookie, setOwnerAuthClock } from './dashboardAuth';
 import { resetDashboardEstimates } from './dashboardEstimates';
 import { openDatabase } from './db';
 import { resetRateLimits } from './limit';
@@ -23,6 +23,23 @@ test('scrypt upgrade check accepts the password and rejects the digest itself', 
   assert.match(up.hash || '', /^scrypt\$/);
   assert.equal(checkOwnerPassword(sha(PW_A), up.hash, sha(PW_A)).ok, false);
   assert.equal(checkOwnerPassword(PW_B, up.hash, sha(PW_A)).ok, false);
+});
+
+test('owner session cookie is partitioned on production and cleared in both forms', () => {
+  const previous = process.env.RENDER;
+  process.env.RENDER = 'true';
+  try {
+    const req = { secure: true } as never;
+    const fresh = ownerSessionCookie(req, 'abc', 60);
+    assert.match(fresh, /; Secure/);
+    assert.match(fresh, /; SameSite=None/);
+    assert.match(fresh, /; Partitioned$/);
+    assert.doesNotMatch(ownerSessionCookie(req, '', 0, false), /Partitioned/);
+    assert.match(ownerSessionCookie(req, '', 0), /Max-Age=0; .*Partitioned$/);
+  } finally {
+    if (previous === undefined) delete process.env.RENDER;
+    else process.env.RENDER = previous;
+  }
 });
 
 test('cookie sign-in: scrypt upgrade, CSRF, isolation, logout, lockout, legacy bearer', async () => {
@@ -91,6 +108,14 @@ test('cookie sign-in: scrypt upgrade, CSRF, isolation, logout, lockout, legacy b
 
     // owner B cannot use A's session for B; audit log hidden from owners
     assert.equal((await fetch(base + '/api/admin/audit-log', { headers: { Cookie: cookie } })).status, 403);
+
+    // a stale cookie sent first (an older unpartitioned one) must not hide the valid one,
+    // and must not let a state change skip the CSRF check
+    const stale = OWNER_SESSION_COOKIE + '=stale-session-value';
+    const both = stale + '; ' + cookie;
+    assert.equal((await fetch(base + '/api/dashboard/auth/me', { headers: { Cookie: both, Origin: DASHBOARD_ORIGIN } })).status, 200);
+    const noCsrfBoth = await fetch(base + '/api/dashboard/estimates/none', { method: 'DELETE', headers: { Cookie: both, Origin: DASHBOARD_ORIGIN } });
+    assert.equal(noCsrfBoth.status, 403);
 
     // logout ends the session
     const out = await fetch(base + '/api/dashboard/auth/logout', { method: 'POST', headers: { Cookie: cookie, Origin: DASHBOARD_ORIGIN, 'X-Jet-CSRF': csrf } });
