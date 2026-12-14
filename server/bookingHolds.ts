@@ -74,7 +74,11 @@ export async function processBookingHolds(now = Date.now()): Promise<{ reminded:
         await lockEstimate(item.estimate_id, async () => {
           const row = mod.findEstimate(item.estimate_id);
           const booking = row?.booking;
-          if (!row || !booking || (booking.status !== 'requested' && booking.status !== 'proposed')) {
+          // The scan is a snapshot. Approve, accept, or reschedule can finish
+          // while an earlier row is awaiting mail. Releasing here would cancel
+          // that booked appointment and open the time for someone else.
+          if (row && !mod.isInactiveEstimate(row) && booking?.status === 'booked') return;
+          if (!row || mod.isInactiveEstimate(row) || !booking || (booking.status !== 'requested' && booking.status !== 'proposed')) {
             await releaseEstimate(item.estimate_id);
             return;
           }
@@ -109,11 +113,11 @@ export async function processBookingHolds(now = Date.now()): Promise<{ reminded:
           }
         });
       } catch (error) {
-        logError(error instanceof Error ? 'booking hold check failed' : 'booking hold check failed');
+        logError(error instanceof Error ? error.message : 'booking hold check failed');
       }
     }
   } catch (error) {
-    logError(error instanceof Error ? 'booking hold worker failed' : 'booking hold worker failed');
+    logError(error instanceof Error ? error.message : 'booking hold worker failed');
   }
   return result;
 }
