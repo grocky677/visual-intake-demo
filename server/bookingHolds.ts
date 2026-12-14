@@ -56,6 +56,7 @@ async function releaseHold(estimateId: string, booking: EstimateBooking): Promis
     proposal: null,
     decidedAt: now,
     cancelledAt: null,
+    previousStartAt: null,
   }, { email: '', phone: '' });
   await releaseEstimate(estimateId);
 }

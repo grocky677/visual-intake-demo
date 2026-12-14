@@ -78,6 +78,7 @@ export async function deliverOwnerBookingAlert(estimateId: string): Promise<'sen
       when,
       quote: quoteLabel(Number(row.total) || 0),
       reviewUrl: bookingReviewLink(row.id),
+      reschedule: Boolean(row.booking.previousStartAt),
     });
     const business = accountById(ownerId)?.ownerName || 'Jet';
     const replyTo = ownerEmail;

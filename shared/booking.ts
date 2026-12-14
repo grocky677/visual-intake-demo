@@ -48,6 +48,8 @@ export type EstimateBooking = {
   decidedAt?: string | null;
   /** When the visit became booked and the confirmation invite was sent. */
   approvedAt?: string | null;
+  /** Previous approved start when the customer asked to move a booked visit. */
+  previousStartAt?: string | null;
   proposal?: BookingProposal | null;
 };
 
@@ -105,6 +107,8 @@ export type PublicBookingView = {
     startAt?: string;
     endAt?: string;
     timeLabel?: string;
+    /** Set while a booked visit is waiting on the shop to confirm a new time. */
+    previousStartAt?: string;
     proposal?: PublicBookingProposal;
   };
   availableWindows: { id: BookingWindowId; label: string; hours: string }[];

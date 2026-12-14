@@ -67,10 +67,18 @@ export function buildRequestReceivedMail(input: {
   businessName: string;
   when: string;
   bookingUrl: string;
+  reschedule?: boolean;
 }): BuiltNotice {
   const hello = greeting(input.customerName);
-  const subject = oneLine(`We received your visit request - ${input.businessName}`, 180);
-  const lead = `We received your request for ${input.when} with ${input.businessName}. It is not confirmed yet. ${input.businessName} will confirm shortly.`;
+  const subject = oneLine(
+    input.reschedule
+      ? `We received your reschedule request - ${input.businessName}`
+      : `We received your visit request - ${input.businessName}`,
+    180,
+  );
+  const lead = input.reschedule
+    ? `We received your request to move your visit to ${input.when} with ${input.businessName}. It is not confirmed yet. ${input.businessName} will confirm shortly.`
+    : `We received your request for ${input.when} with ${input.businessName}. It is not confirmed yet. ${input.businessName} will confirm shortly.`;
   const text = [hello, '', lead, '', 'View or change your request:', input.bookingUrl, '', 'Sent with Jet'].join('\n');
   const html = shell(`
     ${kicker()}
@@ -163,21 +171,28 @@ export function buildOwnerRequestAlert(input: {
   when: string;
   quote: string;
   reviewUrl: string;
+  reschedule?: boolean;
 }): BuiltNotice {
-  const subject = oneLine(`New booking request - ${input.name || 'Customer'}, ${input.when}`, 180);
+  const who = oneLine(input.name, 120) || 'Customer';
+  const when = oneLine(input.when, 80);
+  const reschedule = input.reschedule === true;
+  const heading = reschedule ? 'Reschedule request' : 'New booking request';
+  const subject = oneLine(`${heading} - ${who}, ${when}`, 180);
+  const move = reschedule ? `${who} wants to move their visit to ${when || 'a new time'}.` : '';
   const rows: { label: string; value: string }[] = [
-    { label: 'Customer', value: oneLine(input.name, 120) || 'Customer' },
+    { label: 'Customer', value: who },
   ];
   if (input.job) rows.push({ label: 'Job', value: oneLine(input.job, 200) });
   if (input.address) rows.push({ label: 'Address', value: oneLine(input.address, 200) });
   if (input.phone) rows.push({ label: 'Phone', value: oneLine(input.phone, 40) });
-  if (input.when) rows.push({ label: 'Time', value: oneLine(input.when, 80) });
+  if (when) rows.push({ label: 'Time', value: when });
   if (input.quote) rows.push({ label: 'Quote', value: oneLine(input.quote, 40) });
-  const text = ['New booking request', '', ...rows.map((row) => `${row.label}: ${row.value}`), '', `Review and approve: ${input.reviewUrl}`, '', 'Sent with Jet'].join('\n');
+  const text = [heading, ...(move ? ['', move] : []), '', ...rows.map((row) => `${row.label}: ${row.value}`), '', `Review and approve: ${input.reviewUrl}`, '', 'Sent with Jet'].join('\n');
   const htmlRows = rows.map((row) => `<p style="margin:0 0 8px;font-family:Arial,sans-serif;font-size:14px;"><strong>${escapeHtml(row.label)}:</strong> ${escapeHtml(row.value)}</p>`).join('');
   const html = shell(`
     ${kicker()}
-    <p style="margin:0 0 12px;font-size:18px;">New booking request</p>
+    <p style="margin:0 0 12px;font-size:18px;">${escapeHtml(heading)}</p>
+    ${move ? `<p style="margin:0 0 16px;font-size:16px;line-height:1.45;">${escapeHtml(move)}</p>` : ''}
     ${htmlRows}
     <p style="margin:20px 0 0;">${button(input.reviewUrl, 'Review and approve')}</p>
   `);

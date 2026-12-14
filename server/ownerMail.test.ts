@@ -689,13 +689,32 @@ test('a connected Gmail sends the booking alert from the owner mailbox', async (
         },
       });
       assert.equal(await deliverOwnerBookingAlert(saved.estimate.id), 'sent');
+      const held = dash.findEstimate(saved.estimate.id);
+      assert.ok(held?.booking);
+      dash.updateEstimateRecord(saved.estimate.id, {
+        booking: {
+          ...held.booking,
+          status: 'requested',
+          requestedAt: '2026-12-20T15:00:00.000Z',
+          startAt: '2026-12-20T15:00:00.000Z',
+          endAt: '2026-12-20T16:00:00.000Z',
+          previousStartAt: '2026-12-17T20:00:00.000Z',
+          approvedAt: null,
+          decidedAt: null,
+        },
+      });
+      assert.equal(await deliverOwnerBookingAlert(saved.estimate.id), 'sent');
     });
     assert.equal(calls.length, 0);
-    assert.equal(sent.length, 1);
+    assert.equal(sent.length, 2);
     assert.match(sent[0] || '', /text\/plain/);
     assert.match(sent[0] || '', /New booking request/);
     assert.match(sent[0] || '', /Review and approve/);
     assert.doesNotMatch(sent[0] || '', /BEGIN:VCALENDAR|Noblezu|Ember/);
+    assert.match(sent[1] || '', /wants to move their visit to/);
+    assert.match(sent[1] || '', /Review and approve/);
+    assert.match(sent[1] || '', /dashboard#\/bookings\?request=/);
+    assert.doesNotMatch(sent[1] || '', /BEGIN:VCALENDAR|Noblezu|Ember/);
   } finally {
     setGmailSmtpSender(null);
     setQuoteNotificationFetcher(null);
