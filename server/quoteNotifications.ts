@@ -566,7 +566,6 @@ export function buildApprovalMail(input: ApprovalMailInput, fromAddress = envelo
     ${input.headline ? `<p style="margin:0 0 8px;font-size:18px;">${escapeHtml(input.headline)}</p>` : ''}
     ${input.summary && input.summary !== input.headline ? `<p style="margin:0 0 20px;font-family:Arial,sans-serif;font-size:14px;line-height:1.5;">${escapeHtml(input.summary)}</p>` : ''}
     <p style="margin:20px 0;">${button(input.bookingUrl, 'Book your visit')}</p>
-    <p style="margin:0;font-family:Arial,sans-serif;font-size:13px;word-break:break-all;"><a href="${escapeHtml(input.bookingUrl)}">${escapeHtml(input.bookingUrl)}</a></p>
   `);
   return finalize({ fromName, fromAddress, to: input.to, subject, text: lines.join('\n'), html });
 }
@@ -598,7 +597,6 @@ export function buildBookingMail(input: BookingMailInput, fromAddress = envelope
     ${input.notes ? `<p style="margin:0 0 16px;font-family:Arial,sans-serif;font-size:14px;">Notes: ${escapeHtml(input.notes)}</p>` : ''}
     ${input.googleUrl ? `<p style="margin:0 0 16px;font-family:Arial,sans-serif;font-size:14px;"><a href="${escapeHtml(input.googleUrl)}">Add to Google Calendar</a></p>` : ''}
     <p style="margin:20px 0;">${button(input.bookingUrl, 'Change this visit')}</p>
-    <p style="margin:0;font-family:Arial,sans-serif;font-size:13px;word-break:break-all;"><a href="${escapeHtml(input.bookingUrl)}">${escapeHtml(input.bookingUrl)}</a></p>
   `);
   return finalize({
     fromName,
@@ -615,13 +613,15 @@ function dotStuff(raw: string): string {
   return raw.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n').split('\r\n').map((line) => (line.startsWith('.') ? `.${line}` : line)).join('\r\n');
 }
 
-function finalize(input: Omit<BuiltMail, 'raw'> & { messageId?: string; replyTo?: string; calendar?: { method: 'REQUEST' | 'CANCEL'; body: string } }): BuiltMail {
-  const { messageId, replyTo, calendar, ...rest } = input;
+function finalize(input: Omit<BuiltMail, 'raw'> & { messageId?: string; replyTo?: string; unsubscribe?: string; calendar?: { method: 'REQUEST' | 'CANCEL'; body: string } }): BuiltMail {
+  const { messageId, replyTo, unsubscribe, calendar, ...rest } = input;
   const reply = cleanReplyTo(replyTo);
+  const optOut = cleanReplyTo(unsubscribe);
   const top = [
     `From: ${formatFromHeader(input.fromName, input.fromAddress)}`,
     `To: ${input.to.replace(/[\r\n]/g, '')}`,
     ...(reply ? [`Reply-To: ${reply}`] : []),
+    ...(optOut ? [`List-Unsubscribe: <mailto:${optOut}?subject=Unsubscribe>`] : []),
     `Subject: ${encodeHeader(input.subject)}`,
     `Date: ${new Date().toUTCString()}`,
     ...(messageId ? [`Message-ID: ${messageId}`] : []),
@@ -681,6 +681,8 @@ export function renderMail(input: {
   text: string;
   html?: string;
   replyTo?: string;
+  /** Address that receives an opt-out request (List-Unsubscribe mailto). */
+  unsubscribe?: string;
   calendar?: { method: 'REQUEST' | 'CANCEL'; body: string };
 }): string {
   const domain = input.fromAddress.split('@')[1] || 'jet';
@@ -693,6 +695,7 @@ export function renderMail(input: {
     text: input.text,
     html: input.html || '',
     replyTo: input.replyTo,
+    unsubscribe: input.unsubscribe,
     messageId,
     calendar: input.calendar,
   }).raw;

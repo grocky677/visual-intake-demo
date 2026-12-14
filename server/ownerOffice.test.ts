@@ -21,7 +21,7 @@ import {
   suppressFollowups,
 } from './followups';
 import { resetRateLimits } from './limit';
-import { setGmailSmtpSender, mailboxSecret, mailboxStatus, sendGmailTest } from './ownerGmail';
+import { setGmailSmtpSender, mailboxSecret, mailboxStatus, sendGmailTest, tryOwnerMailbox } from './ownerGmail';
 import { slotsForOwner } from './ownerSchedule';
 import { setQuoteNotificationFetcher, sendQuoteApprovalNotice } from './quoteNotifications';
 
@@ -239,7 +239,9 @@ test('gmail app passwords are encrypted, never returned, and only saved after a 
     assert.equal(await mailboxSecret(ownerId), '');
     assert.equal((await mailboxStatus(ownerId)).status, 'not_connected');
 
+    let lastRaw = '';
     setGmailSmtpSender(async (input) => {
+      lastRaw = input.data;
       sent.push({ pass: input.pass, to: input.to, host: input.host, port: input.port, secure: input.secure });
     });
     const saved = await sendGmailTest(ownerId, GMAIL, 'abcd efgh ijkl mnop');
@@ -256,6 +258,23 @@ test('gmail app passwords are encrypted, never returned, and only saved after a 
     assert.equal(view.status, 'connected');
     assert.equal(view.address, GMAIL);
     assert.equal(JSON.stringify(view).includes(PASSWORD), false);
+
+    const customerMail = await tryOwnerMailbox({
+      ownerId,
+      to: 'customer@example.test',
+      subject: 'Book your visit - Mail Co',
+      text: 'Book your visit:\nhttps://plumbing.calljetai.com/book/abc',
+      html: '<p><a href="https://plumbing.calljetai.com/book/abc">Book your visit</a></p>',
+      fromName: 'Mail Co',
+    });
+    assert.equal(customerMail?.status, 'sent');
+    assert.match(lastRaw, new RegExp('^From: "?Mail Co"? <' + GMAIL.replace('.', '\\.') + '>', 'm'));
+    assert.match(lastRaw, new RegExp('^Reply-To: ' + GMAIL.replace('.', '\\.') + '$', 'm'));
+    assert.match(lastRaw, new RegExp('^List-Unsubscribe: <mailto:' + GMAIL.replace('.', '\\.') + '\\?subject=Unsubscribe>$', 'm'));
+    assert.match(lastRaw, /^Message-ID: <[^>]+@gmail\.com>$/m);
+    assert.match(lastRaw, /Content-Type: multipart\/alternative/);
+    assert.match(lastRaw, /Content-Type: text\/plain; charset=utf-8/);
+    assert.equal(lastRaw.includes('onrender.com'), false);
 
     const { resetDashboardEstimates, saveDashboardEstimate } = await import('./dashboardEstimates');
     resetDashboardEstimates();
