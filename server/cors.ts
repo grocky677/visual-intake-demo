@@ -4,8 +4,14 @@ import { isMode, type Mode } from '../shared/types';
 import { isConfiguredOwner, UNASSIGNED_OWNER_ID } from './ownerRegistry';
 import { isProduction } from './production';
 
-/** Jet Owner Dashboard. */
+/** Jet Owner Dashboard on Render. calljetai.com is the same dashboard host. */
 export const DASHBOARD_ORIGIN = 'https://noblezu-landing.onrender.com';
+
+/** Apex and www. www redirects to the apex; both are still sent as Origin. */
+export const CALLJET_LANDING_ORIGINS = ['https://calljetai.com', 'https://www.calljetai.com'] as const;
+
+/** Landing hosts that behave like the owner dashboard. Exact strings only. */
+const LANDING_ORIGINS: readonly string[] = [DASHBOARD_ORIGIN, ...CALLJET_LANDING_ORIGINS];
 
 /** The API host. Same-origin calls do not need CORS; this origin is still listed. */
 export const DEMO_ORIGIN = 'https://visual-intake-demo.onrender.com';
@@ -13,35 +19,44 @@ export const DEMO_ORIGIN = 'https://visual-intake-demo.onrender.com';
 /**
  * Active standalone trade sites. Electrical was taken down and is intentionally absent.
  * The personal jayver and johnpaul sites were removed.
+ * Each onrender host and its calljetai.com subdomain are one allowlist entry.
  */
-export const TRADE_SITE_ORIGINS: readonly string[] = [
-  'https://jet-hvac.onrender.com',
-  'https://jet-plumbing.onrender.com',
-  'https://jet-appliance-repair.onrender.com',
-  'https://jet-auto-body.onrender.com',
-  'https://jet-roofing.onrender.com',
-  'https://jet-fence.onrender.com',
-] as const;
+const TRADE_HOSTS: readonly { onrender: string; calljet: string; mode: Mode }[] = [
+  { onrender: 'https://jet-hvac.onrender.com', calljet: 'https://hvac.calljetai.com', mode: 'hvac' },
+  { onrender: 'https://jet-plumbing.onrender.com', calljet: 'https://plumbing.calljetai.com', mode: 'plumbing' },
+  { onrender: 'https://jet-appliance-repair.onrender.com', calljet: 'https://appliance.calljetai.com', mode: 'appliance-repair' },
+  { onrender: 'https://jet-auto-body.onrender.com', calljet: 'https://autobody.calljetai.com', mode: 'auto-body' },
+  { onrender: 'https://jet-roofing.onrender.com', calljet: 'https://roofing.calljetai.com', mode: 'roofing' },
+  { onrender: 'https://jet-fence.onrender.com', calljet: 'https://fence.calljetai.com', mode: 'fence' },
+];
+
+export const TRADE_SITE_ORIGINS: readonly string[] = TRADE_HOSTS.map((host) => host.onrender);
+export const CALLJET_TRADE_ORIGINS: readonly string[] = TRADE_HOSTS.map((host) => host.calljet);
 
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(?::\d+)?$/;
 
-/** Exact origins only. A name that merely starts with jet- is not trusted. */
-const ORIGIN_MODE: Record<string, Mode> = {
-  'https://jet-hvac.onrender.com': 'hvac',
-  'https://jet-plumbing.onrender.com': 'plumbing',
-  'https://jet-appliance-repair.onrender.com': 'appliance-repair',
-  'https://jet-auto-body.onrender.com': 'auto-body',
-  'https://jet-roofing.onrender.com': 'roofing',
-  'https://jet-fence.onrender.com': 'fence',
-};
+/** Exact origins only. A name that merely starts with jet- or ends with calljetai.com is not trusted. */
+const ORIGIN_MODE: Record<string, Mode> = {};
+/** calljetai hosts inherit the lead owner of the matching onrender origin. They are not separate map keys. */
+const LEAD_ORIGIN_ALIAS: Record<string, string> = {};
+for (const host of TRADE_HOSTS) {
+  ORIGIN_MODE[host.onrender] = host.mode;
+  ORIGIN_MODE[host.calljet] = host.mode;
+  LEAD_ORIGIN_ALIAS[host.calljet] = host.onrender;
+}
+for (const origin of CALLJET_LANDING_ORIGINS) LEAD_ORIGIN_ALIAS[origin] = DASHBOARD_ORIGIN;
+
+function isLandingOrigin(origin: string): boolean {
+  return LANDING_ORIGINS.includes(origin);
+}
 
 export const PUBLIC_CORS_METHODS = 'GET, POST, PATCH, DELETE, OPTIONS';
 export const PUBLIC_CORS_HEADERS = 'Content-Type, Authorization, X-Intake-Token, X-Jet-Session, X-Jet-CSRF';
 
-/** Dashboard origins that may send credentialed owner cookies. The production dashboard is always included. */
+/** Dashboard origins that may send credentialed owner cookies. The production dashboard and calljetai.com are always included. */
 export function isOwnerCredentialOrigin(origin: string | undefined | null): boolean {
   if (!origin) return false;
-  if (origin === DASHBOARD_ORIGIN) return true;
+  if (isLandingOrigin(origin)) return true;
   const extra = (process.env.OWNER_DASHBOARD_ORIGINS || '')
     .split(',')
     .map((item) => item.trim())
@@ -63,7 +78,7 @@ export function tradeLockedByOrigin(origin: string | undefined): Mode | null {
 
 export function isAllowedPublicOrigin(origin: string | undefined | null): boolean {
   if (!origin) return false;
-  if (origin === DASHBOARD_ORIGIN || origin === DEMO_ORIGIN) return true;
+  if (isLandingOrigin(origin) || origin === DEMO_ORIGIN) return true;
   if (!isProduction() && LOCAL.test(origin)) return true;
   return Boolean(tradeLockedByOrigin(origin));
 }
@@ -85,7 +100,7 @@ export function applyPublicCors(req: Request | IncomingMessage, res: Response): 
   let allow = publicCorsOrigin(raw || undefined);
   if (!raw && authorization) allow = null;
   if (allow) res.setHeader('Access-Control-Allow-Origin', allow);
-  if (raw === DASHBOARD_ORIGIN && allow === DASHBOARD_ORIGIN) {
+  if (allow && allow === raw && isOwnerCredentialOrigin(raw)) {
     res.setHeader('Access-Control-Allow-Credentials', 'true');
   }
   res.setHeader('Access-Control-Allow-Methods', PUBLIC_CORS_METHODS);
@@ -140,9 +155,22 @@ export function modeFromTradeLabel(value: string): Mode | null {
   return TRADE_LABELS[key] || null;
 }
 
+/**
+ * Used only when LEAD_OWNER_MAP is unset. Landing hosts route to owner "jet"
+ * when that login exists. Trade hosts are omitted on purpose so they stay
+ * unassigned, the same as the onrender trade sites.
+ * On Render, set LEAD_OWNER_MAP to this object plus any other existing keys.
+ * Do not add the trade subdomains.
+ */
+const DEFAULT_LEAD_OWNER_BY_ORIGIN: Record<string, string> = {
+  [DASHBOARD_ORIGIN]: 'jet',
+  'https://calljetai.com': 'jet',
+  'https://www.calljetai.com': 'jet',
+};
+
 function leadOwnerMap(): Record<string, string> {
   const raw = (process.env.LEAD_OWNER_MAP || '').trim();
-  if (!raw) return {};
+  if (!raw) return { ...DEFAULT_LEAD_OWNER_BY_ORIGIN };
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
@@ -156,6 +184,14 @@ function leadOwnerMap(): Record<string, string> {
   }
 }
 
+function mappedOwnerId(origin: string): string | undefined {
+  const map = leadOwnerMap();
+  if (map[origin]) return map[origin];
+  const alias = LEAD_ORIGIN_ALIAS[origin];
+  if (alias && map[alias]) return map[alias];
+  return undefined;
+}
+
 export type LeadAssignment = { ownerId: string; held: boolean };
 
 /**
@@ -167,7 +203,7 @@ export type LeadAssignment = { ownerId: string; held: boolean };
 export function assignLeadOwner(origin: string): LeadAssignment {
   const allowed = Boolean(origin) && isAllowedPublicOrigin(origin);
   if (!allowed) return { ownerId: UNASSIGNED_OWNER_ID, held: true };
-  const mapped = leadOwnerMap()[origin];
+  const mapped = mappedOwnerId(origin);
   if (mapped) {
     if (isConfiguredOwner(mapped)) return { ownerId: mapped, held: false };
     return { ownerId: UNASSIGNED_OWNER_ID, held: true };
