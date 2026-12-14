@@ -66,6 +66,12 @@ import {
 
 type RawRequest = Request & { rawBody?: Buffer };
 
+/** Hosts that serve only the API. PRIVATE_API_HOSTS is a comma list; api.calljetai.com by default. */
+function privateApiHosts(): Set<string> {
+  const raw = (process.env.PRIVATE_API_HOSTS || 'api.calljetai.com').split(',');
+  return new Set(raw.map((host) => host.trim().toLowerCase()).filter(Boolean));
+}
+
 export function createApp() {
   const app = express();
 app.disable('x-powered-by');
@@ -74,6 +80,24 @@ app.disable('x-powered-by');
 const trustHops = Number.parseInt(process.env.TRUST_PROXY_HOPS || '1', 10);
 app.set('trust proxy', Number.isFinite(trustHops) && trustHops >= 0 && trustHops <= 5 ? trustHops : 1);
 app.use(securityHeaders);
+// The dashboard's first-party API host (api.calljetai.com) only answers API calls.
+// It is never indexed, has a deny-all robots.txt, and every other path is a bare 404.
+app.use((req, res, next) => {
+  if (!privateApiHosts().has((req.hostname || '').toLowerCase())) {
+    next();
+    return;
+  }
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  if (req.path === '/robots.txt') {
+    res.status(200).type('text/plain').send('User-agent: *\nDisallow: /\n');
+    return;
+  }
+  if (req.path.startsWith('/api/') || req.path === '/healthz') {
+    next();
+    return;
+  }
+  res.status(404).end();
+});
 app.use((_req, res, next) => {
   const done = trackRequest();
   res.on('finish', done);
