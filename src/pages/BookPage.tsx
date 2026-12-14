@@ -203,9 +203,9 @@ export function BookPage() {
                   <span>I agree to a recorded AI assistant preparing this estimate.</span>
                 </label>
                 <p className="fine">
-                  <a href="https://noblezu-landing.onrender.com/privacy-policy.html">Privacy</a>
+                  <a href="https://calljetai.com/privacy-policy.html">Privacy</a>
                   {' · '}
-                  <a href="https://noblezu-landing.onrender.com/terms.html">Terms</a>
+                  <a href="https://calljetai.com/terms.html">Terms</a>
                 </p>
                 {formError && <p className="error-banner" role="alert">{formError}</p>}
                 <button type="submit" className="visit-submit" disabled={busy || start === null}>

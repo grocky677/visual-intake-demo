@@ -87,7 +87,7 @@ test('dashboard estimates API is empty, cors-open, and persists real quotes', as
     const preflight = await call(`${base}/api/dashboard/estimates`, { method: 'OPTIONS', origin: 'http://localhost:5173' });
     assert.equal(preflight.status, 204);
     assert.equal(preflight.origin, 'http://localhost:5173');
-    assert.match(preflight.methods || '', /GET, POST, PATCH, DELETE, OPTIONS/);
+    assert.match(preflight.methods || '', /GET, POST, PUT, PATCH, DELETE, OPTIONS/);
     assert.match(preflight.headers || '', /Content-Type/);
 
     const empty = await call(`${base}/api/dashboard/estimates`);

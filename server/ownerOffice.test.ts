@@ -498,3 +498,104 @@ test('owner:create documents the env steps and refuses production', () => {
   });
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('calljetai.com can preflight PUT and an unknown origin cannot', async () => {
+  const previous = {
+    logins: process.env.OWNER_LOGINS,
+    secret: process.env.DASHBOARD_AUTH_SECRET,
+  };
+  const ownerId = `cors${Date.now().toString(36)}`;
+  process.env.DASHBOARD_AUTH_SECRET = 'office-cors-secret';
+  process.env.OWNER_LOGINS = JSON.stringify([{
+    ownerId,
+    ownerName: 'CORS Co',
+    email: `${ownerId}@example.test`,
+    passwordSha256: hashHex('desk-password'),
+  }]);
+  resetRateLimits();
+  const { createApp } = await import('./app');
+  const server = http.createServer(createApp());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const origin = 'https://calljetai.com';
+  try {
+    const allowed = await fetch(`${base}/api/dashboard/office`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: origin,
+        'Access-Control-Request-Method': 'PUT',
+        'Access-Control-Request-Headers': 'content-type,x-jet-csrf',
+      },
+    });
+    assert.equal(allowed.status, 204);
+    assert.equal(allowed.headers.get('access-control-allow-origin'), origin);
+    assert.notEqual(allowed.headers.get('access-control-allow-origin'), '*');
+    assert.equal(allowed.headers.get('access-control-allow-credentials'), 'true');
+    assert.match(allowed.headers.get('access-control-allow-methods') || '', /GET, POST, PUT, PATCH, DELETE, OPTIONS/);
+    assert.match(allowed.headers.get('access-control-allow-headers') || '', /X-Jet-CSRF/);
+
+    const blocked = await fetch(`${base}/api/dashboard/office`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.example', 'Access-Control-Request-Method': 'PUT' },
+    });
+    assert.equal(blocked.headers.get('access-control-allow-origin'), null);
+    assert.notEqual(blocked.headers.get('access-control-allow-origin'), '*');
+
+    const login = await fetch(`${base}/api/dashboard/auth/login`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json', 'X-Jet-Session': 'cookie' },
+      body: JSON.stringify({ email: `${ownerId}@example.test`, password: 'desk-password' }),
+    });
+    assert.equal(login.status, 200);
+    assert.equal(login.headers.get('access-control-allow-origin'), origin);
+    const session = await login.json() as { csrfToken?: string };
+    const cookie = (login.headers.get('set-cookie') || '').split(';')[0];
+    assert.ok(session.csrfToken);
+    const headers = {
+      Origin: origin,
+      Cookie: cookie,
+      'Content-Type': 'application/json',
+      'X-Jet-CSRF': session.csrfToken || '',
+    };
+    const missingCsrf = await fetch(`${base}/api/dashboard/office`, {
+      method: 'PUT',
+      headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slotMinutes: 45 }),
+    });
+    assert.equal(missingCsrf.status, 403);
+    const saved = await fetch(`${base}/api/dashboard/office`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ slotMinutes: 45, quoteFollowups: false }),
+    });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.headers.get('access-control-allow-origin'), origin);
+    assert.equal(saved.headers.get('access-control-allow-credentials'), 'true');
+    const office = await saved.json() as { gmail: { status: string }; schedule: { slotMinutes: number; quoteFollowups: boolean } };
+    assert.equal(office.gmail.status, 'not_connected');
+    assert.equal(office.schedule.slotMinutes, 45);
+    assert.equal(office.schedule.quoteFollowups, false);
+    assert.equal(JSON.stringify(office).includes('desk-password'), false);
+    const calendar = await fetch(`${base}/api/dashboard/calendar`, { headers: { Origin: origin, Cookie: cookie } });
+    assert.equal(calendar.status, 200);
+    assert.ok(Array.isArray((await calendar.json() as { visits: unknown[] }).visits));
+    const connect = await fetch(`${base}/api/dashboard/gmail`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ gmail: 'owner@gmail.com', appPassword: 'short' }),
+    });
+    assert.equal(connect.status, 400);
+    const disconnect = await fetch(`${base}/api/dashboard/gmail/disconnect`, { method: 'POST', headers });
+    assert.equal(disconnect.status, 200);
+    assert.equal((await disconnect.json() as { gmail: { status: string } }).gmail.status, 'not_connected');
+    const cancel = await fetch(`${base}/api/dashboard/calendar/est_missing/cancel`, { method: 'POST', headers });
+    assert.equal(cancel.status, 404);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (previous.logins) process.env.OWNER_LOGINS = previous.logins;
+    else delete process.env.OWNER_LOGINS;
+    if (previous.secret) process.env.DASHBOARD_AUTH_SECRET = previous.secret;
+    else delete process.env.DASHBOARD_AUTH_SECRET;
+    resetRateLimits();
+  }
+});
