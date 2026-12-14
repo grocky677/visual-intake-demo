@@ -45,6 +45,12 @@ test('TRADE_SLUG=hvac OWNER_ID=jayver BUSINESS_NAME bakes the standalone site', 
   const unicodeApostrophe = businessName.replace(/'/g, '\\u0027');
   assert.ok(source.includes(businessName) || source.includes(escapedApostrophe) || source.includes(unicodeApostrophe));
   assert.match(source, /jayver/);
+  assert.match(source, /Open times/);
+  assert.match(source, /https:\/\/calljetai\.com\/privacy-policy\.html/);
+  assert.match(source, /https:\/\/calljetai\.com\/terms\.html/);
+  assert.doesNotMatch(source, /Arrival window/);
+  assert.doesNotMatch(source, /noblezu-landing\.onrender\.com/i);
+  assert.doesNotMatch(source, /716-402-6088/);
 
   const callPage = fs.readFileSync(path.join(root, 'src', 'pages', 'CallPage.tsx'), 'utf8');
   assert.match(callPage, /lockedBusinessName/);
@@ -85,4 +91,9 @@ test('auto-body trade build bakes JohnPaul and the shared API base', { timeout: 
   assert.ok(source.includes(businessName) || source.includes(businessName.replace(/'/g, "\\'")));
   assert.match(source, /johnpaul/);
   assert.match(source, /visual-intake-demo\.onrender\.com/);
+  assert.match(source, /Open times/);
+  assert.match(source, /https:\/\/calljetai\.com\/privacy-policy\.html/);
+  assert.doesNotMatch(source, /Arrival window/);
+  assert.doesNotMatch(source, /noblezu-landing\.onrender\.com/i);
+  assert.doesNotMatch(source, /716-402-6088/);
 });

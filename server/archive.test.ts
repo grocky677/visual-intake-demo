@@ -161,6 +161,18 @@ test('GET / is archived and the public API stays open to the trade sites', async
       assert.equal(briefs.origin, origin);
     }
 
+    for (const origin of CALLJET_TRADE_ORIGINS) {
+      const booking = await call('/api/booking/example-token', {
+        method: 'OPTIONS',
+        origin,
+        headers: { 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type' },
+      });
+      assert.equal(booking.status, 204, origin);
+      assert.equal(booking.origin, origin);
+      assert.notEqual(booking.origin, '*');
+      assert.match(booking.methods || '', /POST/);
+    }
+
     const dashboard = await call('/api/dashboard/estimates', { origin: DASHBOARD_ORIGIN });
     assert.equal(dashboard.status, 401);
     assert.equal(dashboard.origin, DASHBOARD_ORIGIN);

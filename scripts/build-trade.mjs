@@ -96,6 +96,24 @@ if (!bundle.includes(ownerId)) {
   console.error('Built JavaScript is missing the owner id');
   process.exit(1);
 }
+const bookingRequired = [
+  'Open times',
+  'https://calljetai.com/privacy-policy.html',
+  'https://calljetai.com/terms.html',
+];
+for (const text of bookingRequired) {
+  if (!bundle.includes(text)) {
+    console.error('Built JavaScript is missing the booking page text: ' + text);
+    process.exit(1);
+  }
+}
+const bookingBanned = [/Arrival window/, /noblezu-landing\.onrender\.com/i, /716-402-6088/];
+for (const pattern of bookingBanned) {
+  if (pattern.test(bundle)) {
+    console.error('Built JavaScript still contains ' + pattern);
+    process.exit(1);
+  }
+}
 
 const COPY_FILE = {
   hvac: 'hvac.ts',
