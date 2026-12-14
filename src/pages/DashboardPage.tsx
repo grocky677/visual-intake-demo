@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { EmbedPanel, PricebookPanel, UsagePanel } from '../components/DeskPanels';
+import { OwnerCalendar, OwnerSettings } from '../components/OwnerOffice';
 import { getConfig, getCrmSummary, listBriefs, saveBusinessName, type CrmSummary } from '../api';
 import { JobWorkspace } from '../components/JobWorkspace';
 import { Shell } from '../components/Shell';
@@ -39,7 +40,7 @@ export function DashboardPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState('');
-  const [tab, setTab] = useState<'jobs' | 'pricebook' | 'embed' | 'usage'>('jobs');
+  const [tab, setTab] = useState<'jobs' | 'calendar' | 'pricebook' | 'embed' | 'usage' | 'settings'>('jobs');
   const [slug, setSlug] = useState('noblezu-demo');
   const [role, setRole] = useState('');
   const navigate = useNavigate();
@@ -137,16 +138,18 @@ export function DashboardPage() {
           <p className="fine">{loading ? 'Loading jobs…' : `${briefs.length} in this view`}</p>
         </header>
         <div className="tabs" role="tablist">
-          {(['jobs', 'pricebook', 'embed', 'usage'] as const).map((id) => (
+          {(['jobs', 'calendar', 'pricebook', 'embed', 'usage', 'settings'] as const).map((id) => (
             <button key={id} type="button" className="chip" aria-pressed={tab === id} onClick={() => setTab(id)}>
-              {id === 'jobs' ? 'Jobs' : id === 'pricebook' ? 'Pricebook' : id === 'embed' ? 'Embed kit' : 'Usage'}
+              {id === 'jobs' ? 'Jobs' : id === 'calendar' ? 'Calendar' : id === 'pricebook' ? 'Pricebook' : id === 'embed' ? 'Embed kit' : id === 'usage' ? 'Usage' : 'Settings'}
             </button>
           ))}
           {role === 'super_admin' && <Link className="btn btn-ghost" to="/admin">Add business</Link>}
         </div>
+        {tab === 'calendar' && <OwnerCalendar />}
         {tab === 'pricebook' && <PricebookPanel />}
         {tab === 'embed' && <EmbedPanel slug={slug} />}
         {tab === 'usage' && <UsagePanel />}
+        {tab === 'settings' && <OwnerSettings />}
         <div hidden={tab !== 'jobs'}>
 
         {summary.spend.warn && (

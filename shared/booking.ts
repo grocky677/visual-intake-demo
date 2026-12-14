@@ -11,9 +11,11 @@ export type BookingStatus = 'pending' | 'booked' | 'cancelled';
 
 export type BookingHistoryEntry = {
   date: string;
-  window: BookingWindowId;
+  window: BookingWindowId | '';
   notes: string;
   bookedAt: string;
+  startAt?: string;
+  endAt?: string;
 };
 
 /** Stored on an estimate. `url` is added only on owner API responses. */
@@ -27,6 +29,11 @@ export type EstimateBooking = {
   bookedAt: string | null;
   cancelledAt: string | null;
   history: BookingHistoryEntry[];
+  /** Exact visit start, when the customer picked a slot or a legacy window was given a clock time. */
+  startAt?: string | null;
+  endAt?: string | null;
+  icsUid?: string;
+  icsSequence?: number;
 };
 
 export type NoticeChannelStatus = 'sent' | 'skipped' | 'not_configured' | 'failed';
@@ -71,8 +78,13 @@ export type PublicBookingView = {
     date: string;
     window: string;
     notes: string;
+    startAt?: string;
+    endAt?: string;
+    timeLabel?: string;
   };
   availableWindows: { id: BookingWindowId; label: string; hours: string }[];
+  slots?: { start: number; end: number; label: string; day: string }[];
+  horizonDays?: number;
 };
 
 export function isBookingWindow(value: string): value is BookingWindowId {

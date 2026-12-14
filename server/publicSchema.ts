@@ -143,6 +143,7 @@ export const realtimeBody = z.object({
 export const bookingBody = z.object({
   date: optionalText(20),
   window: optionalText(20),
+  start: z.union([z.number(), z.string().max(20)]).optional(),
   notes: optionalText(500),
   email: optionalText(160),
   phone: optionalText(40),

@@ -1,7 +1,8 @@
 import { CALLJET_LANDING_ORIGINS } from './cors';
 import { openDatabase } from './db';
 import { logError, logInfo, logWarn } from './log';
-import { UNASSIGNED_OWNER_ID } from './ownerRegistry';
+import { mailboxStatus } from './ownerGmail';
+import { accountById, UNASSIGNED_OWNER_ID } from './ownerRegistry';
 import { ownerReplyAddress, quoteMailConfigured, sendTransportMail } from './quoteNotifications';
 import { dailySendLimit } from './sendBudget';
 
@@ -168,7 +169,8 @@ export async function deliverOwnerLeadAlert(leadId: string): Promise<'sent' | 's
     if (!ownerId || ownerId === UNASSIGNED_OWNER_ID) return 'skipped';
     const ownerEmail = ownerReplyAddress(ownerId);
     if (!ownerEmail) return 'skipped';
-    if (!quoteMailConfigured()) return 'skipped';
+    const mailbox = await mailboxStatus(ownerId);
+    if (!quoteMailConfigured() && mailbox.status !== 'connected') return 'skipped';
     const allowed = await reserveAlertSend(ownerId);
     if (!allowed) {
       logWarn(`owner lead alert cap reached for ${ownerId}`);
@@ -188,6 +190,8 @@ export async function deliverOwnerLeadAlert(leadId: string): Promise<'sent' | 's
       text: built.text,
       html: built.html,
       fromName: 'Jet',
+      businessName: accountById(ownerId)?.ownerName || 'Jet',
+      ownerId,
     });
     if (channel.status === 'failed') {
       logError(`owner lead alert failed ${row.id}`);

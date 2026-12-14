@@ -304,13 +304,17 @@ function readBooking(value: unknown): EstimateBooking | null {
     for (const item of record.history) {
       const entry = asRecord(item);
       if (!entry) continue;
-      if (entry.window !== 'morning' && entry.window !== 'afternoon' && entry.window !== 'evening') continue;
+      const entryWindow = entry.window === 'morning' || entry.window === 'afternoon' || entry.window === 'evening' ? entry.window : '';
+      const entryStart = typeof entry.startAt === 'string' ? entry.startAt.slice(0, 40) : '';
+      if (!entryWindow && !entryStart) continue;
       if (typeof entry.date !== 'string' || typeof entry.bookedAt !== 'string') continue;
       history.push({
         date: entry.date.slice(0, 10),
-        window: entry.window,
+        window: entryWindow,
         notes: text(entry.notes, 500),
         bookedAt: entry.bookedAt.slice(0, 40),
+        ...(entryStart ? { startAt: entryStart } : {}),
+        ...(typeof entry.endAt === 'string' && entry.endAt ? { endAt: entry.endAt.slice(0, 40) } : {}),
       });
       if (history.length >= 12) break;
     }
@@ -325,6 +329,10 @@ function readBooking(value: unknown): EstimateBooking | null {
     bookedAt: typeof record.bookedAt === 'string' && record.bookedAt ? record.bookedAt.slice(0, 40) : null,
     cancelledAt: typeof record.cancelledAt === 'string' && record.cancelledAt ? record.cancelledAt.slice(0, 40) : null,
     history,
+    ...(typeof record.startAt === 'string' && record.startAt ? { startAt: record.startAt.slice(0, 40) } : {}),
+    ...(typeof record.endAt === 'string' && record.endAt ? { endAt: record.endAt.slice(0, 40) } : {}),
+    ...(typeof record.icsUid === 'string' && record.icsUid ? { icsUid: record.icsUid.slice(0, 200) } : {}),
+    ...(typeof record.icsSequence === 'number' && Number.isFinite(record.icsSequence) ? { icsSequence: Math.max(0, Math.floor(record.icsSequence)) } : {}),
   };
 }
 
@@ -760,6 +768,10 @@ export function patchOwnerEstimate(
   return patchDashboardEstimate(id, body);
 }
 
+export function listOwnerEstimates(ownerId: string): StoredEstimate[] {
+  return listStored(ownerId, 'active');
+}
+
 function listStored(ownerId = DEFAULT_OWNER_ID, view: 'active' | 'deleted' = 'active'): StoredEstimate[] {
   const owner = normalizeOwnerId(ownerId);
   return load()
@@ -971,7 +983,7 @@ export function saveCustomerBooking(
 ): StoredEstimate | null {
   const existing = findEstimate(id);
   if (!existing || isInactiveEstimate(existing)) return null;
-  return updateEstimateRecord(id, {
+  const saved = updateEstimateRecord(id, {
     booking,
     status: 'booked',
     approvedAt: existing.approvedAt || new Date().toISOString(),
@@ -979,6 +991,10 @@ export function saveCustomerBooking(
     phone: existing.phone || contact.phone,
     notifications: [...(existing.notifications || []), notification].slice(-40),
   });
+  void import('./followups').then((mod) => mod.onBookingChanged(id)).catch((error) => {
+    logError(error instanceof Error ? error.message : 'follow-up schedule failed');
+  });
+  return saved;
 }
 
 export function clearDashboardEstimates(ownerId = DEFAULT_OWNER_ID): number {
@@ -1608,6 +1624,11 @@ export function mountDashboardApi(app: Express): void {
               notifiedAt: latest.notifiedAt || new Date().toISOString(),
               notifications: [...(latest.notifications || []), notificationResult].slice(-40),
             });
+            if (notificationResult.email.status === 'sent') {
+              void import('./followups').then((mod) => mod.scheduleQuoteFollowups(current.id)).catch((error) => {
+                logError(error instanceof Error ? error.message : 'follow-up schedule failed');
+              });
+            }
             logInfo(`quote notice ${current.id} owner ${session.ownerId} email ${notificationResult.email.status}`);
           }
         } catch (error) {
@@ -1616,6 +1637,10 @@ export function mountDashboardApi(app: Express): void {
       }
     }
     const row = findEstimate(result.estimate.id);
+    if (row?.booking?.status === 'cancelled') {
+      void import('./appointments').then((mod) => mod.releaseEstimate(row.id)).catch(() => undefined);
+      void import('./followups').then((mod) => mod.onBookingChanged(row.id)).catch(() => undefined);
+    }
     res.json({ estimate: row ? presentEstimate(row, req) : result.estimate, notificationResult });
   });
 

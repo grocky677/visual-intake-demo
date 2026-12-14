@@ -4,8 +4,9 @@ import tls from 'node:tls';
 import { bookingWindowLabel } from '../shared/booking';
 import type { EstimateNotification, NoticeChannel, NoticeChannelStatus } from '../shared/booking';
 import { formatVisitDate } from './bookingLink';
-import { logError, logInfo } from './log';
+import { logError, logInfo, logWarn } from './log';
 import { accountById, UNASSIGNED_OWNER_ID } from './ownerRegistry';
+import { reserveOwnerSend } from './sendBudget';
 
 /**
  * Customer email and SMS sent when an owner approves a quote from the dashboard.
@@ -229,13 +230,40 @@ async function sendTwilio(to: string, body: string): Promise<NoticeChannel> {
   }
 }
 
-type OutgoingMail = { subject: string; text: string; html?: string; fromName?: string; replyTo?: string };
+type OutgoingMail = {
+  subject: string;
+  text: string;
+  html?: string;
+  fromName?: string;
+  replyTo?: string;
+  ownerId?: string;
+  /** Used as the From name when the message goes out through the owner's Gmail. */
+  businessName?: string;
+  calendar?: { method: 'REQUEST' | 'CANCEL'; body: string };
+};
 
 async function sendEmail(to: string, mail: OutgoingMail): Promise<NoticeChannel> {
-  const transport = mailTransport();
-  if (!transport) return { to, status: 'not_configured', error: emailConfigNote() };
   const fromName = (mail.fromName || 'Jet').replace(/[\r\n"]/g, '').trim() || 'Jet';
   const replyTo = cleanReplyTo(mail.replyTo);
+  if (mail.ownerId) {
+    try {
+      const { tryOwnerMailbox } = await import('./ownerGmail');
+      const owned = await tryOwnerMailbox({
+        ownerId: mail.ownerId,
+        to,
+        subject: mail.subject,
+        text: mail.text,
+        html: mail.html,
+        fromName: mail.businessName || fromName,
+        calendar: mail.calendar,
+      });
+      if (owned) return owned;
+    } catch (error) {
+      logError(error instanceof Error ? 'owner gmail send failed' : 'owner gmail send failed');
+    }
+  }
+  const transport = mailTransport();
+  if (!transport) return { to, status: 'not_configured', error: emailConfigNote() };
   try {
     if (transport.kind === 'resend') {
       const response = await fetcher('https://api.resend.com/emails', {
@@ -248,6 +276,7 @@ async function sendEmail(to: string, mail: OutgoingMail): Promise<NoticeChannel>
           text: mail.text,
           ...(mail.html ? { html: mail.html } : {}),
           ...(replyTo ? { reply_to: replyTo } : {}),
+          ...(mail.calendar ? { attachments: [{ filename: 'visit.ics', content: Buffer.from(mail.calendar.body, 'utf8').toString('base64') }] } : {}),
         }),
         signal: AbortSignal.timeout(8000),
       });
@@ -265,6 +294,16 @@ async function sendEmail(to: string, mail: OutgoingMail): Promise<NoticeChannel>
           subject: mail.subject,
           content: [{ type: 'text/plain', value: mail.text }, ...(mail.html ? [{ type: 'text/html', value: mail.html }] : [])],
           ...(replyTo ? { reply_to: { email: replyTo } } : {}),
+          ...(mail.calendar
+            ? {
+              attachments: [{
+                content: Buffer.from(mail.calendar.body, 'utf8').toString('base64'),
+                filename: 'visit.ics',
+                type: 'text/calendar',
+                disposition: 'attachment',
+              }],
+            }
+            : {}),
         }),
         signal: AbortSignal.timeout(8000),
       });
@@ -273,8 +312,8 @@ async function sendEmail(to: string, mail: OutgoingMail): Promise<NoticeChannel>
       return { to, status: 'sent', providerId };
     }
     const messageId = `<${Date.now().toString(36)}.${randomBytes(6).toString('hex')}@${transport.from.split('@')[1] || 'jet'}>`;
-    const built = finalize({ fromName, fromAddress: transport.from, to, subject: mail.subject, text: mail.text, html: mail.html || '', messageId, replyTo });
-    await smtpSend({ host: transport.host, port: transport.port, secure: transport.secure, user: transport.user, pass: transport.pass, from: transport.from, to, data: built.raw });
+    const built = finalize({ fromName, fromAddress: transport.from, to, subject: mail.subject, text: mail.text, html: mail.html || '', messageId, replyTo, calendar: mail.calendar });
+    await deliverSmtp({ host: transport.host, port: transport.port, secure: transport.secure, user: transport.user, pass: transport.pass, from: transport.from, to, data: built.raw });
     return { to, status: 'sent', providerId: messageId };
   } catch (error) {
     logError('quote email failed');
@@ -362,25 +401,48 @@ export async function sendQuoteApprovalNotice(input: ApprovalNoticeInput): Promi
     smsText = copy.message;
   }
   const replyTo = ownerReplyAddress(input.ownerId);
+  const outgoing: OutgoingMail = replyTo ? { ...mail, replyTo, ownerId: input.ownerId } : { ...mail, ownerId: input.ownerId };
   const [sms, email] = await Promise.all([
     input.allowSms === true ? smsChannel(input.customerPhone, smsText) : Promise.resolve({ to: '', status: 'skipped' as const }),
-    emailChannel(input.customerEmail, replyTo ? { ...mail, replyTo } : mail),
+    emailChannel(input.customerEmail, outgoing),
   ]);
   logInfo(`quote approval notice sms=${sms.status} email=${email.status}`);
   return entryFor('quote_approved', business, mail.subject, mail.text, email, sms, input.bookingUrl);
 }
 
-/** Booking confirmation: email only. SMS is recorded as skipped. */
+/** Booking confirmation: email only. SMS is recorded as skipped. The owner gets the same invite. */
 export async function sendBookingConfirmationNotice(input: BookingMailInput): Promise<QuoteNotification> {
   const built = buildBookingMail(input);
   const replyTo = ownerReplyAddress(input.ownerId);
-  const email = await emailChannel(input.to, {
+  const outgoing: OutgoingMail = {
     subject: built.subject,
     text: built.text,
     html: built.html,
     fromName: built.fromName,
+    ownerId: input.ownerId,
     ...(replyTo ? { replyTo } : {}),
-  });
+    ...(input.ics ? { calendar: { method: input.icsMethod === 'CANCEL' ? 'CANCEL' as const : 'REQUEST' as const, body: input.ics } } : {}),
+  };
+  let email: NoticeChannel;
+  if (input.ownerId) {
+    const allowed = await reserveOwnerSend(input.ownerId);
+    email = allowed
+      ? await emailChannel(input.to, outgoing)
+      : { to: input.to, status: 'skipped', error: 'Daily send limit reached.' };
+  } else {
+    email = await emailChannel(input.to, outgoing);
+  }
+  const owner = ownerReplyAddress(input.ownerId);
+  const customer = input.to.trim().toLowerCase();
+  if (owner && owner !== customer && email.status !== 'skipped') {
+    const allowed = input.ownerId ? await reserveOwnerSend(input.ownerId) : true;
+    if (allowed) {
+      const copy = await emailChannel(owner, outgoing);
+      logInfo(`booking invite to owner email=${copy.status}`);
+    } else {
+      logWarn(`daily send limit reached before the owner invite for ${input.ownerId || 'owner'}`);
+    }
+  }
   const sms: NoticeChannel = { to: '', status: 'skipped' };
   logInfo(`booking confirmation notice email=${email.status}`);
   return entryFor('booking_confirmed', input.businessName, built.subject, built.text, email, sms, input.bookingUrl);
@@ -405,6 +467,12 @@ export type BookingMailInput = ApprovalMailInput & {
   notes: string;
   /** Dashboard owner id. Reply-To is that owner's email when one is configured. */
   ownerId?: string;
+  startMs?: number;
+  endMs?: number;
+  timeLabel?: string;
+  googleUrl?: string;
+  ics?: string;
+  icsMethod?: 'REQUEST' | 'CANCEL';
 };
 
 export type BuiltMail = {
@@ -505,38 +573,50 @@ export function buildApprovalMail(input: ApprovalMailInput, fromAddress = envelo
 
 export function buildBookingMail(input: BookingMailInput, fromAddress = envelopeAddress()): BuiltMail {
   const fromName = emailFromName(input.businessName);
-  const subject = `Your visit is booked - ${input.businessName}`;
-  const when = formatVisitDate(input.date);
+  const cancelled = input.icsMethod === 'CANCEL';
+  const subject = cancelled ? `Your visit was cancelled - ${input.businessName}` : `Your visit is booked - ${input.businessName}`;
+  const lead = cancelled ? `Your visit with ${input.businessName} was cancelled.` : `Your visit with ${input.businessName} is booked.`;
+  const when = input.timeLabel || formatVisitDate(input.date);
   const windowLabel = bookingWindowLabel(input.window) || input.window;
   const lines = [
     greeting(input.customerName),
     '',
-    `Your visit with ${input.businessName} is booked.`,
+    lead,
     '',
     when,
-    windowLabel,
   ];
+  if (windowLabel) lines.push(windowLabel);
   if (input.notes) lines.push('', `Notes: ${input.notes}`);
+  if (input.googleUrl) lines.push('', 'Add to Google Calendar:', input.googleUrl);
   lines.push('', 'Need a different time? Open the same link:', input.bookingUrl, '', 'Sent with Jet');
   const html = shell(`
     <p style="margin:0 0 8px;letter-spacing:0.16em;text-transform:uppercase;font-family:Arial,sans-serif;font-size:11px;color:#8a7340;">Jet</p>
     <p style="margin:0 0 12px;font-size:16px;">${escapeHtml(greeting(input.customerName))}</p>
-    <p style="margin:0 0 16px;font-size:16px;line-height:1.45;">Your visit with ${escapeHtml(input.businessName)} is booked.</p>
+    <p style="margin:0 0 16px;font-size:16px;line-height:1.45;">${escapeHtml(lead)}</p>
     <p style="margin:0;font-size:22px;">${escapeHtml(when)}</p>
-    <p style="margin:4px 0 16px;font-family:Arial,sans-serif;font-size:16px;">${escapeHtml(windowLabel)}</p>
+    ${windowLabel ? `<p style="margin:4px 0 16px;font-family:Arial,sans-serif;font-size:16px;">${escapeHtml(windowLabel)}</p>` : ''}
     ${input.notes ? `<p style="margin:0 0 16px;font-family:Arial,sans-serif;font-size:14px;">Notes: ${escapeHtml(input.notes)}</p>` : ''}
+    ${input.googleUrl ? `<p style="margin:0 0 16px;font-family:Arial,sans-serif;font-size:14px;"><a href="${escapeHtml(input.googleUrl)}">Add to Google Calendar</a></p>` : ''}
     <p style="margin:20px 0;">${button(input.bookingUrl, 'Change this visit')}</p>
     <p style="margin:0;font-family:Arial,sans-serif;font-size:13px;word-break:break-all;"><a href="${escapeHtml(input.bookingUrl)}">${escapeHtml(input.bookingUrl)}</a></p>
   `);
-  return finalize({ fromName, fromAddress, to: input.to, subject, text: lines.join('\n'), html });
+  return finalize({
+    fromName,
+    fromAddress,
+    to: input.to,
+    subject,
+    text: lines.join('\n'),
+    html,
+    ...(input.ics ? { calendar: { method: input.icsMethod === 'CANCEL' ? 'CANCEL' as const : 'REQUEST' as const, body: input.ics } } : {}),
+  });
 }
 
 function dotStuff(raw: string): string {
   return raw.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n').split('\r\n').map((line) => (line.startsWith('.') ? `.${line}` : line)).join('\r\n');
 }
 
-function finalize(input: Omit<BuiltMail, 'raw'> & { messageId?: string; replyTo?: string }): BuiltMail {
-  const { messageId, replyTo, ...rest } = input;
+function finalize(input: Omit<BuiltMail, 'raw'> & { messageId?: string; replyTo?: string; calendar?: { method: 'REQUEST' | 'CANCEL'; body: string } }): BuiltMail {
+  const { messageId, replyTo, calendar, ...rest } = input;
   const reply = cleanReplyTo(replyTo);
   const top = [
     `From: ${formatFromHeader(input.fromName, input.fromAddress)}`,
@@ -547,13 +627,12 @@ function finalize(input: Omit<BuiltMail, 'raw'> & { messageId?: string; replyTo?
     ...(messageId ? [`Message-ID: ${messageId}`] : []),
     'MIME-Version: 1.0',
   ];
-  if (!input.html) {
+  if (!input.html && !calendar) {
     const raw = dotStuff([...top, 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: 8bit', '', input.text, ''].join('\r\n'));
     return { ...rest, raw };
   }
   const boundary = `jet_${randomBytes(12).toString('hex')}`;
-  const lines = [
-    ...top,
+  const alternative = [
     `Content-Type: multipart/alternative; boundary="${boundary}"`,
     '',
     `--${boundary}`,
@@ -561,15 +640,62 @@ function finalize(input: Omit<BuiltMail, 'raw'> & { messageId?: string; replyTo?
     'Content-Transfer-Encoding: 8bit',
     '',
     input.text,
-    `--${boundary}`,
-    'Content-Type: text/html; charset=utf-8',
-    'Content-Transfer-Encoding: 8bit',
-    '',
-    input.html,
+    ...(input.html
+      ? [
+        `--${boundary}`,
+        'Content-Type: text/html; charset=utf-8',
+        'Content-Transfer-Encoding: 8bit',
+        '',
+        input.html,
+      ]
+      : []),
     `--${boundary}--`,
+  ];
+  if (!calendar) {
+    return { ...rest, raw: dotStuff([...top, ...alternative, ''].join('\r\n')) };
+  }
+  const mixed = `jetmix_${randomBytes(12).toString('hex')}`;
+  const lines = [
+    ...top,
+    `Content-Type: multipart/mixed; boundary="${mixed}"`,
+    '',
+    `--${mixed}`,
+    ...alternative,
+    `--${mixed}`,
+    `Content-Type: text/calendar; charset=utf-8; method=${calendar.method}`,
+    'Content-Transfer-Encoding: 8bit',
+    'Content-Disposition: attachment; filename="visit.ics"',
+    '',
+    calendar.body,
+    `--${mixed}--`,
     '',
   ];
   return { ...rest, raw: dotStuff(lines.join('\r\n')) };
+}
+
+export function renderMail(input: {
+  fromName: string;
+  fromAddress: string;
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+  replyTo?: string;
+  calendar?: { method: 'REQUEST' | 'CANCEL'; body: string };
+}): string {
+  const domain = input.fromAddress.split('@')[1] || 'jet';
+  const messageId = `<${Date.now().toString(36)}.${randomBytes(6).toString('hex')}@${domain}>`;
+  return finalize({
+    fromName: input.fromName,
+    fromAddress: input.fromAddress,
+    to: input.to,
+    subject: input.subject,
+    text: input.text,
+    html: input.html || '',
+    replyTo: input.replyTo,
+    messageId,
+    calendar: input.calendar,
+  }).raw;
 }
 
 export function quoteMailConfigured(): boolean {
@@ -635,7 +761,7 @@ function openSocket(host: string, port: number, secure: boolean): Promise<net.So
   });
 }
 
-async function smtpSend(input: {
+export async function deliverSmtp(input: {
   host: string;
   port: number;
   secure: boolean;

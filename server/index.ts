@@ -5,6 +5,7 @@ import { originAllowed, attachRelay } from './relay';
 import { attachRealtimeRelay } from './realtimeRelay';
 import { inflightRequests, waitForDrain } from './lifecycle';
 import { logError, logInfo, logWarn } from './log';
+import { startFollowupWorker, stopFollowupWorker } from './followups';
 import { startQuoteWorker, stopQuoteWorker } from './queue';
 import { runtimeBusinessName } from './siteConfig';
 import { businessNameNow, closeDb, openDb } from './store';
@@ -74,6 +75,7 @@ sockets.on('connection', (socket, request) => {
 const port = Number(process.env.PORT) || 3000;
 let stopping = false;
 const stopWorker = startQuoteWorker();
+let stopFollowups: () => void = () => undefined;
 
 async function main(): Promise<void> {
   const boot = productionBootError();
@@ -83,6 +85,7 @@ async function main(): Promise<void> {
   }
   if (boot) logWarn(boot);
   await openDb();
+  stopFollowups = startFollowupWorker();
   try {
     await hydrateEstimates();
     runBootLeadCleanup();
@@ -109,6 +112,8 @@ function shutdown(signal: string): void {
   logInfo(`received ${signal}, draining`);
   stopWorker();
   stopQuoteWorker();
+  stopFollowupWorker();
+  stopFollowups();
   for (const socket of sockets.clients) socket.close(1001, 'draining');
   for (const socket of realtimeSockets.clients) socket.close(1001, 'draining');
   server.close(() => {
