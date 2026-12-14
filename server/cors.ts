@@ -50,7 +50,7 @@ function isLandingOrigin(origin: string): boolean {
   return LANDING_ORIGINS.includes(origin);
 }
 
-export const PUBLIC_CORS_METHODS = 'GET, POST, PATCH, DELETE, OPTIONS';
+export const PUBLIC_CORS_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
 export const PUBLIC_CORS_HEADERS = 'Content-Type, Authorization, X-Intake-Token, X-Jet-Session, X-Jet-CSRF';
 
 /** Dashboard origins that may send credentialed owner cookies. The production dashboard and calljetai.com are always included. */

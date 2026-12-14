@@ -148,7 +148,7 @@ test('GET / is archived and the public API stays open to the trade sites', async
       const preflight = await call('/api/realtime/session', { method: 'OPTIONS', origin });
       assert.equal(preflight.status, 204, origin);
       assert.equal(preflight.origin, origin);
-      assert.match(preflight.methods || '', /GET, POST, PATCH, DELETE, OPTIONS/);
+      assert.match(preflight.methods || '', /GET, POST, PUT, PATCH, DELETE, OPTIONS/);
       assert.match(preflight.headers || '', /Content-Type/);
       assert.match(preflight.headers || '', /X-Intake-Token/);
 
