@@ -22,6 +22,7 @@ export function isPublicApi(req: Request): boolean {
   if ((method === 'GET' || method === 'POST') && /^\/followups\/unsubscribe\/[^/]+$/.test(path)) return true;
   if (method === 'POST' && path === '/webhooks/twilio/sms') return true;
   if ((method === 'GET' || method === 'POST') && /^\/booking\/[^/]+$/.test(path)) return true;
+  if (method === 'POST' && /^\/booking\/[^/]+\/accept$/.test(path)) return true;
   return false;
 }
 

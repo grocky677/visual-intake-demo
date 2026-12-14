@@ -1,6 +1,16 @@
 import type { Sql } from './db';
 import { openDatabase } from './db';
 
+async function addColumn(db: Sql, statement: string): Promise<void> {
+  try {
+    await db.exec(statement);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/duplicate column|already exists/i.test(message)) return;
+    throw error;
+  }
+}
+
 let ready: Promise<void> | null = null;
 
 function ddl(kind: Sql['kind'], statement: string): string {
@@ -44,7 +54,6 @@ export async function ensureOwnerTables(): Promise<Sql> {
           ics_sequence INTEGER NOT NULL DEFAULT 0,
           updated_at TEXT NOT NULL
         )`,
-        `CREATE UNIQUE INDEX IF NOT EXISTS appointments_booked_start ON appointments(owner_id, start_ms) WHERE status = 'booked'`,
         `CREATE INDEX IF NOT EXISTS appointments_estimate ON appointments(estimate_id, status)`,
         `CREATE TABLE IF NOT EXISTS followup_jobs (
           id TEXT PRIMARY KEY,
@@ -67,6 +76,11 @@ export async function ensureOwnerTables(): Promise<Sql> {
       for (const statement of statements) {
         await db.exec(ddl(db.kind, statement));
       }
+      await db.exec('DROP INDEX IF EXISTS appointments_booked_start');
+      await db.exec(
+        `CREATE UNIQUE INDEX IF NOT EXISTS appointments_active_start ON appointments(owner_id, start_ms) WHERE status IN ('booked', 'requested', 'proposed')`,
+      );
+      await addColumn(db, 'ALTER TABLE owner_schedules ADD COLUMN require_approval INTEGER NOT NULL DEFAULT 1');
     })().catch((error) => {
       ready = null;
       throw error;

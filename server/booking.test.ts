@@ -497,6 +497,10 @@ test('approval creates a booking token, customers can book, and delete stays per
     const tradeApp = fs.readFileSync(path.join(path.resolve(new URL('..', import.meta.url).pathname), 'src', 'TradeApp.tsx'), 'utf8');
     assert.match(tradeApp, /\/book\/:token/);
     assert.match(page, /type="date"/);
+    assert.match(page, /Request sent/);
+    assert.match(page, /Held for you/);
+    assert.match(page, /Suggested time/);
+    assert.match(page, /You're booked/);
     assert.doesNotMatch(page, /useCallSession|getUserMedia|Noblezu|Ember/);
     assert.doesNotMatch(tradeApp, /Noblezu|Ember/);
   } finally {
@@ -523,6 +527,407 @@ test('approval creates a booking token, customers can book, and delete stays per
     restore('SMTP_USER', previous.smtpUser);
     restore('EMAIL_FROM_NAME', previous.name);
     restore('BOOKING_BASE_URL', previous.base);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('owner approval holds a slot, then approve, propose, accept, decline, and expiry', async () => {
+  const stamp = Date.now().toString(36);
+  const ownerId = `appr${stamp}`.slice(0, 40);
+  const otherId = `oth${stamp}`.slice(0, 40);
+  const ownerEmail = `owner.${stamp}@example.test`;
+  const otherEmail = `other.${stamp}@example.test`;
+  const hash = 'ab'.repeat(32);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vi-approve-'));
+  const previous = {
+    path: process.env.DASHBOARD_ESTIMATES_PATH,
+    secret: process.env.DASHBOARD_AUTH_SECRET,
+    logins: process.env.OWNER_LOGINS,
+    resend: process.env.RESEND_API_KEY,
+    from: process.env.RESEND_FROM,
+    alerts: process.env.OWNER_BOOKING_ALERTS,
+    cap: process.env.DAILY_SEND_LIMIT_PER_OWNER,
+  };
+  process.env.DASHBOARD_ESTIMATES_PATH = path.join(dir, 'estimates.json');
+  process.env.DASHBOARD_AUTH_SECRET = 'approval-test-secret';
+  process.env.RESEND_API_KEY = 're_test_key';
+  process.env.RESEND_FROM = 'quotes@example.test';
+  process.env.DAILY_SEND_LIMIT_PER_OWNER = '200';
+  delete process.env.OWNER_BOOKING_ALERTS;
+  process.env.OWNER_LOGINS = JSON.stringify([
+    { ownerId, ownerName: 'Zutai Test Plumbing', email: ownerEmail, passwordSha256: hash },
+    { ownerId: otherId, ownerName: 'Other Co', email: otherEmail, passwordSha256: hash },
+  ]);
+  resetRateLimits();
+  const mails: { to: string; subject: string; text: string; html: string; replyTo: string; attachments: number }[] = [];
+  const quotes = await import('./quoteNotifications');
+  quotes.setQuoteNotificationFetcher(async (_url, init) => {
+    const json = JSON.parse(String(init?.body || '{}')) as {
+      to?: string[];
+      subject?: string;
+      text?: string;
+      html?: string;
+      reply_to?: string;
+      attachments?: unknown[];
+    };
+    mails.push({
+      to: String(json.to?.[0] || ''),
+      subject: String(json.subject || ''),
+      text: String(json.text || ''),
+      html: String(json.html || ''),
+      replyTo: String(json.reply_to || ''),
+      attachments: Array.isArray(json.attachments) ? json.attachments.length : 0,
+    });
+    return new Response(JSON.stringify({ id: 're_approval' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  });
+  const dash = await import('./dashboardEstimates');
+  dash.resetDashboardEstimates();
+  const link = await import('./bookingLink');
+  const follow = await import('./followups');
+  const holds = await import('./bookingHolds');
+  const scheduleMod = await import('./ownerSchedule');
+  const auth = await import('./dashboardAuth');
+  let nudges = 0;
+  follow.setFollowupSender(async () => {
+    nudges += 1;
+    return 'sent';
+  });
+  const { createApp } = await import('./app');
+  const server = http.createServer(createApp());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const bearer = auth.issueOwnerToken(ownerId, ownerEmail);
+  const otherBearer = auth.issueOwnerToken(otherId, otherEmail);
+
+  function customerMail(to: string) {
+    return mails.filter((mail) => mail.to === to);
+  }
+  function withInvite(to: string) {
+    return customerMail(to).filter((mail) => mail.attachments > 0);
+  }
+
+  function seed(name: string, email: string) {
+    const saved = dash.saveDashboardEstimate({
+      ownerId,
+      sessionId: `visit-${email}`,
+      customerName: name,
+      customerEmail: email,
+      email,
+      phone: '555-0148',
+      customerPhone: '555-0148',
+      address: '18 Maple Street',
+      trade: 'Plumbing',
+      issueTitle: 'Leaking pipe',
+      issueSummary: 'Pipe under the sink',
+      total: 240,
+      status: 'approved',
+    });
+    const booking = link.ensurePendingBooking(null);
+    dash.updateEstimateRecord(saved.estimate.id, {
+      status: 'approved',
+      email,
+      customerEmail: email,
+      phone: '555-0148',
+      customerPhone: '555-0148',
+      address: '18 Maple Street',
+      total: 240,
+      issueTitle: 'Leaking pipe',
+      booking,
+    });
+    return { id: saved.estimate.id, token: booking.token, email };
+  }
+
+  async function api(url: string, init?: RequestInit & { token?: string }) {
+    const head = new Headers(init?.headers);
+    if (init?.body && !head.has('Content-Type')) head.set('Content-Type', 'application/json');
+    if (init?.token) head.set('Authorization', `Bearer ${init.token}`);
+    const response = await fetch(url, { ...init, headers: head });
+    const text = await response.text();
+    return {
+      status: response.status,
+      body: text ? JSON.parse(text) as Record<string, unknown> : {},
+    };
+  }
+
+  try {
+    assert.equal(holds.HOLD_REMINDER_HOURS, 4);
+    assert.equal(holds.HOLD_EXPIRY_HOURS, 24);
+    const office = await api(`${base}/api/dashboard/office`, { token: bearer });
+    assert.equal(office.status, 200);
+    assert.equal((office.body.schedule as { requireBookingApproval: boolean }).requireBookingApproval, true);
+
+    const ada = seed('Ada Lovelace', `ada.${stamp}@example.test`);
+    dash.updateEstimateRecord(ada.id, { notifiedAt: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString() });
+    await follow.scheduleQuoteFollowups(ada.id);
+    const open = await api(`${base}/api/booking/${ada.token}`);
+    assert.equal(open.status, 200);
+    assert.equal(open.body.requiresApproval, true);
+    const slots = (open.body.slots as { start: number; label: string }[]).filter((slot) => slot.start > Date.now() + 26 * 60 * 60 * 1000);
+    assert.ok(slots.length >= 12);
+    const beforeRequest = mails.length;
+    const requested = await api(`${base}/api/booking/${ada.token}`, {
+      method: 'POST',
+      body: JSON.stringify({ start: slots[0].start, notes: 'Gate code 1234' }),
+    });
+    assert.equal(requested.status, 200);
+    const requestedBooking = (requested.body.booking as { status: string; notes: string });
+    assert.equal(requestedBooking.status, 'requested');
+    assert.equal(requestedBooking.notes, 'Gate code 1234');
+    assert.equal((requested.body as { status: string }).status, 'approved');
+    const freshMails = mails.slice(beforeRequest);
+    const adaRequest = freshMails.find((mail) => mail.to === ada.email);
+    assert.ok(adaRequest);
+    assert.match(adaRequest.text, /not confirmed yet/);
+    assert.match(adaRequest.text, /View or change/);
+    assert.equal(adaRequest.attachments, 0);
+    assert.equal(adaRequest.replyTo, ownerEmail);
+    assert.doesNotMatch(`${adaRequest.subject}\n${adaRequest.text}`, /Your visit is booked|BEGIN:VCALENDAR/);
+    const alert = freshMails.find((mail) => mail.to === ownerEmail && mail.subject.startsWith('New booking request'));
+    assert.ok(alert);
+    assert.match(alert.text, /https:\/\/calljetai\.com\/dashboard#\/bookings\?request=/);
+    assert.match(alert.html, /Review and approve/);
+    assert.equal(alert.attachments, 0);
+    assert.doesNotMatch(`${alert.text}\n${alert.html}`, /Noblezu|Ember/);
+    await follow.processFollowups(Date.now());
+    assert.equal(nudges, 0);
+    const tables = await import('./ownerTables');
+    const db = await tables.ensureOwnerTables();
+    const quoteJobs = await db.all<{ kind: string; status: string }>(
+      'SELECT kind, status FROM followup_jobs WHERE estimate_id = ?',
+      [ada.id],
+    );
+    assert.equal(quoteJobs.some((job) => job.kind.startsWith('quote_') && job.status === 'pending'), false);
+
+    const hidden = await scheduleMod.slotsForOwner(ownerId);
+    assert.equal(hidden.slots.some((slot) => slot.start === slots[0].start), false);
+    const ownView = await api(`${base}/api/booking/${ada.token}`);
+    const ownSlots = ownView.body.slots as { start: number }[];
+    assert.equal(ownSlots.some((slot) => slot.start === slots[0].start), true);
+
+    const unauth = await api(`${base}/api/dashboard/calendar/${ada.id}/approve`, { method: 'POST' });
+    assert.equal(unauth.status, 401);
+    const cross = await api(`${base}/api/dashboard/calendar/${ada.id}/approve`, { method: 'POST', token: otherBearer });
+    assert.equal(cross.status, 404);
+    const desk = await api(`${base}/api/settings/calendar/${ada.id}/approve`, { method: 'POST' });
+    assert.equal(desk.status, 401);
+    const earlyAccept = await api(`${base}/api/booking/${ada.token}/accept`, { method: 'POST' });
+    assert.equal(earlyAccept.status, 409);
+    const earlyMove = await api(`${base}/api/dashboard/calendar/${ada.id}/reschedule`, {
+      method: 'POST',
+      token: bearer,
+      body: JSON.stringify({ start: slots[2].start }),
+    });
+    assert.equal(earlyMove.status, 409);
+
+    const calendar = await api(`${base}/api/dashboard/calendar`, { token: bearer });
+    assert.equal(calendar.status, 200);
+    const visits = calendar.body.visits as { estimateId: string; status: string; jobTitle: string; address: string; phone: string; quoteTotal: number; customerNote: string; requestedAt: string; approvedAt: string | null; proposal: unknown }[];
+    const adaVisit = visits.find((visit) => visit.estimateId === ada.id);
+    assert.ok(adaVisit);
+    assert.equal(adaVisit.status, 'requested');
+    assert.equal(adaVisit.jobTitle, 'Leaking pipe');
+    assert.equal(adaVisit.address, '18 Maple Street');
+    assert.equal(adaVisit.phone, '555-0148');
+    assert.equal(adaVisit.quoteTotal, 240);
+    assert.equal(adaVisit.customerNote, 'Gate code 1234');
+    assert.ok(adaVisit.requestedAt);
+    assert.equal(adaVisit.approvedAt, null);
+    assert.equal(adaVisit.proposal, null);
+    const counts = calendar.body.counts as { requested: number; proposed: number; today: number; thisWeek: number };
+    assert.equal(counts.requested >= 1, true);
+    assert.equal(calendar.body.alertHint, 'Connect Gmail to get these by email');
+    assert.equal(calendar.body.gmailConnected, false);
+
+    const approved = await api(`${base}/api/dashboard/calendar/${ada.id}/approve`, { method: 'POST', token: bearer });
+    assert.equal(approved.status, 200);
+    const approvedVisit = (approved.body.visits as { estimateId: string; status: string; approvedAt: string | null }[]).find((visit) => visit.estimateId === ada.id);
+    assert.equal(approvedVisit?.status, 'booked');
+    assert.ok(approvedVisit?.approvedAt);
+    assert.equal(withInvite(ada.email).length, 1);
+    assert.match(withInvite(ada.email)[0].subject, /Your visit is booked/);
+    const again = await api(`${base}/api/dashboard/calendar/${ada.id}/approve`, { method: 'POST', token: bearer });
+    assert.equal(again.status, 200);
+    assert.equal(withInvite(ada.email).length, 1);
+    const reminders = await db.all<{ kind: string; status: string }>(
+      'SELECT kind, status FROM followup_jobs WHERE estimate_id = ? AND kind = ?',
+      [ada.id, 'appointment_24h'],
+    );
+    assert.equal(reminders.some((job) => job.status === 'pending'), true);
+
+    const bee = seed('Bee Customer', `bee.${stamp}@example.test`);
+    const cam = seed('Cam Customer', `cam.${stamp}@example.test`);
+    const raced = await Promise.all([
+      api(`${base}/api/booking/${bee.token}`, { method: 'POST', body: JSON.stringify({ start: slots[1].start }) }),
+      api(`${base}/api/booking/${cam.token}`, { method: 'POST', body: JSON.stringify({ start: slots[1].start }) }),
+    ]);
+    assert.equal(raced.filter((item) => item.status === 200).length, 1);
+    assert.equal(raced.filter((item) => item.status === 409 || item.status === 400).length, 1);
+    const loser = raced[0].status === 200 ? cam : bee;
+    const loserView = await api(`${base}/api/booking/${loser.token}`);
+    const loserSlots = loserView.body.slots as { start: number }[];
+    assert.equal(loserSlots.some((slot) => slot.start === slots[1].start), false);
+
+    const dee = seed('Dee Customer', `dee.${stamp}@example.test`);
+    const deeAsk = await api(`${base}/api/booking/${dee.token}`, { method: 'POST', body: JSON.stringify({ start: slots[3].start }) });
+    assert.equal(deeAsk.status, 200);
+    const proposed = await api(`${base}/api/dashboard/calendar/${dee.id}/propose`, {
+      method: 'POST',
+      token: bearer,
+      body: JSON.stringify({ start: slots[4].start, note: `Afternoon is clearer ${'x'.repeat(600)}` }),
+    });
+    assert.equal(proposed.status, 200);
+    const deeVisit = (proposed.body.visits as { estimateId: string; status: string; proposal: { note: string } | null }[]).find((visit) => visit.estimateId === dee.id);
+    assert.equal(deeVisit?.status, 'proposed');
+    assert.equal(deeVisit?.proposal?.note?.startsWith('Afternoon is clearer'), true);
+    assert.equal(deeVisit?.proposal?.note?.length, 500);
+    const suggestion = customerMail(dee.email).find((mail) => mail.subject.includes('new time'));
+    assert.ok(suggestion);
+    assert.match(suggestion.text, /Accept /);
+    assert.match(suggestion.text, /Pick a different time/);
+    assert.match(suggestion.text, /Afternoon is clearer/);
+    assert.equal(suggestion.attachments, 0);
+    const freed = await scheduleMod.slotsForOwner(ownerId);
+    assert.equal(freed.slots.some((slot) => slot.start === slots[3].start), true);
+    assert.equal(freed.slots.some((slot) => slot.start === slots[4].start), false);
+    const wrongApprove = await api(`${base}/api/dashboard/calendar/${dee.id}/approve`, { method: 'POST', token: bearer });
+    assert.equal(wrongApprove.status, 409);
+    const accepted = await api(`${base}/api/booking/${dee.token}/accept`, { method: 'POST' });
+    assert.equal(accepted.status, 200);
+    assert.equal((accepted.body.booking as { status: string }).status, 'booked');
+    assert.equal(withInvite(dee.email).length, 1);
+    const acceptedAgain = await api(`${base}/api/booking/${dee.token}/accept`, { method: 'POST' });
+    assert.equal(acceptedAgain.status, 200);
+    assert.equal(withInvite(dee.email).length, 1);
+
+    const eve = seed('Eve Customer', `eve.${stamp}@example.test`);
+    assert.equal((await api(`${base}/api/booking/${eve.token}`, { method: 'POST', body: JSON.stringify({ start: slots[5].start }) })).status, 200);
+    const eveProposed = await api(`${base}/api/dashboard/calendar/${eve.id}/propose`, {
+      method: 'POST',
+      token: bearer,
+      body: JSON.stringify({ start: slots[6].start, note: 'Try the morning' }),
+    });
+    assert.equal(eveProposed.status, 200);
+    const eveAlerts = mails.filter((mail) => mail.to === ownerEmail && mail.subject.startsWith('New booking request')).length;
+    const eveOther = await api(`${base}/api/booking/${eve.token}`, { method: 'POST', body: JSON.stringify({ start: slots[7].start, notes: 'Morning instead' }) });
+    assert.equal(eveOther.status, 200);
+    assert.equal((eveOther.body.booking as { status: string }).status, 'requested');
+    assert.equal(withInvite(eve.email).length, 0);
+    assert.equal(mails.filter((mail) => mail.to === ownerEmail && mail.subject.startsWith('New booking request')).length, eveAlerts + 1);
+    const evePage = await api(`${base}/api/booking/${eve.token}`);
+    assert.equal((evePage.body.booking as { status: string }).status, 'requested');
+
+    const fay = seed('Fay Customer', `fay.${stamp}@example.test`);
+    assert.equal((await api(`${base}/api/booking/${fay.token}`, { method: 'POST', body: JSON.stringify({ start: slots[8].start }) })).status, 200);
+    const declined = await api(`${base}/api/dashboard/calendar/${fay.id}/decline`, { method: 'POST', token: bearer });
+    assert.equal(declined.status, 200);
+    assert.equal((declined.body.visits as { estimateId: string }[]).some((visit) => visit.estimateId === fay.id), false);
+    const fayMail = customerMail(fay.email).find((mail) => mail.subject.includes('not available'));
+    assert.ok(fayMail);
+    assert.equal(fayMail.attachments, 0);
+    assert.match(fayMail.text, new RegExp(`/book/${fay.token}`));
+    const fayOpen = await scheduleMod.slotsForOwner(ownerId, { ignoreEstimateId: fay.id });
+    assert.equal(fayOpen.slots.some((slot) => slot.start === slots[8].start), true);
+    const declineBooked = await api(`${base}/api/dashboard/calendar/${dee.id}/decline`, { method: 'POST', token: bearer });
+    assert.equal(declineBooked.status, 409);
+
+    const gus = seed('Gus Customer', `gus.${stamp}@example.test`);
+    assert.equal((await api(`${base}/api/booking/${gus.token}`, { method: 'POST', body: JSON.stringify({ start: slots[9].start }) })).status, 200);
+    const cancelledHold = await api(`${base}/api/dashboard/calendar/${gus.id}/cancel`, { method: 'POST', token: bearer });
+    assert.equal(cancelledHold.status, 200);
+    const gusVisit = (cancelledHold.body.visits as { estimateId: string; status: string }[]).find((visit) => visit.estimateId === gus.id);
+    assert.equal(gusVisit?.status, 'cancelled');
+    const gusMail = customerMail(gus.email).find((mail) => mail.subject.includes('cancelled'));
+    assert.ok(gusMail);
+    assert.equal(gusMail.attachments, 0);
+
+    const hoa = seed('Hoa Customer', `hoa.${stamp}@example.test`);
+    assert.equal((await api(`${base}/api/booking/${hoa.token}`, { method: 'POST', body: JSON.stringify({ start: slots[11].start }) })).status, 200);
+    await api(`${base}/api/dashboard/calendar/${hoa.id}/approve`, { method: 'POST', token: bearer });
+    const rescheduled = await api(`${base}/api/dashboard/calendar/${hoa.id}/reschedule`, {
+      method: 'POST',
+      token: bearer,
+      body: JSON.stringify({ start: slots[2].start }),
+    });
+    assert.equal(rescheduled.status, 200);
+    assert.equal((rescheduled.body.visits as { estimateId: string; status: string }[]).find((visit) => visit.estimateId === hoa.id)?.status, 'booked');
+    assert.equal(withInvite(hoa.email).length >= 2, true);
+    const cancelledVisit = await api(`${base}/api/dashboard/calendar/${hoa.id}/cancel`, { method: 'POST', token: bearer });
+    assert.equal(cancelledVisit.status, 200);
+    const cancelMail = [...customerMail(hoa.email)].reverse().find((mail) => mail.attachments > 0 && mail.subject.includes('cancelled'));
+    assert.ok(cancelMail);
+
+    const ivy = seed('Ivy Customer', `ivy.${stamp}@example.test`);
+    const row = dash.findEstimate(ivy.id);
+    assert.ok(row?.booking);
+    const ivyStart = slots[8].start;
+    dash.updateEstimateRecord(ivy.id, {
+      booking: {
+        ...row.booking,
+        requestedAt: new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString(),
+        status: 'requested',
+        startAt: new Date(ivyStart).toISOString(),
+        endAt: new Date(ivyStart + 60 * 60_000).toISOString(),
+      },
+    });
+    await import('./appointments').then((mod) => mod.holdSlot({
+      ownerId,
+      estimateId: ivy.id,
+      startMs: ivyStart,
+      endMs: ivyStart + 60 * 60_000,
+      blockedEndMs: ivyStart + 60 * 60_000,
+      uid: `visit-${ivy.token}@jet`,
+      sequence: 0,
+      status: 'requested',
+    }));
+    const reminded = mails.filter((mail) => mail.subject.includes('still waiting')).length;
+    await holds.processBookingHolds(Date.now());
+    assert.equal(mails.filter((mail) => mail.subject.includes('still waiting')).length, reminded + 1);
+    assert.equal(dash.findEstimate(ivy.id)?.booking?.status, 'requested');
+    await holds.processBookingHolds(Date.now());
+    assert.equal(mails.filter((mail) => mail.subject.includes('still waiting')).length, reminded + 1);
+    dash.updateEstimateRecord(ivy.id, {
+      booking: { ...dash.findEstimate(ivy.id)!.booking!, requestedAt: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString() },
+    });
+    await holds.processBookingHolds(Date.now());
+    assert.equal(dash.findEstimate(ivy.id)?.booking?.status, 'pending');
+    assert.match(customerMail(ivy.email).map((mail) => mail.text).join('\n'), /no longer held/);
+    const released = await scheduleMod.slotsForOwner(ownerId);
+    assert.equal(released.slots.some((slot) => slot.start === ivyStart), true);
+
+    const off = await api(`${base}/api/dashboard/office`, {
+      method: 'PUT',
+      token: bearer,
+      body: JSON.stringify({ requireBookingApproval: false }),
+    });
+    assert.equal(off.status, 200);
+    assert.equal((off.body.schedule as { requireBookingApproval: boolean }).requireBookingApproval, false);
+    const joy = seed('Joy Customer', `joy.${stamp}@example.test`);
+    const instant = await api(`${base}/api/booking/${joy.token}`, { method: 'POST', body: JSON.stringify({ start: slots[10].start, notes: 'Come to the side door' }) });
+    assert.equal(instant.status, 200);
+    assert.equal((instant.body.booking as { status: string }).status, 'booked');
+    assert.equal((instant.body as { status: string }).status, 'booked');
+    assert.equal(withInvite(joy.email).length, 1);
+    assert.match(withInvite(joy.email)[0].text, /Your visit with/);
+    assert.doesNotMatch(withInvite(joy.email)[0].text, /not confirmed yet/);
+    const listed = dash.findEstimate(joy.id);
+    assert.equal(listed?.notifications?.some((item) => item.type === 'booking_confirmed'), true);
+    assert.doesNotMatch(JSON.stringify(mails), /Noblezu|Ember/);
+  } finally {
+    follow.setFollowupSender(null);
+    quotes.setQuoteNotificationFetcher(null);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    dash.resetDashboardEstimates();
+    const restore = (key: string, value: string | undefined) => {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    };
+    restore('DASHBOARD_ESTIMATES_PATH', previous.path);
+    restore('DASHBOARD_AUTH_SECRET', previous.secret);
+    restore('OWNER_LOGINS', previous.logins);
+    restore('RESEND_API_KEY', previous.resend);
+    restore('RESEND_FROM', previous.from);
+    restore('OWNER_BOOKING_ALERTS', previous.alerts);
+    restore('DAILY_SEND_LIMIT_PER_OWNER', previous.cap);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

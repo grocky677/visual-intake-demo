@@ -1,6 +1,9 @@
 import type { Express, Request, Response } from 'express';
 import { authOf } from './access';
-import { releaseEstimate, holdSlot, SlotTaken } from './appointments';
+import { releaseEstimate, holdSlot, lockEstimate, SlotTaken } from './appointments';
+import { buildUnavailableMail, customerBookingUrl, customerBusiness, sendCustomerBookingMail } from './bookingMail';
+import { approveVisit, declineVisit, proposeVisit } from './bookingFlow';
+import { GMAIL_ALERT_HINT } from './ownerBookingAlert';
 import { ownerFromRequest } from './dashboardAuth';
 import {
   findEstimate,
@@ -14,7 +17,7 @@ import { logError } from './log';
 import { disconnectMailbox, mailboxStatus, sendGmailTest } from './ownerGmail';
 import { accountByEmail } from './ownerRegistry';
 import { loadSchedule, saveSchedule, slotsForOwner } from './ownerSchedule';
-import { dayInZone, slotLabel } from '../shared/schedule';
+import { addDays, dayInZone, slotLabel, weekdayKey } from '../shared/schedule';
 import { sendVisitNotice, withVisitClock } from './visitNotice';
 
 function deskOwnerId(res: Response): string {
@@ -85,61 +88,125 @@ function visitLabel(startAt: string | null | undefined, endAt: string | null | u
   return slotLabel(start, end, zone);
 }
 
+function mondayOf(day: string, zone: string): string {
+  const index = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(weekdayKey(day, zone));
+  const sinceMonday = index <= 0 ? 6 : index - 1;
+  return addDays(day, -sinceMonday);
+}
+
+function visitDay(startAt: string, date: string, zone: string): string {
+  const start = startAt ? Date.parse(startAt) : NaN;
+  if (Number.isFinite(start)) return dayInZone(start, zone);
+  return date;
+}
+
 async function calendarList(ownerId: string) {
-  const schedule = await loadSchedule(ownerId);
+  const [schedule, gmail] = await Promise.all([loadSchedule(ownerId), mailboxStatus(ownerId)]);
+  const zone = schedule.timezone;
+  const today = dayInZone(Date.now(), zone);
+  const weekStart = mondayOf(today, zone);
+  const weekEnd = addDays(weekStart, 7);
   const visits = listOwnerEstimates(ownerId)
-    .filter((row) => row.booking && (row.booking.status === 'booked' || row.booking.status === 'cancelled'))
-    .map((row) => ({
-      estimateId: row.id,
-      customerName: row.customerName,
-      email: row.customerEmail || row.email,
-      status: row.booking?.status || 'pending',
-      date: row.booking?.date || '',
-      window: row.booking?.window || '',
-      startAt: row.booking?.startAt || '',
-      endAt: row.booking?.endAt || '',
-      timeLabel: visitLabel(row.booking?.startAt, row.booking?.endAt, schedule.timezone) || row.booking?.window || '',
-      notes: row.booking?.notes || '',
-    }));
-  return { visits, timezone: schedule.timezone };
+    .filter((row) => row.booking && (row.booking.status === 'requested' || row.booking.status === 'proposed' || row.booking.status === 'booked' || row.booking.status === 'cancelled'))
+    .map((row) => {
+      const booking = row.booking;
+      const startAt = booking?.startAt || '';
+      const endAt = booking?.endAt || '';
+      return {
+        estimateId: row.id,
+        customerName: row.customerName,
+        email: row.customerEmail || row.email,
+        status: booking?.status || 'pending',
+        date: booking?.date || '',
+        window: booking?.window || '',
+        startAt,
+        endAt,
+        timeLabel: visitLabel(startAt, endAt, zone) || booking?.window || '',
+        notes: booking?.notes || '',
+        jobTitle: row.issueTitle || row.issueSummary || '',
+        address: row.address || '',
+        phone: row.customerPhone || row.phone || '',
+        quoteTotal: row.total,
+        requestedAt: booking?.requestedAt || null,
+        proposal: booking?.proposal || null,
+        approvedAt: booking?.approvedAt || null,
+        customerNote: booking?.notes || '',
+      };
+    });
+  const dayOf = (visit: { startAt: string; date: string }) => visitDay(visit.startAt, visit.date, zone);
+  const counts = {
+    requested: visits.filter((visit) => visit.status === 'requested').length,
+    today: visits.filter((visit) => visit.status === 'booked' && dayOf(visit) === today).length,
+    thisWeek: visits.filter((visit) => visit.status === 'booked' && dayOf(visit) >= weekStart && dayOf(visit) < weekEnd).length,
+    proposed: visits.filter((visit) => visit.status === 'proposed').length,
+  };
+  const gmailConnected = gmail.status === 'connected';
+  return {
+    visits,
+    timezone: zone,
+    counts,
+    gmailConnected,
+    alertHint: gmailConnected ? '' : GMAIL_ALERT_HINT,
+  };
 }
 
 async function cancelVisit(ownerId: string, estimateId: string, res: Response): Promise<void> {
+  await lockEstimate(estimateId, async () => {
+    const row = findEstimate(estimateId);
+    if (!row || (row.ownerId || '') !== ownerId || !row.booking) {
+      res.status(404).json({ error: 'Visit not found.' });
+      return;
+    }
+    const previous = row.booking.status;
+    if (previous !== 'booked' && previous !== 'requested' && previous !== 'proposed') {
+      res.status(409).json({ error: 'This visit is not booked.' });
+      return;
+    }
+    const patched = patchDashboardEstimate(row.id, { booking: { status: 'cancelled' } });
+    if (!patched.ok) {
+      res.status(patched.status).json({ error: patched.error });
+      return;
+    }
+    await releaseEstimate(row.id);
+    const latest = findEstimate(row.id);
+    if (previous === 'booked' && latest?.booking) {
+      const booking = { ...latest.booking, icsSequence: (row.booking.icsSequence || 0) + 1, icsUid: row.booking.icsUid || latest.booking.icsUid };
+      updateEstimateRecord(latest.id, { booking });
+      try {
+        await sendVisitNotice(latest, booking, 'CANCEL');
+      } catch (error) {
+        logError(error instanceof Error ? error.message : 'cancel mail failed');
+      }
+    } else if (latest?.booking?.token) {
+      await sendCustomerBookingMail({
+        ownerId,
+        to: latest.customerEmail || latest.email || '',
+        businessName: customerBusiness(ownerId, latest.trade),
+        notice: buildUnavailableMail({
+          customerName: latest.customerName,
+          businessName: customerBusiness(ownerId, latest.trade),
+          bookingUrl: customerBookingUrl(ownerId, latest.trade, latest.booking.token),
+          cancelled: true,
+        }),
+      });
+    }
+    await onBookingChanged(row.id);
+    res.json(await calendarList(ownerId));
+  });
+}
+
+async function rescheduleVisit(ownerId: string, estimateId: string, req: Request, res: Response): Promise<void> {
+  await lockEstimate(estimateId, () => rescheduleLocked(ownerId, estimateId, req, res));
+}
+
+async function rescheduleLocked(ownerId: string, estimateId: string, req: Request, res: Response): Promise<void> {
   const row = findEstimate(estimateId);
-  if (!row || (row.ownerId || '') !== ownerId || !row.booking) {
+  if (!row || (row.ownerId || '') !== ownerId || !row.booking?.token) {
     res.status(404).json({ error: 'Visit not found.' });
     return;
   }
   if (row.booking.status !== 'booked') {
     res.status(409).json({ error: 'This visit is not booked.' });
-    return;
-  }
-  const patched = patchDashboardEstimate(row.id, { booking: { status: 'cancelled' } });
-  if (!patched.ok) {
-    res.status(patched.status).json({ error: patched.error });
-    return;
-  }
-  await releaseEstimate(row.id);
-  const latest = findEstimate(row.id);
-  const booking = latest?.booking
-    ? { ...latest.booking, icsSequence: (row.booking.icsSequence || 0) + 1, icsUid: row.booking.icsUid || latest.booking.icsUid }
-    : null;
-  if (latest && booking) {
-    updateEstimateRecord(latest.id, { booking });
-    try {
-      await sendVisitNotice(latest, booking, 'CANCEL');
-    } catch (error) {
-      logError(error instanceof Error ? error.message : 'cancel mail failed');
-    }
-  }
-  await onBookingChanged(row.id);
-  res.json(await calendarList(ownerId));
-}
-
-async function rescheduleVisit(ownerId: string, estimateId: string, req: Request, res: Response): Promise<void> {
-  const row = findEstimate(estimateId);
-  if (!row || (row.ownerId || '') !== ownerId || !row.booking?.token) {
-    res.status(404).json({ error: 'Visit not found.' });
     return;
   }
   const start = typeof req.body?.start === 'number' ? req.body.start : Number(req.body?.start);
@@ -236,16 +303,7 @@ export function mountOwnerOffice(app: Express): void {
     const { slots } = await slotsForOwner(ownerId);
     res.json({ slots });
   });
-  app.post('/api/dashboard/calendar/:id/cancel', async (req, res) => {
-    const ownerId = requireOwner(req, res);
-    if (!ownerId) return;
-    await cancelVisit(ownerId, req.params.id, res);
-  });
-  app.post('/api/dashboard/calendar/:id/reschedule', async (req, res) => {
-    const ownerId = requireOwner(req, res);
-    if (!ownerId) return;
-    await rescheduleVisit(ownerId, req.params.id, req, res);
-  });
+  mountDashboardCalendar(app);
 
   app.get('/api/settings/office', async (_req, res) => {
     const ownerId = requireDesk(res);
@@ -278,6 +336,56 @@ export function mountOwnerOffice(app: Express): void {
     const { slots } = await slotsForOwner(ownerId);
     res.json({ slots });
   });
+  mountDeskCalendar(app);
+}
+
+function mountDashboardCalendar(app: Express): void {
+  app.post('/api/dashboard/calendar/:id/cancel', async (req, res) => {
+    const ownerId = requireOwner(req, res);
+    if (!ownerId) return;
+    await cancelVisit(ownerId, req.params.id, res);
+  });
+  app.post('/api/dashboard/calendar/:id/reschedule', async (req, res) => {
+    const ownerId = requireOwner(req, res);
+    if (!ownerId) return;
+    await rescheduleVisit(ownerId, req.params.id, req, res);
+  });
+  app.post('/api/dashboard/calendar/:id/approve', async (req, res) => {
+    const ownerId = requireOwner(req, res);
+    if (!ownerId) return;
+    const result = await approveVisit(ownerId, req.params.id);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(await calendarList(ownerId));
+  });
+  app.post('/api/dashboard/calendar/:id/propose', async (req, res) => {
+    const ownerId = requireOwner(req, res);
+    if (!ownerId) return;
+    const body = req.body && typeof req.body === 'object' ? req.body as Record<string, unknown> : {};
+    const start = typeof body.start === 'number' ? body.start : Number(body.start);
+    const note = typeof body.note === 'string' ? body.note : '';
+    const result = await proposeVisit(ownerId, req.params.id, start, note);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(await calendarList(ownerId));
+  });
+  app.post('/api/dashboard/calendar/:id/decline', async (req, res) => {
+    const ownerId = requireOwner(req, res);
+    if (!ownerId) return;
+    const result = await declineVisit(ownerId, req.params.id);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(await calendarList(ownerId));
+  });
+}
+
+function mountDeskCalendar(app: Express): void {
   app.post('/api/settings/calendar/:id/cancel', async (req, res) => {
     const ownerId = requireDesk(res);
     if (!ownerId) return;
@@ -287,5 +395,38 @@ export function mountOwnerOffice(app: Express): void {
     const ownerId = requireDesk(res);
     if (!ownerId) return;
     await rescheduleVisit(ownerId, req.params.id, req, res);
+  });
+  app.post('/api/settings/calendar/:id/approve', async (req, res) => {
+    const ownerId = requireDesk(res);
+    if (!ownerId) return;
+    const result = await approveVisit(ownerId, req.params.id);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(await calendarList(ownerId));
+  });
+  app.post('/api/settings/calendar/:id/propose', async (req, res) => {
+    const ownerId = requireDesk(res);
+    if (!ownerId) return;
+    const body = req.body && typeof req.body === 'object' ? req.body as Record<string, unknown> : {};
+    const start = typeof body.start === 'number' ? body.start : Number(body.start);
+    const note = typeof body.note === 'string' ? body.note : '';
+    const result = await proposeVisit(ownerId, req.params.id, start, note);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(await calendarList(ownerId));
+  });
+  app.post('/api/settings/calendar/:id/decline', async (req, res) => {
+    const ownerId = requireDesk(res);
+    if (!ownerId) return;
+    const result = await declineVisit(ownerId, req.params.id);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(await calendarList(ownerId));
   });
 }

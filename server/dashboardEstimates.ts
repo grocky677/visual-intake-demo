@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import type { Express, NextFunction, Request, Response } from 'express';
-import type { EstimateBooking, EstimateNotification } from '../shared/booking';
+import type { BookingProposal, EstimateBooking, EstimateNotification } from '../shared/booking';
 import type { JobQuote } from '../shared/crm';
 import { MODES } from '../shared/modes';
 import { cleanEmail } from '../shared/clean';
@@ -294,10 +294,26 @@ function presentedBooking(row: StoredEstimate): (EstimateBooking & { url: string
   return { ...row.booking, url: bookingPageUrl(ownerOf(row), row.trade, row.booking.token) };
 }
 
+function readProposal(value: unknown): BookingProposal | null {
+  const record = asRecord(value);
+  if (!record) return null;
+  const startAt = typeof record.startAt === 'string' ? record.startAt.slice(0, 40) : '';
+  const endAt = typeof record.endAt === 'string' ? record.endAt.slice(0, 40) : '';
+  const proposedAt = typeof record.proposedAt === 'string' ? record.proposedAt.slice(0, 40) : '';
+  if (!startAt || !endAt || !proposedAt) return null;
+  return { startAt, endAt, note: text(record.note, 500), proposedAt };
+}
+
+function isoField(value: unknown): string | null {
+  return typeof value === 'string' && value ? value.slice(0, 40) : null;
+}
+
 function readBooking(value: unknown): EstimateBooking | null {
   const record = asRecord(value);
   if (!record || typeof record.token !== 'string' || record.token.length < 32) return null;
-  const status = record.status === 'booked' || record.status === 'cancelled' ? record.status : 'pending';
+  const status = record.status === 'booked' || record.status === 'cancelled' || record.status === 'requested' || record.status === 'proposed'
+    ? record.status
+    : 'pending';
   const window = record.window === 'morning' || record.window === 'afternoon' || record.window === 'evening' ? record.window : '';
   const history: EstimateBooking['history'] = [];
   if (Array.isArray(record.history)) {
@@ -333,6 +349,10 @@ function readBooking(value: unknown): EstimateBooking | null {
     ...(typeof record.endAt === 'string' && record.endAt ? { endAt: record.endAt.slice(0, 40) } : {}),
     ...(typeof record.icsUid === 'string' && record.icsUid ? { icsUid: record.icsUid.slice(0, 200) } : {}),
     ...(typeof record.icsSequence === 'number' && Number.isFinite(record.icsSequence) ? { icsSequence: Math.max(0, Math.floor(record.icsSequence)) } : {}),
+    ...(isoField(record.requestedAt) ? { requestedAt: isoField(record.requestedAt) } : {}),
+    ...(isoField(record.decidedAt) ? { decidedAt: isoField(record.decidedAt) } : {}),
+    ...(isoField(record.approvedAt) ? { approvedAt: isoField(record.approvedAt) } : {}),
+    ...(readProposal(record.proposal) ? { proposal: readProposal(record.proposal) } : {}),
   };
 }
 
@@ -995,6 +1015,36 @@ export function saveCustomerBooking(
     logError(error instanceof Error ? error.message : 'follow-up schedule failed');
   });
   return saved;
+}
+
+/** Saves a requested, proposed, or released hold without a booked notification. */
+export async function saveHeldBooking(
+  id: string,
+  booking: EstimateBooking,
+  contact: { email: string; phone: string },
+): Promise<StoredEstimate | null> {
+  const existing = findEstimate(id);
+  if (!existing || isInactiveEstimate(existing)) return null;
+  const nextStatus = booking.status === 'booked'
+    ? 'booked'
+    : existing.status === 'booked'
+      ? 'approved'
+      : existing.status;
+  const saved = updateEstimateRecord(id, {
+    booking,
+    status: nextStatus,
+    approvedAt: existing.approvedAt || (nextStatus === 'booked' || nextStatus === 'approved' ? new Date().toISOString() : existing.approvedAt),
+    email: existing.email || contact.email,
+    phone: existing.phone || contact.phone,
+  });
+  if (!saved) return null;
+  try {
+    const mod = await import('./followups');
+    await mod.onBookingChanged(id);
+  } catch (error) {
+    logError(error instanceof Error ? error.message : 'follow-up schedule failed');
+  }
+  return findEstimate(id) || saved;
 }
 
 export function clearDashboardEstimates(ownerId = DEFAULT_OWNER_ID): number {

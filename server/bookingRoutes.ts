@@ -1,7 +1,10 @@
 import type { Express, Request, Response } from 'express';
 import { publicWindows, type EstimateNotification, type PublicBookingView } from '../shared/booking';
 import { dayInZone, slotLabel } from '../shared/schedule';
-import { SlotTaken, holdSlot, releaseEstimate } from './appointments';
+import { SlotTaken, holdSlot, lockEstimate, releaseEstimate } from './appointments';
+import { buildRequestReceivedMail, sendCustomerBookingMail } from './bookingMail';
+import { acceptProposal } from './bookingFlow';
+import { deliverOwnerBookingAlert } from './ownerBookingAlert';
 import {
   bookingPageUrl,
   businessNameFor,
@@ -15,9 +18,11 @@ import {
 } from './bookingLink';
 import { applyPublicCors } from './cors';
 import {
+  findEstimate,
   findEstimateByBookingToken,
   isInactiveEstimate,
   saveCustomerBooking,
+  saveHeldBooking,
   type StoredEstimate,
 } from './dashboardEstimates';
 import { rateLimit } from './limit';
@@ -60,7 +65,9 @@ async function publicView(row: Stored): Promise<PublicBookingView> {
       ...(booking?.startAt ? { startAt: booking.startAt } : {}),
       ...(booking?.endAt ? { endAt: booking.endAt } : {}),
       ...(label ? { timeLabel: label } : {}),
+      ...(proposalOf(booking, schedule.timezone) ? { proposal: proposalOf(booking, schedule.timezone) } : {}),
     },
+    requiresApproval: schedule.requireBookingApproval,
     availableWindows: publicWindows(),
     slots,
     horizonDays: schedule.horizonDays,
@@ -74,6 +81,19 @@ function limited(req: Request, res: Response): boolean {
   res.setHeader('Retry-After', String(hit.retryAfter));
   res.status(429).json({ ok: false, error: 'Too many booking attempts. Try again shortly.' });
   return true;
+}
+
+function proposalOf(booking: Stored['booking'], zone: string): PublicBookingView['booking']['proposal'] | undefined {
+  if (booking?.status !== 'proposed' || !booking.proposal) return undefined;
+  const start = Date.parse(booking.proposal.startAt);
+  const end = Date.parse(booking.proposal.endAt);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return undefined;
+  return {
+    startAt: booking.proposal.startAt,
+    endAt: booking.proposal.endAt,
+    note: booking.proposal.note,
+    timeLabel: slotLabel(start, end, zone),
+  };
 }
 
 function readStart(value: unknown): number | null {
@@ -91,6 +111,21 @@ export function mountBookingRoutes(app: Express): void {
       return;
     }
     res.json(await publicView(row));
+  });
+
+  app.post('/api/booking/:token/accept', async (req, res) => {
+    if (limited(req, res)) return;
+    const row = findEstimateByBookingToken(req.params.token);
+    if (!row?.booking || isInactiveEstimate(row)) {
+      res.status(404).json({ ok: false, error: 'This booking link is not available.' });
+      return;
+    }
+    const result = await acceptProposal(row.id);
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, error: result.error });
+      return;
+    }
+    res.json(await publicView(result.row));
   });
 
   app.post('/api/booking/:token', async (req, res) => {
@@ -188,12 +223,25 @@ async function bookExactSlot(
   notes: string,
   contact: { email: string; phone: string },
 ): Promise<{ ok: true; row: Stored } | { ok: false; status: number; error: string }> {
+  if (!row.id) return { ok: false, status: 404, error: 'This booking link is not valid.' };
+  return lockEstimate(row.id, () => bookExactSlotLocked(row.id, start, notes, contact));
+}
+
+async function bookExactSlotLocked(
+  estimateId: string,
+  start: number | null,
+  notes: string,
+  contact: { email: string; phone: string },
+): Promise<{ ok: true; row: Stored } | { ok: false; status: number; error: string }> {
+  const row = findEstimate(estimateId);
+  if (!row) return { ok: false, status: 404, error: 'This booking link is not valid.' };
   if (start === null) return { ok: false, status: 400, error: 'Choose an open time.' };
   const ownerId = row.ownerId || '';
   const { schedule, slots } = await slotsForOwner(ownerId, { ignoreEstimateId: row.id });
   const slot = slots.find((item) => item.start === start);
   if (!slot) return { ok: false, status: 400, error: 'That time is not open. Choose another.' };
-  const moved = row.booking?.status === 'booked';
+  const holdForApproval = schedule.requireBookingApproval && row.booking?.status !== 'booked';
+  const moved = !holdForApproval && row.booking?.status === 'booked';
   const sequence = (row.booking?.icsSequence || 0) + (moved ? 1 : 0);
   const uid = row.booking?.icsUid || `visit-${row.booking?.token || row.id}@jet`;
   const bufferMs = schedule.bufferMinutes * 60_000;
@@ -206,6 +254,7 @@ async function bookExactSlot(
       blockedEndMs: slot.end + bufferMs,
       uid,
       sequence,
+      status: holdForApproval ? 'requested' : 'booked',
     });
   } catch (error) {
     if (error instanceof SlotTaken || /unique|duplicate key/i.test(error instanceof Error ? error.message : '')) {
@@ -218,6 +267,8 @@ async function bookExactSlot(
     await releaseEstimate(row.id);
     return { ok: false, status: 404, error: 'This booking link is not valid.' };
   }
+  const now = new Date().toISOString();
+  const replacing = current.status === 'requested' || current.status === 'proposed';
   const history = current.status === 'booked' && current.bookedAt
     ? [...current.history, {
       date: current.date,
@@ -227,19 +278,52 @@ async function bookExactSlot(
       ...(current.startAt ? { startAt: current.startAt } : {}),
       ...(current.endAt ? { endAt: current.endAt } : {}),
     }].slice(-12)
-    : current.history;
+    : replacing && current.startAt
+      ? [...current.history, {
+        date: current.date,
+        window: current.window,
+        notes: current.notes,
+        bookedAt: current.requestedAt || current.bookedAt || now,
+        startAt: current.startAt,
+        ...(current.endAt ? { endAt: current.endAt } : {}),
+      }].slice(-12)
+      : current.history;
   const stamped = await withVisitClock(ownerId, {
     ...current,
-    status: 'booked',
+    status: holdForApproval ? 'requested' : 'booked',
     date: slot.day || dayInZone(slot.start, schedule.timezone),
     window: '',
     notes,
-    bookedAt: new Date().toISOString(),
+    bookedAt: holdForApproval ? null : now,
     cancelledAt: null,
     history,
     icsUid: uid,
     icsSequence: sequence,
+    ...(holdForApproval ? { requestedAt: now, decidedAt: null, proposal: null } : {}),
   }, { start: slot.start, end: slot.end });
+  const contactPatch = { email: contact.email === row.email ? '' : contact.email, phone: contact.phone === row.phone ? '' : contact.phone };
+  if (holdForApproval) {
+    const saved = await saveHeldBooking(row.id, stamped, contactPatch);
+    if (!saved) {
+      await releaseEstimate(row.id);
+      return { ok: false, status: 404, error: 'This booking link is not valid.' };
+    }
+    const business = businessNameFor(ownerId, row.trade);
+    const when = slotLabel(slot.start, slot.end, schedule.timezone);
+    await sendCustomerBookingMail({
+      ownerId,
+      to: contact.email,
+      businessName: business,
+      notice: buildRequestReceivedMail({
+        customerName: row.customerName,
+        businessName: business,
+        when,
+        bookingUrl: bookingPageUrl(ownerId, row.trade, stamped.token),
+      }),
+    });
+    await deliverOwnerBookingAlert(row.id);
+    return { ok: true, row: findEstimate(row.id) || saved };
+  }
   const to = contact.email;
   let notification: EstimateNotification;
   try {
@@ -251,8 +335,8 @@ async function bookExactSlot(
       id: `ntf_${Date.now().toString(36)}`,
       type: 'booking_confirmed',
       event: 'booking_confirmed',
-      at: new Date().toISOString(),
-      sentAt: new Date().toISOString(),
+      at: now,
+      sentAt: now,
       businessName,
       subject: `Your visit is booked - ${businessName}`,
       message: 'Your visit is booked.',
@@ -264,7 +348,7 @@ async function bookExactSlot(
       bookingUrl: bookingPageUrl(ownerId, row.trade, stamped.token),
     };
   }
-  const saved = saveCustomerBooking(row.id, stamped, { email: contact.email === row.email ? '' : contact.email, phone: contact.phone === row.phone ? '' : contact.phone }, notification);
+  const saved = saveCustomerBooking(row.id, stamped, contactPatch, notification);
   if (!saved) {
     await releaseEstimate(row.id);
     return { ok: false, status: 404, error: 'This booking link is not valid.' };
