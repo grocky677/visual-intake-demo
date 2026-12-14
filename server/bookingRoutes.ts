@@ -120,6 +120,7 @@ export function mountBookingRoutes(app: Express): void {
       date: booking.date,
       window: booking.window,
       notes: booking.notes,
+      ownerId: row.ownerId,
     });
     const saved = saveCustomerBooking(row.id, booking, { email: email.email, phone: phone.phone }, notification);
     if (!saved) {

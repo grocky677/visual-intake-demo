@@ -5,6 +5,7 @@ import { bookingWindowLabel } from '../shared/booking';
 import type { EstimateNotification, NoticeChannel, NoticeChannelStatus } from '../shared/booking';
 import { formatVisitDate } from './bookingLink';
 import { logError, logInfo } from './log';
+import { accountById, UNASSIGNED_OWNER_ID } from './ownerRegistry';
 
 /**
  * Customer email and SMS sent when an owner approves a quote from the dashboard.
@@ -31,6 +32,8 @@ export type ApprovalNoticeInput = {
   headline?: string;
   /** SMS is sent only when the lead recorded text consent and the number is not opted out. */
   allowSms?: boolean;
+  /** Dashboard owner id. Reply-To is that owner's email when one is configured. */
+  ownerId?: string;
 };
 
 type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
@@ -176,6 +179,21 @@ function validEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
 
+/** Owner login email from OWNER_LOGINS or a legacy owner slot. Empty when none is configured. */
+export function ownerReplyAddress(ownerId: string | undefined | null): string {
+  const id = (ownerId || '').trim().toLowerCase();
+  if (!id || id === UNASSIGNED_OWNER_ID) return '';
+  const account = accountById(id);
+  if (!account) return '';
+  const bare = bareAddress(account.email);
+  return bare && validEmail(bare) ? bare : '';
+}
+
+function cleanReplyTo(value: string | undefined): string {
+  const bare = bareAddress(value || '');
+  return bare && validEmail(bare) ? bare : '';
+}
+
 async function readError(response: Response): Promise<string> {
   try {
     const text = await response.text();
@@ -211,18 +229,26 @@ async function sendTwilio(to: string, body: string): Promise<NoticeChannel> {
   }
 }
 
-type OutgoingMail = { subject: string; text: string; html?: string; fromName?: string };
+type OutgoingMail = { subject: string; text: string; html?: string; fromName?: string; replyTo?: string };
 
 async function sendEmail(to: string, mail: OutgoingMail): Promise<NoticeChannel> {
   const transport = mailTransport();
   if (!transport) return { to, status: 'not_configured', error: emailConfigNote() };
   const fromName = (mail.fromName || 'Jet').replace(/[\r\n"]/g, '').trim() || 'Jet';
+  const replyTo = cleanReplyTo(mail.replyTo);
   try {
     if (transport.kind === 'resend') {
       const response = await fetcher('https://api.resend.com/emails', {
         method: 'POST',
         headers: { Authorization: `Bearer ${transport.key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: formatFromHeader(fromName, transport.from), to: [to], subject: mail.subject, text: mail.text, ...(mail.html ? { html: mail.html } : {}) }),
+        body: JSON.stringify({
+          from: formatFromHeader(fromName, transport.from),
+          to: [to],
+          subject: mail.subject,
+          text: mail.text,
+          ...(mail.html ? { html: mail.html } : {}),
+          ...(replyTo ? { reply_to: replyTo } : {}),
+        }),
         signal: AbortSignal.timeout(8000),
       });
       if (!response.ok) return { to, status: 'failed', error: await readError(response) };
@@ -238,6 +264,7 @@ async function sendEmail(to: string, mail: OutgoingMail): Promise<NoticeChannel>
           from: { email: transport.from, name: fromName },
           subject: mail.subject,
           content: [{ type: 'text/plain', value: mail.text }, ...(mail.html ? [{ type: 'text/html', value: mail.html }] : [])],
+          ...(replyTo ? { reply_to: { email: replyTo } } : {}),
         }),
         signal: AbortSignal.timeout(8000),
       });
@@ -246,13 +273,18 @@ async function sendEmail(to: string, mail: OutgoingMail): Promise<NoticeChannel>
       return { to, status: 'sent', providerId };
     }
     const messageId = `<${Date.now().toString(36)}.${randomBytes(6).toString('hex')}@${transport.from.split('@')[1] || 'jet'}>`;
-    const built = finalize({ fromName, fromAddress: transport.from, to, subject: mail.subject, text: mail.text, html: mail.html || '', messageId });
+    const built = finalize({ fromName, fromAddress: transport.from, to, subject: mail.subject, text: mail.text, html: mail.html || '', messageId, replyTo });
     await smtpSend({ host: transport.host, port: transport.port, secure: transport.secure, user: transport.user, pass: transport.pass, from: transport.from, to, data: built.raw });
     return { to, status: 'sent', providerId: messageId };
   } catch (error) {
     logError('quote email failed');
     return { to, status: 'failed', error: clip(error instanceof Error ? error.message : 'Email request failed.', 240) };
   }
+}
+
+/** Same Gmail, SMTP, Resend, or SendGrid transport used for customer quote mail. */
+export async function sendTransportMail(to: string, mail: OutgoingMail): Promise<NoticeChannel> {
+  return emailChannel(to, mail);
 }
 
 async function smsChannel(phone: string, message: string): Promise<NoticeChannel> {
@@ -329,9 +361,10 @@ export async function sendQuoteApprovalNotice(input: ApprovalNoticeInput): Promi
     mail = { subject: copy.subject, text: copy.message, fromName: emailFromName(business) };
     smsText = copy.message;
   }
+  const replyTo = ownerReplyAddress(input.ownerId);
   const [sms, email] = await Promise.all([
     input.allowSms === true ? smsChannel(input.customerPhone, smsText) : Promise.resolve({ to: '', status: 'skipped' as const }),
-    emailChannel(input.customerEmail, mail),
+    emailChannel(input.customerEmail, replyTo ? { ...mail, replyTo } : mail),
   ]);
   logInfo(`quote approval notice sms=${sms.status} email=${email.status}`);
   return entryFor('quote_approved', business, mail.subject, mail.text, email, sms, input.bookingUrl);
@@ -340,7 +373,14 @@ export async function sendQuoteApprovalNotice(input: ApprovalNoticeInput): Promi
 /** Booking confirmation: email only. SMS is recorded as skipped. */
 export async function sendBookingConfirmationNotice(input: BookingMailInput): Promise<QuoteNotification> {
   const built = buildBookingMail(input);
-  const email = await emailChannel(input.to, { subject: built.subject, text: built.text, html: built.html, fromName: built.fromName });
+  const replyTo = ownerReplyAddress(input.ownerId);
+  const email = await emailChannel(input.to, {
+    subject: built.subject,
+    text: built.text,
+    html: built.html,
+    fromName: built.fromName,
+    ...(replyTo ? { replyTo } : {}),
+  });
   const sms: NoticeChannel = { to: '', status: 'skipped' };
   logInfo(`booking confirmation notice email=${email.status}`);
   return entryFor('booking_confirmed', input.businessName, built.subject, built.text, email, sms, input.bookingUrl);
@@ -363,6 +403,8 @@ export type BookingMailInput = ApprovalMailInput & {
   date: string;
   window: string;
   notes: string;
+  /** Dashboard owner id. Reply-To is that owner's email when one is configured. */
+  ownerId?: string;
 };
 
 export type BuiltMail = {
@@ -493,11 +535,13 @@ function dotStuff(raw: string): string {
   return raw.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n').split('\r\n').map((line) => (line.startsWith('.') ? `.${line}` : line)).join('\r\n');
 }
 
-function finalize(input: Omit<BuiltMail, 'raw'> & { messageId?: string }): BuiltMail {
-  const { messageId, ...rest } = input;
+function finalize(input: Omit<BuiltMail, 'raw'> & { messageId?: string; replyTo?: string }): BuiltMail {
+  const { messageId, replyTo, ...rest } = input;
+  const reply = cleanReplyTo(replyTo);
   const top = [
     `From: ${formatFromHeader(input.fromName, input.fromAddress)}`,
     `To: ${input.to.replace(/[\r\n]/g, '')}`,
+    ...(reply ? [`Reply-To: ${reply}`] : []),
     `Subject: ${encodeHeader(input.subject)}`,
     `Date: ${new Date().toUTCString()}`,
     ...(messageId ? [`Message-ID: ${messageId}`] : []),

@@ -39,6 +39,7 @@ import { bookingPageUrl, ensurePendingBooking, reviseOwnerBooking } from './book
 import { queueRemoteEstimates, readLocalEstimates, readRemoteEstimates, writeEstimateBackup, writeLocalEstimates } from './estimateDb';
 import { logError, logInfo, logWarn } from './log';
 import { deterministicOverview, generateOverview, looksLikeKeywordSoup, type CallOverview, type OverviewInput } from './overview';
+import { queueOwnerLeadAlert } from './ownerLeadAlert';
 import { sendQuoteApprovalNotice, type QuoteNotification } from './quoteNotifications';
 
 /** Jet Owner Dashboard reads this store cross-origin. */
@@ -813,6 +814,7 @@ export function saveDashboardEstimate(body: unknown): { created: boolean; estima
     memory = rows;
     persist();
     logInfo(`dashboard estimate created ${fresh.id}`);
+    queueOwnerLeadAlert(fresh.id);
     return { created: true, estimate: publicEstimate(fresh) };
   }
   const reviewed = existing.status !== 'pending_approval';
@@ -1598,6 +1600,7 @@ export function mountDashboardApi(app: Express): void {
               summary: current.issueSummary || current.overview?.problemSummary || current.issueTitle,
               headline: current.overview?.headline || current.issueTitle,
               allowSms: current.textConsent === true,
+              ownerId: session.ownerId,
               ...(bookingUrl ? { bookingUrl } : {}),
             });
             const latest = findEstimate(current.id) || current;
