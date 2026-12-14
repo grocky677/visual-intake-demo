@@ -115,13 +115,14 @@ export const briefBody = z.object({
   intake: z.record(z.string(), z.unknown()).optional(),
   practice: z.boolean().optional(),
   consentChoice: z.enum(['yes', 'no']).optional(),
-  consentAt: z.number().optional(),
+  // Trade sites send null when the customer declines recording, or when no latency was measured.
+  consentAt: z.number().nullable().optional(),
   recordingOptOut: z.boolean().optional(),
   recordingConsent: z.boolean().optional(),
   textConsent: z.boolean().optional(),
   textConsentText: optionalText(500),
   qualityScore: z.number().optional(),
-  latencyMs: z.number().optional(),
+  latencyMs: z.number().nullable().optional(),
   ownerId: optionalText(40),
   apiKey: optionalText(256),
   formToken: optionalText(800),
@@ -131,6 +132,8 @@ export const briefBody = z.object({
 export const realtimeBody = z.object({
   mode: text(40),
   tenantSlug: optionalText(80),
+  // Accepted so the strict check matches the pre-schema body. The session name still comes from the tenant.
+  businessName: optionalText(120),
   resumeContext: z.unknown().optional(),
   intake: z.unknown().optional(),
   apiKey: optionalText(256),
