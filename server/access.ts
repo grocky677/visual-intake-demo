@@ -19,6 +19,7 @@ export function isPublicApi(req: Request): boolean {
   if (path === '/dashboard' || path.startsWith('/dashboard/')) return true;
   if (method === 'GET' && path === '/public/form-token') return true;
   if ((method === 'GET' || method === 'POST') && /^\/unsubscribe\/[^/]+$/.test(path)) return true;
+  if ((method === 'GET' || method === 'POST') && /^\/followups\/unsubscribe\/[^/]+$/.test(path)) return true;
   if (method === 'POST' && path === '/webhooks/twilio/sms') return true;
   if ((method === 'GET' || method === 'POST') && /^\/booking\/[^/]+$/.test(path)) return true;
   return false;

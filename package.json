@@ -12,7 +12,8 @@
     "build:trade": "node scripts/build-trade.mjs",
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
-    "test": "tsx --test --test-concurrency=1 server/*.test.ts"
+    "test": "tsx --test --test-concurrency=1 server/*.test.ts",
+    "owner:create": "tsx scripts/owner-create.ts"
   },
   "dependencies": {
     "express": "^4.21.2",

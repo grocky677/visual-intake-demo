@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { BOOKING_WINDOWS, bookingWindowLabel, type PublicBookingView } from '../../shared/booking';
+import { bookingWindowLabel, type PublicBookingView } from '../../shared/booking';
 import { apiUrl } from '../lib/endpoint';
 
 type LoadState =
@@ -43,7 +43,7 @@ export function BookPage() {
   const maxDate = useMemo(() => localIso(60), []);
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
   const [date, setDate] = useState('');
-  const [arrival, setArrival] = useState('');
+  const [start, setStart] = useState<number | null>(null);
   const [notes, setNotes] = useState('');
   const [editing, setEditing] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -62,8 +62,9 @@ export function BookPage() {
     void readBooking(token)
       .then((data) => {
         if (cancel) return;
-        setDate(data.booking.date || '');
-        setArrival(data.booking.window || '');
+        const firstDay = data.slots?.find((slot) => slot.day >= localIso(0))?.day || data.booking.date || '';
+        setDate(data.booking.date || firstDay);
+        setStart(null);
         setNotes(data.booking.notes || '');
         setEditing(data.booking.status !== 'booked');
         setState({ kind: 'ready', data });
@@ -79,8 +80,8 @@ export function BookPage() {
   }, [token]);
 
   async function confirm() {
-    if (!date || !arrival) {
-      setFormError('Choose a date and an arrival window.');
+    if (start === null) {
+      setFormError('Choose an open time.');
       return;
     }
     setBusy(true);
@@ -89,12 +90,12 @@ export function BookPage() {
       const response = await fetch(apiUrl(`/api/booking/${encodeURIComponent(token)}`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date, window: arrival, notes }),
+        body: JSON.stringify({ start, notes }),
       });
       const body = await response.json().catch(() => ({})) as PublicBookingView & { error?: string };
       if (!response.ok) throw new Error(body.error || 'Could not save that visit.');
       setDate(body.booking.date || date);
-      setArrival(body.booking.window || arrival);
+      setStart(null);
       setNotes(body.booking.notes || '');
       setEditing(false);
       setState({ kind: 'ready', data: body });
@@ -129,8 +130,14 @@ export function BookPage() {
             {state.data.booking.status === 'booked' && !editing ? (
               <div className="visit-done" data-testid="booking-confirmed">
                 <h2 className="serif">You're booked</h2>
-                <p className="visit-when">{formatDay(state.data.booking.date)}</p>
-                <p>{bookingWindowLabel(state.data.booking.window)}</p>
+                {state.data.booking.window ? (
+                  <>
+                    <p className="visit-when">{formatDay(state.data.booking.date)}</p>
+                    <p>{bookingWindowLabel(state.data.booking.window)}</p>
+                  </>
+                ) : (
+                  <p className="visit-when">{state.data.booking.timeLabel || formatDay(state.data.booking.date)}</p>
+                )}
                 {state.data.booking.notes && <p className="fine">{state.data.booking.notes}</p>}
                 <button type="button" className="visit-submit" onClick={() => setEditing(true)}>
                   Reschedule
@@ -145,7 +152,7 @@ export function BookPage() {
                 }}
               >
                 {state.data.booking.status === 'cancelled' && <p className="fine">This visit was cancelled. Pick a new time.</p>}
-                {state.data.booking.status === 'booked' && <p className="fine">Choose a new date or window. Your current visit stays until you confirm.</p>}
+                {state.data.booking.status === 'booked' && <p className="fine">Choose a new time. Your current visit stays until you confirm.</p>}
                 <label className="visit-field">
                   <span>Date</span>
                   <input
@@ -153,28 +160,29 @@ export function BookPage() {
                     name="date"
                     required
                     min={minDate}
-                    max={maxDate}
+                    max={state.data.slots?.length ? state.data.slots[state.data.slots.length - 1].day : maxDate}
                     value={date}
-                    onChange={(event) => setDate(event.target.value)}
+                    onChange={(event) => {
+                      setDate(event.target.value);
+                      setStart(null);
+                    }}
                   />
                 </label>
-                <p className="fine">Any day in the next 60 days.</p>
-                <fieldset className="visit-windows">
-                  <legend>Arrival window</legend>
-                  {(state.data.availableWindows.length ? state.data.availableWindows : BOOKING_WINDOWS).map((item) => (
-                    <label key={item.id} className={arrival === item.id ? 'visit-window on' : 'visit-window'}>
-                      <input
-                        type="radio"
-                        name="window"
-                        value={item.id}
-                        checked={arrival === item.id}
-                        onChange={() => setArrival(item.id)}
-                      />
-                      <span>{item.label}</span>
-                      <span className="fine">{item.hours}</span>
-                    </label>
+                <div className="slot-list" data-testid="open-slots">
+                  <p>Open times</p>
+                  {(state.data.slots || []).filter((slot) => slot.day === date).length === 0 && <p className="fine">No open times that day.</p>}
+                  {(state.data.slots || []).filter((slot) => slot.day === date).map((slot) => (
+                    <button
+                      key={slot.start}
+                      type="button"
+                      className={start === slot.start ? 'visit-window on' : 'visit-window'}
+                      data-testid="open-slot"
+                      onClick={() => setStart(slot.start)}
+                    >
+                      {slot.label}
+                    </button>
                   ))}
-                </fieldset>
+                </div>
                 <label className="visit-field">
                   <span>Notes <span className="fine">(optional)</span></span>
                   <textarea
@@ -200,7 +208,7 @@ export function BookPage() {
                   <a href="https://noblezu-landing.onrender.com/terms.html">Terms</a>
                 </p>
                 {formError && <p className="error-banner" role="alert">{formError}</p>}
-                <button type="submit" className="visit-submit" disabled={busy || !date || !arrival}>
+                <button type="submit" className="visit-submit" disabled={busy || start === null}>
                   {busy ? 'Saving…' : state.data.booking.status === 'booked' ? 'Update visit' : 'Confirm'}
                 </button>
               </form>

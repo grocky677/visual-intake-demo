@@ -989,6 +989,7 @@ select, textarea { width: 100%; background: #171614; color: var(--champagne); bo
 }
 .visit-window input { accent-color: var(--gold-hi); width: 18px; height: 18px; }
 .visit-window.on { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); }
+button.visit-window { width: 100%; text-align: left; color: inherit; font: inherit; cursor: pointer; }
 .visit-when { margin: 0; font-family: var(--serif); font-size: 28px; line-height: 1.1; }
 .visit-submit {
   min-height: 52px;

@@ -40,6 +40,8 @@ import { ownerFromRequest, ownerSessionMiddleware } from './dashboardAuth';
 import { mountAuditViewer } from './auditLog';
 import { mountTwilioSms } from './smsOptOut';
 import { mountUnsubscribe } from './marketingMail';
+import { mountFollowups } from './followups';
+import { mountOwnerOffice } from './ownerOffice';
 import { briefBody, parsePublic, publicBookBody, publicError, realtimeBody } from './publicSchema';
 import { demoSlugForMode } from '../shared/tenant';
 import { recordingDecision } from '../shared/recordingConsent';
@@ -803,6 +805,8 @@ app.post('/api/integrations/servicem8/webhook', (req, res) => {
 
 mountTenantApi(app);
 mountDashboardApi(app);
+mountOwnerOffice(app);
+mountFollowups(app);
 mountBookingRoutes(app);
 mountOwnerAiAgent(app);
 mountTwilioSms(app);
