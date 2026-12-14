@@ -64,6 +64,7 @@ async function confirmInside(row: StoredEstimate, allowed: Array<'requested' | '
     approvedAt: now,
     decidedAt: now,
     proposal: null,
+    previousStartAt: null,
     icsUid: uid,
     icsSequence: sequence,
   });
@@ -219,6 +220,7 @@ export async function declineVisit(ownerId: string, estimateId: string): Promise
       proposal: null,
       decidedAt: now,
       cancelledAt: null,
+      previousStartAt: null,
     };
     const saved = await saveHeldBooking(row.id, released, { email: '', phone: '' });
     await releaseEstimate(row.id);

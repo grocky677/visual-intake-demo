@@ -498,6 +498,7 @@ test('approval creates a booking token, customers can book, and delete stays per
     assert.match(tradeApp, /\/book\/:token/);
     assert.match(page, /type="date"/);
     assert.match(page, /Request sent/);
+    assert.match(page, /Reschedule requested – waiting for the shop to confirm/);
     assert.match(page, /Held for you/);
     assert.match(page, /Suggested time/);
     assert.match(page, /You're booked/);
@@ -856,6 +857,131 @@ test('owner approval holds a slot, then approve, propose, accept, decline, and e
     const cancelMail = [...customerMail(hoa.email)].reverse().find((mail) => mail.attachments > 0 && mail.subject.includes('cancelled'));
     assert.ok(cancelMail);
 
+    const kim = seed('Kim Customer', `kim.${stamp}@example.test`);
+    assert.equal((await api(`${base}/api/booking/${kim.token}`, { method: 'POST', body: JSON.stringify({ start: slots[11].start, notes: 'Side gate' }) })).status, 200);
+    const kimApproved = await api(`${base}/api/dashboard/calendar/${kim.id}/approve`, { method: 'POST', token: bearer });
+    assert.equal(kimApproved.status, 200);
+    assert.equal((kimApproved.body.visits as { estimateId: string; status: string }[]).find((visit) => visit.estimateId === kim.id)?.status, 'booked');
+    const kimInvites = withInvite(kim.email).length;
+    assert.equal(kimInvites, 1);
+    const beforeKim = await api(`${base}/api/dashboard/calendar`, { token: bearer });
+    const requestedBefore = (beforeKim.body.counts as { requested: number }).requested;
+    const kimMove = await api(`${base}/api/booking/${kim.token}`, {
+      method: 'POST',
+      body: JSON.stringify({ start: slots[9].start, notes: 'Move to the afternoon' }),
+    });
+    assert.equal(kimMove.status, 200);
+    const kimMoved = kimMove.body.booking as { status: string; previousStartAt?: string; notes: string };
+    assert.equal(kimMoved.status, 'requested');
+    assert.equal(kimMoved.notes, 'Move to the afternoon');
+    assert.equal(kimMoved.previousStartAt, new Date(slots[11].start).toISOString());
+    assert.equal((kimMove.body as { status: string }).status, 'approved');
+    assert.equal(withInvite(kim.email).length, kimInvites);
+    const kimRequest = [...customerMail(kim.email)].reverse().find((mail) => mail.subject.includes('reschedule request'));
+    assert.ok(kimRequest);
+    assert.match(kimRequest.subject, /We received your reschedule request/);
+    assert.match(kimRequest.text, /not confirmed yet/);
+    assert.match(kimRequest.text, /move your visit/);
+    assert.equal(kimRequest.attachments, 0);
+    assert.doesNotMatch(`${kimRequest.subject}\n${kimRequest.text}`, /Your visit is booked|BEGIN:VCALENDAR/);
+    const kimAlert = [...mails].reverse().find((mail) => mail.to === ownerEmail && mail.subject.startsWith('Reschedule request'));
+    assert.ok(kimAlert);
+    assert.match(kimAlert.text, /wants to move their visit to/);
+    assert.match(kimAlert.text, new RegExp(`https://calljetai\\.com/dashboard#/bookings\\?request=${kim.id}`));
+    assert.match(kimAlert.html, /Review and approve/);
+    assert.equal(kimAlert.attachments, 0);
+    assert.doesNotMatch(`${kimAlert.text}\n${kimAlert.html}`, /Noblezu|Ember/);
+    const kimOpen = await scheduleMod.slotsForOwner(ownerId);
+    assert.equal(kimOpen.slots.some((slot) => slot.start === slots[11].start), true);
+    assert.equal(kimOpen.slots.some((slot) => slot.start === slots[9].start), false);
+    const kimHeld = await db.all<{ status: string; start_ms: number }>(
+      `SELECT status, start_ms FROM appointments WHERE estimate_id = ? AND status IN ('booked', 'requested', 'proposed')`,
+      [kim.id],
+    );
+    assert.equal(kimHeld.length, 1);
+    assert.equal(kimHeld[0].status, 'requested');
+    assert.equal(Number(kimHeld[0].start_ms), slots[9].start);
+    const kimCalendar = await api(`${base}/api/dashboard/calendar`, { token: bearer });
+    const kimVisit = (kimCalendar.body.visits as { estimateId: string; status: string; approvedAt: string | null; decidedAt: string | null; previousStartAt: string | null; requestedAt: string }[]).find((visit) => visit.estimateId === kim.id);
+    assert.ok(kimVisit);
+    assert.equal(kimVisit.status, 'requested');
+    assert.equal(kimVisit.approvedAt, null);
+    assert.equal(kimVisit.decidedAt, null);
+    assert.equal(kimVisit.previousStartAt, new Date(slots[11].start).toISOString());
+    assert.ok(kimVisit.requestedAt);
+    assert.equal((kimCalendar.body.counts as { requested: number }).requested, requestedBefore + 1);
+    const kimAgain = await api(`${base}/api/booking/${kim.token}`, {
+      method: 'POST',
+      body: JSON.stringify({ start: slots[2].start }),
+    });
+    assert.equal(kimAgain.status, 200);
+    assert.equal((kimAgain.body.booking as { status: string; previousStartAt?: string }).status, 'requested');
+    assert.equal((kimAgain.body.booking as { previousStartAt?: string }).previousStartAt, new Date(slots[11].start).toISOString());
+    assert.equal(withInvite(kim.email).length, kimInvites);
+    assert.equal(mails.filter((mail) => mail.to === ownerEmail && mail.subject.startsWith('Reschedule request')).length >= 2, true);
+    const kimBooked = await api(`${base}/api/dashboard/calendar/${kim.id}/approve`, { method: 'POST', token: bearer });
+    assert.equal(kimBooked.status, 200);
+    const kimFinal = (kimBooked.body.visits as { estimateId: string; status: string; approvedAt: string | null; previousStartAt: string | null }[]).find((visit) => visit.estimateId === kim.id);
+    assert.equal(kimFinal?.status, 'booked');
+    assert.ok(kimFinal?.approvedAt);
+    assert.equal(kimFinal?.previousStartAt, null);
+    assert.equal(withInvite(kim.email).length, kimInvites + 1);
+    assert.match(withInvite(kim.email).at(-1)?.subject || '', /Your visit is booked/);
+
+    const len = seed('Len Customer', `len.${stamp}@example.test`);
+    assert.equal((await api(`${base}/api/booking/${len.token}`, { method: 'POST', body: JSON.stringify({ start: slots[3].start }) })).status, 200);
+    assert.equal((await api(`${base}/api/dashboard/calendar/${len.id}/approve`, { method: 'POST', token: bearer })).status, 200);
+    const lenMove = await api(`${base}/api/booking/${len.token}`, { method: 'POST', body: JSON.stringify({ start: slots[5].start }) });
+    assert.equal(lenMove.status, 200);
+    assert.equal((lenMove.body.booking as { status: string }).status, 'requested');
+    assert.equal(withInvite(len.email).length, 1);
+    const lenProposed = await api(`${base}/api/dashboard/calendar/${len.id}/propose`, {
+      method: 'POST',
+      token: bearer,
+      body: JSON.stringify({ start: slots[6].start, note: 'Try this hour' }),
+    });
+    assert.equal(lenProposed.status, 200);
+    const lenVisit = (lenProposed.body.visits as { estimateId: string; status: string; previousStartAt: string | null }[]).find((visit) => visit.estimateId === len.id);
+    assert.equal(lenVisit?.status, 'proposed');
+    assert.equal(lenVisit?.previousStartAt, new Date(slots[3].start).toISOString());
+    const lenSuggestion = customerMail(len.email).find((mail) => mail.subject.includes('new time'));
+    assert.ok(lenSuggestion);
+    assert.equal(lenSuggestion.attachments, 0);
+    const lenDeclined = await api(`${base}/api/dashboard/calendar/${len.id}/decline`, { method: 'POST', token: bearer });
+    assert.equal(lenDeclined.status, 200);
+    assert.equal((lenDeclined.body.visits as { estimateId: string }[]).some((visit) => visit.estimateId === len.id), false);
+    const lenMail = customerMail(len.email).find((mail) => mail.subject.includes('not available'));
+    assert.ok(lenMail);
+    assert.equal(lenMail.attachments, 0);
+    const lenOpen = await scheduleMod.slotsForOwner(ownerId);
+    assert.equal(lenOpen.slots.some((slot) => slot.start === slots[6].start), true);
+
+    const nia = seed('Nia Customer', `nia.${stamp}@example.test`);
+    assert.equal((await api(`${base}/api/booking/${nia.token}`, { method: 'POST', body: JSON.stringify({ start: slots[3].start }) })).status, 200);
+    assert.equal((await api(`${base}/api/dashboard/calendar/${nia.id}/approve`, { method: 'POST', token: bearer })).status, 200);
+    const niaMove = await api(`${base}/api/booking/${nia.token}`, { method: 'POST', body: JSON.stringify({ start: slots[5].start }) });
+    assert.equal(niaMove.status, 200);
+    assert.equal((niaMove.body.booking as { status: string }).status, 'requested');
+    assert.equal(withInvite(nia.email).length, 1);
+    const niaRow = dash.findEstimate(nia.id);
+    assert.ok(niaRow?.booking?.previousStartAt);
+    dash.updateEstimateRecord(nia.id, {
+      booking: { ...niaRow.booking, requestedAt: new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString() },
+    });
+    const waitingBefore = mails.filter((mail) => mail.subject.includes('still waiting')).length;
+    await holds.processBookingHolds(Date.now());
+    assert.equal(mails.filter((mail) => mail.subject.includes('still waiting')).length, waitingBefore + 1);
+    assert.equal(dash.findEstimate(nia.id)?.booking?.status, 'requested');
+    dash.updateEstimateRecord(nia.id, {
+      booking: { ...dash.findEstimate(nia.id)!.booking!, requestedAt: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString() },
+    });
+    await holds.processBookingHolds(Date.now());
+    assert.equal(dash.findEstimate(nia.id)?.booking?.status, 'pending');
+    assert.equal(dash.findEstimate(nia.id)?.booking?.previousStartAt ?? null, null);
+    assert.match(customerMail(nia.email).map((mail) => mail.text).join('\n'), /no longer held/);
+    const niaOpen = await scheduleMod.slotsForOwner(ownerId);
+    assert.equal(niaOpen.slots.some((slot) => slot.start === slots[5].start), true);
+
     const ivy = seed('Ivy Customer', `ivy.${stamp}@example.test`);
     const row = dash.findEstimate(ivy.id);
     assert.ok(row?.booking);
@@ -909,6 +1035,14 @@ test('owner approval holds a slot, then approve, propose, accept, decline, and e
     assert.equal(withInvite(joy.email).length, 1);
     assert.match(withInvite(joy.email)[0].text, /Your visit with/);
     assert.doesNotMatch(withInvite(joy.email)[0].text, /not confirmed yet/);
+    const joyMove = await api(`${base}/api/booking/${joy.token}`, { method: 'POST', body: JSON.stringify({ start: slots[6].start, notes: 'Earlier works' }) });
+    assert.equal(joyMove.status, 200);
+    assert.equal((joyMove.body.booking as { status: string }).status, 'booked');
+    assert.equal((joyMove.body as { status: string }).status, 'booked');
+    assert.equal((joyMove.body.booking as { previousStartAt?: string }).previousStartAt, undefined);
+    assert.equal(withInvite(joy.email).length, 2);
+    assert.match(withInvite(joy.email)[1].text, /Your visit with/);
+    assert.doesNotMatch(withInvite(joy.email)[1].text, /not confirmed yet/);
     const listed = dash.findEstimate(joy.id);
     assert.equal(listed?.notifications?.some((item) => item.type === 'booking_confirmed'), true);
     assert.doesNotMatch(JSON.stringify(mails), /Noblezu|Ember/);

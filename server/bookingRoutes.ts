@@ -65,6 +65,7 @@ async function publicView(row: Stored): Promise<PublicBookingView> {
       ...(booking?.startAt ? { startAt: booking.startAt } : {}),
       ...(booking?.endAt ? { endAt: booking.endAt } : {}),
       ...(label ? { timeLabel: label } : {}),
+      ...(booking?.previousStartAt ? { previousStartAt: booking.previousStartAt } : {}),
       ...(proposalOf(booking, schedule.timezone) ? { proposal: proposalOf(booking, schedule.timezone) } : {}),
     },
     requiresApproval: schedule.requireBookingApproval,
@@ -240,9 +241,11 @@ async function bookExactSlotLocked(
   const { schedule, slots } = await slotsForOwner(ownerId, { ignoreEstimateId: row.id });
   const slot = slots.find((item) => item.start === start);
   if (!slot) return { ok: false, status: 400, error: 'That time is not open. Choose another.' };
-  const holdForApproval = schedule.requireBookingApproval && row.booking?.status !== 'booked';
-  const moved = !holdForApproval && row.booking?.status === 'booked';
-  const sequence = (row.booking?.icsSequence || 0) + (moved ? 1 : 0);
+  const wasBooked = row.booking?.status === 'booked';
+  const holdForApproval = schedule.requireBookingApproval;
+  const moved = !holdForApproval && wasBooked;
+  const reschedulingBooked = holdForApproval && wasBooked;
+  const sequence = (row.booking?.icsSequence || 0) + ((moved || reschedulingBooked) ? 1 : 0);
   const uid = row.booking?.icsUid || `visit-${row.booking?.token || row.id}@jet`;
   const bufferMs = schedule.bufferMinutes * 60_000;
   try {
@@ -268,6 +271,12 @@ async function bookExactSlotLocked(
     return { ok: false, status: 404, error: 'This booking link is not valid.' };
   }
   const now = new Date().toISOString();
+  const continuingMove = (current.status === 'requested' || current.status === 'proposed') && Boolean(current.previousStartAt);
+  const previousStartAt = reschedulingBooked
+    ? (current.startAt || current.bookedAt || now)
+    : continuingMove
+      ? (current.previousStartAt || null)
+      : null;
   const replacing = current.status === 'requested' || current.status === 'proposed';
   const history = current.status === 'booked' && current.bookedAt
     ? [...current.history, {
@@ -288,7 +297,7 @@ async function bookExactSlotLocked(
         ...(current.endAt ? { endAt: current.endAt } : {}),
       }].slice(-12)
       : current.history;
-  const stamped = await withVisitClock(ownerId, {
+  const nextBooking: NonNullable<Stored['booking']> = {
     ...current,
     status: holdForApproval ? 'requested' : 'booked',
     date: slot.day || dayInZone(slot.start, schedule.timezone),
@@ -299,8 +308,11 @@ async function bookExactSlotLocked(
     history,
     icsUid: uid,
     icsSequence: sequence,
-    ...(holdForApproval ? { requestedAt: now, decidedAt: null, proposal: null } : {}),
-  }, { start: slot.start, end: slot.end });
+    ...(holdForApproval ? { requestedAt: now, decidedAt: null, approvedAt: null, proposal: null } : {}),
+  };
+  if (previousStartAt) nextBooking.previousStartAt = previousStartAt;
+  else delete nextBooking.previousStartAt;
+  const stamped = await withVisitClock(ownerId, nextBooking, { start: slot.start, end: slot.end });
   const contactPatch = { email: contact.email === row.email ? '' : contact.email, phone: contact.phone === row.phone ? '' : contact.phone };
   if (holdForApproval) {
     const saved = await saveHeldBooking(row.id, stamped, contactPatch);
@@ -319,6 +331,7 @@ async function bookExactSlotLocked(
         businessName: business,
         when,
         bookingUrl: bookingPageUrl(ownerId, row.trade, stamped.token),
+        reschedule: Boolean(previousStartAt),
       }),
     });
     await deliverOwnerBookingAlert(row.id);

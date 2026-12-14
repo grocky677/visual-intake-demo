@@ -131,6 +131,7 @@ async function calendarList(ownerId: string) {
         proposal: booking?.proposal || null,
         approvedAt: booking?.approvedAt || null,
         decidedAt: booking?.decidedAt || null,
+        previousStartAt: booking?.previousStartAt || null,
         customerNote: booking?.notes || '',
       };
     });

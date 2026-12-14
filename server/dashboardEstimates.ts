@@ -352,6 +352,7 @@ function readBooking(value: unknown): EstimateBooking | null {
     ...(isoField(record.requestedAt) ? { requestedAt: isoField(record.requestedAt) } : {}),
     ...(isoField(record.decidedAt) ? { decidedAt: isoField(record.decidedAt) } : {}),
     ...(isoField(record.approvedAt) ? { approvedAt: isoField(record.approvedAt) } : {}),
+    ...(isoField(record.previousStartAt) ? { previousStartAt: isoField(record.previousStartAt) } : {}),
     ...(readProposal(record.proposal) ? { proposal: readProposal(record.proposal) } : {}),
   };
 }

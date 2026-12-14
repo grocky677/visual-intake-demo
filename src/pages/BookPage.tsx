@@ -141,7 +141,7 @@ export function BookPage() {
 
   const ready = state.kind === 'ready' ? state.data : null;
   const status = ready?.booking.status || '';
-  const requesting = Boolean(ready?.requiresApproval) && status !== 'booked';
+  const requesting = Boolean(ready?.requiresApproval);
 
   return (
     <main className="visit">
@@ -182,7 +182,7 @@ export function BookPage() {
               </div>
             ) : status === 'requested' && !editing ? (
               <div className="visit-done" data-testid="booking-requested">
-                <h2 className="serif">Request sent</h2>
+                <h2 className="serif">{ready.booking.previousStartAt ? 'Reschedule requested – waiting for the shop to confirm' : 'Request sent'}</h2>
                 <p>{ready.businessName} will confirm shortly.</p>
                 <p className="visit-when">{ready.booking.timeLabel || formatDay(ready.booking.date)}</p>
                 <p className="fine">Held for you</p>
@@ -214,7 +214,8 @@ export function BookPage() {
                 }}
               >
                 {status === 'cancelled' && <p className="fine">This visit was cancelled. Pick a new time.</p>}
-                {status === 'booked' && <p className="fine">Choose a new time. Your current visit stays until you confirm.</p>}
+                {status === 'booked' && ready.requiresApproval && <p className="fine">Choose a new time. The shop confirms it before the visit moves.</p>}
+                {status === 'booked' && !ready.requiresApproval && <p className="fine">Choose a new time. Your current visit stays until you confirm.</p>}
                 {status === 'requested' && <p className="fine">Your current time stays held until you pick a new one.</p>}
                 {status === 'proposed' && <p className="fine">The suggested time stays held until you pick a new one.</p>}
                 <label className="visit-field">
@@ -273,7 +274,7 @@ export function BookPage() {
                 </p>
                 {formError && <p className="error-banner" role="alert">{formError}</p>}
                 <button type="submit" className="visit-submit" disabled={busy || start === null}>
-                  {busy ? 'Saving…' : status === 'booked' ? 'Update visit' : requesting ? 'Request this time' : 'Confirm'}
+                  {busy ? 'Saving…' : requesting ? 'Request this time' : status === 'booked' ? 'Update visit' : 'Confirm'}
                 </button>
               </form>
             )}
