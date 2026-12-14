@@ -1430,7 +1430,7 @@ export function mountDashboardApi(app: Express): void {
     const assignment = assignLeadOwner(origin);
     if (assignment.held) logWarn('lead stored as unassigned because this origin has no configured owner');
     const issued = issueUploadToken();
-    const saved = saveDashboardEstimate({ ...record, ownerId: assignment.ownerId, uploadTokenHash: issued.hash });
+    const saved = saveDashboardEstimate({ ...record, status: 'pending_approval', approvedAt: null, ownerId: assignment.ownerId, uploadTokenHash: issued.hash });
     const storedForMedia = findEstimate(saved.estimate.id);
     const mediaBody = storedForMedia?.recordingConsent ? req.body : { ...record, videoBase64: undefined, video: undefined };
     ingestEstimateMedia(saved.estimate.id, mediaBody, req.query);

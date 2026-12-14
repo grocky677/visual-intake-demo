@@ -83,6 +83,20 @@ test('real leads still reach an owner while demo is locked', async () => {
       assert.equal(created.body.estimate?.ownerId, 'unassigned', origin);
     }
 
+    // The live /quote page sends approvedAt: null and createdAt; a public post can never self-approve.
+    const shaped = await fetch(`${base}/api/dashboard/estimates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: QUOTE },
+      body: JSON.stringify({
+        customerName: 'Quote Shape', createdAt: new Date().toISOString(), approvedAt: null, status: 'approved',
+        formToken: issueFormToken(QUOTE, Date.now() - 4_000), total: 10,
+      }),
+    });
+    assert.equal(shaped.status, 201);
+    const shapedBody = await shaped.json() as { estimate?: { status: string; approvedAt: string | null } };
+    assert.equal(shapedBody.estimate?.status, 'pending_approval');
+    assert.equal(shapedBody.estimate?.approvedAt, null);
+
     const open = await fetch(`${base}/api/dashboard/estimates?ownerId=demo`);
     assert.equal(open.status, 401);
     const spoofed = await fetch(`${base}/api/dashboard/estimates?ownerId=demo`, { headers: { Origin: 'https://evil.example' } });
