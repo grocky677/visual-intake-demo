@@ -244,6 +244,29 @@ test('a requested hold is busy and a release opens the slot', async () => {
   assert.equal(open.slots.some((slot) => slot.start === start), true);
 });
 
+test('a deleted lead frees its held time', async () => {
+  const ownerId = `del${Date.now().toString(36)}`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vi-del-'));
+  const previousEstimates = process.env.DASHBOARD_ESTIMATES_PATH;
+  process.env.DASHBOARD_ESTIMATES_PATH = path.join(dir, 'estimates.json');
+  const { deleteOneEstimate, resetDashboardEstimates, saveDashboardEstimate } = await import('./dashboardEstimates');
+  resetDashboardEstimates();
+  try {
+    const { estimate } = saveDashboardEstimate({ ownerId, sessionId: `lead-${ownerId}`, customerName: 'Del', customerEmail: 'del@example.test', trade: 'Plumbing', issueSummary: 'Leak' });
+    const start = zonedWallTime('2027-02-08', '10:00', 'America/New_York');
+    const now = zonedWallTime('2027-02-08', '07:00', 'America/New_York');
+    await holdSlot({ ownerId, estimateId: estimate.id, startMs: start, endMs: start + 60 * 60_000, blockedEndMs: start + 60 * 60_000, uid: `${ownerId}@jet`, sequence: 0 });
+    assert.equal((await slotsForOwner(ownerId, { now })).slots.some((slot) => slot.start === start), false);
+    assert.equal(deleteOneEstimate(estimate.id).ok, true);
+    assert.equal((await slotsForOwner(ownerId, { now })).slots.some((slot) => slot.start === start), true);
+    await holdSlot({ ownerId, estimateId: `${ownerId}-next`, startMs: start, endMs: start + 60 * 60_000, blockedEndMs: start + 60 * 60_000, uid: `${ownerId}-next@jet`, sequence: 0 });
+  } finally {
+    resetDashboardEstimates();
+    if (previousEstimates) process.env.DASHBOARD_ESTIMATES_PATH = previousEstimates;
+    else delete process.env.DASHBOARD_ESTIMATES_PATH;
+  }
+});
+
 test('gmail app passwords are encrypted, never returned, and only saved after a successful test', async () => {
   const ownerId = `mail${Date.now().toString(36)}`;
   const previousKey = process.env.DATA_ENCRYPTION_KEY;

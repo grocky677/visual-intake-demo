@@ -101,6 +101,10 @@ export async function onBookingChanged(estimateId: string): Promise<void> {
   try {
     const row = findEstimate(estimateId);
     if (!row) return;
+    if (row.deletedAt || row.archivedAt) {
+      await cancelKinds(row.id, ['quote_24h', 'quote_72h', 'appointment_24h']);
+      return;
+    }
     const ownerId = normalizeOwnerId(row.ownerId);
     const status = row.booking?.status;
     if (status === 'requested' || status === 'proposed') {
