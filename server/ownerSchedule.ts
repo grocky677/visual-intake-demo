@@ -12,7 +12,7 @@ import {
   type OpenSlot,
   type WeekHours,
 } from '../shared/schedule';
-import { listOwnerEstimates } from './dashboardEstimates';
+import { findEstimate, isInactiveEstimate, listOwnerEstimates } from './dashboardEstimates';
 import { ensureOwnerTables } from './ownerTables';
 
 export type OwnerSchedule = {
@@ -163,11 +163,24 @@ export async function busyRanges(ownerId: string, bufferMs: number, ignoreEstima
     [ownerId],
   );
   const ranges: BusyRange[] = [];
+  const orphaned: string[] = [];
   for (const row of rows) {
     if (ignoreEstimateId && row.estimate_id === ignoreEstimateId) continue;
+    // A deleted or archived lead no longer holds its time; free the hold so the slot reopens.
+    const lead = row.estimate_id ? findEstimate(row.estimate_id) : undefined;
+    if (lead && isInactiveEstimate(lead)) {
+      orphaned.push(row.estimate_id);
+      continue;
+    }
     const start = Number(row.start_ms);
     const end = Number(row.blocked_end_ms);
     if (Number.isFinite(start) && Number.isFinite(end) && end > start) ranges.push({ start, end });
+  }
+  for (const estimateId of new Set(orphaned)) {
+    await db.run(
+      "UPDATE appointments SET status = 'cancelled', updated_at = ? WHERE estimate_id = ? AND status IN ('booked', 'requested', 'proposed')",
+      [new Date().toISOString(), estimateId],
+    );
   }
   for (const estimate of listOwnerEstimates(ownerId)) {
     if (ignoreEstimateId && estimate.id === ignoreEstimateId) continue;

@@ -1710,6 +1710,9 @@ export function mountDashboardApi(app: Express): void {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    // Free any held or booked time and stop reminders for the deleted lead.
+    void import('./appointments').then((mod) => mod.releaseEstimate(result.id)).catch(() => undefined);
+    void import('./followups').then((mod) => mod.onBookingChanged(result.id)).catch(() => undefined);
     void recordSecurityAudit({ actor: session.ownerId, action: 'lead_delete', target: result.id, ip: req.ip, result: 'ok' });
     res.json({ ok: true, id: result.id, deletedAt: result.deletedAt });
   });
