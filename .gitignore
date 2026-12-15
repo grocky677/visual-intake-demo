@@ -2,7 +2,10 @@ node_modules
 dist
 dist-trade
 data
+# Local secrets. .env.example is the committed template.
 .env
+.env.*
+!.env.example
 *.log
 .DS_Store
 server/fixtures/*.y4m
