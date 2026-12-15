@@ -1,3 +1,4 @@
+import { loadLocalEnv } from './loadEnv';
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { tradeLockedByOrigin } from './cors';
@@ -13,6 +14,8 @@ import { createApp } from './app';
 import { archiveForRetention, hydrateEstimates } from './dashboardEstimates';
 import { productionBootError } from './production';
 import { runBootLeadCleanup } from './maintenance';
+
+loadLocalEnv();
 
 const app = createApp();
 const server = http.createServer(app);

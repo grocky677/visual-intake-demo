@@ -2,6 +2,11 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+// Same rule as server/loadEnv.ts. Shell variables win. Production does not read .env.
+if (process.env.NODE_ENV !== 'production' && process.env.RENDER !== 'true' && existsSync('.env')) {
+  process.loadEnvFile();
+}
+
 /** Electrical was taken down and is not a build target. Roofing and fence are. */
 const SLUGS = ['hvac', 'plumbing', 'appliance-repair', 'auto-body', 'roofing', 'fence'];
 const HEADLINES = {
