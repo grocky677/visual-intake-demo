@@ -2,7 +2,8 @@ import { MOCK_SCENARIOS, runMockCall, type MockScenario } from '../shared/mockCa
 import { intakePairs } from '../shared/intake';
 import { platformOwnerEmail } from '../shared/platformOwner';
 import { accountByEmail } from './ownerRegistry';
-import { saveDashboardEstimate } from './dashboardEstimates';
+import { findEstimate, saveDashboardEstimate } from './dashboardEstimates';
+import { ensureDashboardQuote } from './dashboardQuote';
 
 const TRADE_LABEL: Record<MockScenario['mode'], string> = {
   hvac: 'HVAC',
@@ -21,6 +22,9 @@ export type SeededMockCall = {
   issueSummary: string;
   transcript: string;
   equipment: string;
+  quoteLow: number | null;
+  quoteHigh: number | null;
+  total: number;
 };
 
 function transcriptOf(scenario: MockScenario): string {
@@ -63,7 +67,7 @@ export function mockCallEstimateBody(scenario: MockScenario, ownerId: string): R
   };
 }
 
-export function seedMockCalls(email = platformOwnerEmail()): { ownerId: string; email: string; calls: SeededMockCall[] } {
+export async function seedMockCalls(email = platformOwnerEmail()): Promise<{ ownerId: string; email: string; calls: SeededMockCall[] }> {
   const account = accountByEmail(email);
   if (!account) {
     throw new Error('No owner login is configured for ' + email + '. Add that account before seeding mock calls.');
@@ -72,13 +76,22 @@ export function seedMockCalls(email = platformOwnerEmail()): { ownerId: string; 
   for (const scenario of MOCK_SCENARIOS) {
     const body = mockCallEstimateBody(scenario, account.ownerId);
     const saved = saveDashboardEstimate(body, { silent: true });
+    const missingRange = !(typeof saved.estimate.quoteLow === 'number' && saved.estimate.quoteLow > 0 && typeof saved.estimate.quoteHigh === 'number' && saved.estimate.quoteHigh >= saved.estimate.quoteLow);
+    const quoted = await ensureDashboardQuote(saved.estimate.id, {
+      force: missingRange,
+      businessName: account.ownerName,
+    });
+    const row = quoted || findEstimate(saved.estimate.id) || saved.estimate;
     calls.push({
-      id: saved.estimate.id,
-      trade: saved.estimate.trade,
-      issueTitle: saved.estimate.issueTitle,
-      issueSummary: saved.estimate.issueSummary,
-      transcript: saved.estimate.transcript,
-      equipment: saved.estimate.equipment,
+      id: row.id,
+      trade: row.trade,
+      issueTitle: row.issueTitle,
+      issueSummary: row.issueSummary,
+      transcript: row.transcript,
+      equipment: row.equipment,
+      quoteLow: row.quoteLow ?? null,
+      quoteHigh: row.quoteHigh ?? null,
+      total: row.total,
     });
   }
   return { ownerId: account.ownerId, email: account.email, calls };

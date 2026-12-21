@@ -68,8 +68,8 @@ export type NoticeChannel = {
  */
 export type EstimateNotification = {
   id: string;
-  type: 'quote_approved' | 'booking_confirmed';
-  event: 'quote_approved' | 'booking_confirmed';
+  type: 'quote_approved' | 'booking_confirmed' | 'inspection_invite';
+  event: 'quote_approved' | 'booking_confirmed' | 'inspection_invite';
   at: string;
   sentAt: string;
   businessName: string;

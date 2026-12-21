@@ -40,7 +40,7 @@ import { queueRemoteEstimates, readLocalEstimates, readRemoteEstimates, writeEst
 import { logError, logInfo, logWarn } from './log';
 import { deterministicOverview, generateOverview, looksLikeKeywordSoup, type CallOverview, type OverviewInput } from './overview';
 import { queueOwnerLeadAlert } from './ownerLeadAlert';
-import { sendQuoteApprovalNotice, type QuoteNotification } from './quoteNotifications';
+import { sendInspectionInviteNotice, sendQuoteApprovalNotice, type QuoteNotification } from './quoteNotifications';
 
 /** Jet Owner Dashboard reads this store cross-origin. */
 export { DASHBOARD_ORIGIN };
@@ -99,7 +99,7 @@ export type DashboardEstimate = {
   archivedAt: string | null;
   archiveReason: 'retention' | null;
   restoredAt: string | null;
-  /** Null until the owner approves or asks to send the booking email. `url` is the customer booking link. */
+  /** Null until the owner approves, holds for more info, or asks to send the booking email. `url` is the customer booking link. */
   booking: (EstimateBooking & { url: string }) | null;
   notifications: EstimateNotification[];
 };
@@ -477,9 +477,11 @@ function readNotifications(value: unknown): QuoteNotification[] {
     if (!record) continue;
     const kind = record.event === 'booking_confirmed' || record.type === 'booking_confirmed'
       ? 'booking_confirmed'
-      : record.event === 'quote_approved' || record.type === 'quote_approved'
-        ? 'quote_approved'
-        : '';
+      : record.event === 'inspection_invite' || record.type === 'inspection_invite'
+        ? 'inspection_invite'
+        : record.event === 'quote_approved' || record.type === 'quote_approved'
+          ? 'quote_approved'
+          : '';
     if (!kind) continue;
     const at = text(record.at, 40) || text(record.sentAt, 40) || new Date(0).toISOString();
     // Older booking-branch rows stored a flat { channel, to, result }; lift them into email + sms.
@@ -948,6 +950,28 @@ export function patchDashboardEstimate(id: string, body: unknown): { ok: true; e
   } else if (record.lineItems !== undefined) {
     total = lineItems.reduce((sum, item) => sum + item.price, 0);
   }
+  let quoteLow = existing.quoteLow ?? null;
+  let quoteHigh = existing.quoteHigh ?? null;
+  if (record.quoteLow !== undefined) {
+    const parsed = optionalDollars(record.quoteLow);
+    if (parsed === null && record.quoteLow !== null && record.quoteLow !== '') {
+      return { ok: false, status: 400, error: 'Low estimate must be a number.' };
+    }
+    quoteLow = parsed;
+  }
+  if (record.quoteHigh !== undefined) {
+    const parsed = optionalDollars(record.quoteHigh);
+    if (parsed === null && record.quoteHigh !== null && record.quoteHigh !== '') {
+      return { ok: false, status: 400, error: 'High estimate must be a number.' };
+    }
+    quoteHigh = parsed;
+  }
+  if (typeof quoteLow === 'number' && typeof quoteHigh === 'number' && quoteHigh < quoteLow) {
+    return { ok: false, status: 400, error: 'High estimate must be at least the low estimate.' };
+  }
+  if (record.quoteLow !== undefined && record.total === undefined && typeof quoteLow === 'number') {
+    total = quoteLow;
+  }
   let status: DashboardStatus = parsedStatus ?? existing.status;
   const noteSource = record.ownerNotes !== undefined ? record.ownerNotes : record.ownerNote !== undefined ? record.ownerNote : record.notes;
   const ownerNote = typeof noteSource === 'string' ? text(noteSource, 2000) : existing.ownerNote;
@@ -962,7 +986,7 @@ export function patchDashboardEstimate(id: string, body: unknown): { ok: true; e
   const becameApproved = status === 'approved' && existing.status !== 'approved';
   const notify = becameApproved || sendNotification;
   let booking = existing.booking ?? null;
-  if (notify) booking = ensurePendingBooking(booking);
+  if (notify || status === 'hold') booking = ensurePendingBooking(booking);
   if (record.booking !== undefined) {
     const revised = reviseOwnerBooking(booking, record.booking);
     if (!revised.ok) return { ok: false, status: 400, error: revised.error };
@@ -981,6 +1005,8 @@ export function patchDashboardEstimate(id: string, body: unknown): { ok: true; e
     status,
     lineItems,
     total,
+    quoteLow,
+    quoteHigh,
     ownerNote,
     ownerNotes: ownerNote,
     approvedAt,
@@ -1148,6 +1174,24 @@ function equipmentFrom(brief: VisualBrief): string {
   return [...new Set(parts)].join(' · ').slice(0, 200);
 }
 
+function quoteRangeFromPriced(priced: JobQuote['priced'] | undefined): { low: number | null; high: number | null } {
+  if (!priced) return { low: null, high: null };
+  if (typeof priced.grandLowCents === 'number' && typeof priced.grandHighCents === 'number') {
+    const low = Math.max(0, Math.round(priced.grandLowCents / 100));
+    const high = Math.max(low, Math.round(priced.grandHighCents / 100));
+    return { low, high };
+  }
+  const credited = Boolean(priced.creditDiagnosticFee) && (priced.creditLowCents ?? 0) > 0;
+  const lines = priced.lines ?? [];
+  const base = lines.filter((line) => line.scenario !== 'contingent');
+  const paying = base.filter((line) => !(credited && line.creditsTowardRepair));
+  const chosen = paying.length ? paying : base;
+  if (!chosen.length) return { low: null, high: null };
+  const low = Math.max(0, Math.round(chosen.reduce((sum, line) => sum + (line.lowCents || 0), 0) / 100) + Math.round((priced.taxLowCents || 0) / 100));
+  const high = Math.max(low, Math.round(chosen.reduce((sum, line) => sum + (line.highCents || line.lowCents || 0), 0) / 100) + Math.round((priced.taxHighCents || priced.taxLowCents || 0) / 100));
+  return { low, high };
+}
+
 function lineItemsFromQuote(quote: JobQuote): { lineItems: DashboardLineItem[]; total: number } {
   const priced = quote.priced;
   const credited = Boolean(priced?.creditDiagnosticFee) && (priced?.creditLowCents ?? 0) > 0;
@@ -1185,6 +1229,12 @@ function mediaFromBrief(brief: VisualBrief): DashboardMedia[] {
     media.push({ type: 'video', url: absoluteUrl(brief.recordingUrl), label: 'Walkthrough', timestamp: '0:00' });
   }
   return media;
+}
+
+export function findEstimateBySession(sessionId: string): StoredEstimate | undefined {
+  const safe = text(sessionId, 80);
+  if (!safe) return undefined;
+  return findByLink(safe, safe);
 }
 
 export function findEstimate(id: string): StoredEstimate | undefined {
@@ -1262,8 +1312,9 @@ export function publishBriefEstimate(brief: VisualBrief, ownerId?: string, optio
       .join('\n'));
     const email = cleanEmail(brief.customerEmail || '') || emailIn([...fieldValues, transcript]);
     const phone = brief.customerPhone || '';
-    const grandLow = quote?.priced && typeof quote.priced.grandLowCents === 'number' ? Math.round(quote.priced.grandLowCents / 100) : null;
-    const grandHigh = quote?.priced && typeof quote.priced.grandHighCents === 'number' ? Math.round(quote.priced.grandHighCents / 100) : null;
+    const range = quoteRangeFromPriced(quote?.priced);
+    const grandLow = range.low;
+    const grandHigh = range.high;
     const saved = saveDashboardEstimate({
       sessionId: brief.id,
       intakeId: brief.id,
@@ -1560,6 +1611,8 @@ export function mountDashboardApi(app: Express): void {
     ingestEstimateMedia(saved.estimate.id, mediaBody, req.query);
     const sync = req.query.syncAnalysis === 'true';
     await settleOverview(saved.estimate.id, sync);
+    const { ensureDashboardQuote } = await import('./dashboardQuote');
+    await ensureDashboardQuote(saved.estimate.id);
     const row = findEstimate(saved.estimate.id);
     void recordSecurityAudit({ actor: assignment.ownerId, action: 'lead_create', target: saved.estimate.id, ip: req.ip, result: 'ok' });
     res.status(201).json({ estimate: row ? presentEstimate(row, req) : saved.estimate, uploadToken: issued.token });
@@ -1677,9 +1730,38 @@ export function mountDashboardApi(app: Express): void {
     const record = asRecord(req.body) ?? {};
     const explicitSend = record.sendNotification === true;
     const alreadySent = Boolean(existing.notifiedAt);
-    const shouldNotify = result.notify && (!alreadySent || explicitSend);
+    const inspectionAlreadySent = (existing.notifications || []).some((item) => item.event === 'inspection_invite' && item.email.status === 'sent');
+    const shouldInspect = result.estimate.status === 'hold' && !inspectionAlreadySent;
+    const shouldNotify = !shouldInspect && result.notify && (!alreadySent || explicitSend);
     let notificationResult: QuoteNotification | null = null;
-    if (shouldNotify) {
+    if (shouldInspect) {
+      const current = findEstimate(result.estimate.id);
+      if (current && !isInactiveEstimate(current)) {
+        try {
+          const { reserveOwnerSend } = await import('./sendBudget');
+          const allowed = await reserveOwnerSend(session.ownerId);
+          if (!allowed) {
+            logWarn(`daily send limit reached for ${session.ownerId}`);
+          } else {
+            const bookingUrl = current.booking?.token ? bookingPageUrl(ownerOf(current), current.trade, current.booking.token) : '';
+            notificationResult = await sendInspectionInviteNotice({
+              businessName: displayBusinessName(current),
+              customerName: current.customerName,
+              customerEmail: current.customerEmail || current.email,
+              bookingUrl,
+              ownerId: session.ownerId,
+            });
+            const latest = findEstimate(current.id) || current;
+            updateEstimateRecord(current.id, {
+              notifications: [...(latest.notifications || []), notificationResult].slice(-40),
+            });
+            logInfo(`inspection invite ${current.id} owner ${session.ownerId} email ${notificationResult.email.status}`);
+          }
+        } catch (error) {
+          logError(error instanceof Error ? error.message : 'inspection invite notice failed');
+        }
+      }
+    } else if (shouldNotify) {
       const current = findEstimate(result.estimate.id);
       if (current && !isInactiveEstimate(current)) {
         try {

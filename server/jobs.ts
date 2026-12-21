@@ -133,6 +133,12 @@ export async function retryOpenAiQuote(id: string, tenantId = DEMO_TENANT_ID): P
   if (!brief?.quote) return false;
   if (brief.quote.source === 'openai' || brief.quote.approvalStatus === 'approved') return true;
   const next = await ensureQuote(id, true, tenantId);
+  if (next) {
+    const { findEstimate } = await import('./dashboardEstimates');
+    const { ensureDashboardQuote } = await import('./dashboardQuote');
+    const stored = findEstimate(next.id) || (await import('./dashboardEstimates')).findEstimateBySession(next.id);
+    if (stored && (!stored.quoteLow || !stored.quoteHigh)) await ensureDashboardQuote(stored.id, { force: true });
+  }
   return next?.quote?.source === 'openai';
 }
 
