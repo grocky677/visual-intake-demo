@@ -40,7 +40,6 @@ export const intake: IntakeConfig = {
   durationOptions: ['Just started today', 'A few days', '1–2 weeks', 'Over a month'],
   fields: [
     { id: 'appliance', label: 'Appliance', kind: 'choice', options: ['Washer', 'Dryer', 'Range', 'Refrigerator', 'Dishwasher', 'Other'], required: true },
-    { id: 'brand', label: 'Brand and model if you can see it', kind: 'text', placeholder: 'For example: Whirlpool, model on the door frame' },
   ],
 };
 

@@ -15,12 +15,12 @@ function pin(left: string, right: string): string {
 }
 
 const EXPECTED: Record<(typeof TRADES)[number], string> = {
-  hvac: pin('888a2903ef56482c01c25aff6413db01', '4b0ea3266c6018470923a779220c4f0b'),
-  plumbing: pin('d04ad3475a97c9517a6766220f8cf3ae', '017d0c22d1fb61217928e488eb1a2047'),
-  'appliance-repair': pin('67c0146cb8db7e7b4b9bc1907959f7a7', '980a1c07b55c8b0e1b7398a0569053f6'),
-  'auto-body': pin('4456a22c77152d358ff57c3272239bce', 'bbe0bb6ef42014dd10f053887771a093'),
-  roofing: pin('4d4db632b954a42ffd702031a2cf59e4', '72dd74ef3cbe3fb59a8e17e6fe280b5a'),
-  fence: pin('ff9342e9a3711abc4a32302133e512ca', 'cbefb0ee4daae3befc1dfd1d2089c8e8'),
+  hvac: pin('42fdac0d245c4fe327239731e02340b4', 'b185ba3afbe84a502e86641db549479d'),
+  plumbing: pin('348388aebc7e6a9fb07262ebf139e074', '5cd1ee789aed0d1a56b0974d286bd15e'),
+  'appliance-repair': pin('9f53dc881e56e07af721a9726ab8c1e9', 'fca0f4b5efb340a6fd5e9618ed62d5a9'),
+  'auto-body': pin('b5bbc12c6d9d047198fca8d0690b4845', '614ad8718d6cbc9ece67ef91e685b79e'),
+  roofing: pin('655c24f6e86af2f4a942e85ed6349425', 'cfa663a890dd51a4efccfcd0fafd0922'),
+  fence: pin('5920ceb664934de554a6fa71acb950ef', '5fca61940b9ca20022a0537654576fbc'),
 };
 
 function sessionHash(mode: Mode): string {

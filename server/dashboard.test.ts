@@ -210,6 +210,32 @@ test('dashboard estimates API is empty, cors-open, and persists real quotes', as
     assert.equal(published?.trade, 'HVAC');
     assert.equal(published?.urgency, 'URGENT');
     assert.equal(published?.equipment, 'Furnace · Carrier, about 12 years');
+    const extracted = dash.publishBriefEstimate({
+      id: 'live-brief-age',
+      mode: 'hvac',
+      source: 'live',
+      createdAt: 1_700_000_100_000,
+      customerName: 'Dana Ruiz',
+      customerPhone: '555-0148',
+      urgency: 'standard',
+      headline: 'Not cooling · Carrier',
+      summary: 'Caller showed the data plate.',
+      fields: {
+        'Pre-call: System type': 'Central AC',
+        brand: 'Carrier',
+        model: '24ACC636A003',
+        age: '12 years',
+      },
+      transcript: [{ role: 'user', text: 'It is a Carrier, about 12 years old.', at: 1_700_000_100_000 }],
+      snapshots: [],
+      hasRecording: false,
+      recordingUrl: '',
+      quote: {
+        scope: { procedure: ['Inspect the condenser.'], jobSummary: ['Not cooling'] },
+        priced: { creditDiagnosticFee: false, creditLowCents: 0, taxLowCents: 0, lines: [] },
+      },
+    } as unknown as VisualBrief);
+    assert.equal(extracted?.equipment, 'Central AC · Carrier · 24ACC636A003 · 12 years');
     assert.equal(published?.email, 'dana.ruiz@example.com');
     assert.equal(published?.total, 186 + 326);
     assert.equal(published?.media[0]?.timestamp, '0:12');
@@ -235,7 +261,7 @@ test('dashboard estimates API is empty, cors-open, and persists real quotes', as
     assert.equal(duplicate?.id, published?.id);
     assert.equal(dash.publishBriefEstimate({ id: 'sample-1', source: 'sample', quote: { priced: { lines: [] } } } as unknown as VisualBrief), null);
     const stored = JSON.parse(fs.readFileSync(file, 'utf8')) as { id: string; deletedAt?: string | null }[];
-    assert.equal(stored.filter((row) => !row.deletedAt).length, 1);
+    assert.equal(stored.filter((row) => !row.deletedAt).length, 2);
     assert.equal(stored.some((row) => row.id === published?.id && !row.deletedAt), true);
   } finally {
     await new Promise((resolve) => server.close(resolve));

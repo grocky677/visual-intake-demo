@@ -9,6 +9,7 @@ import {
   updateCrm,
 } from '../api';
 import { copyText, formatWhen } from '../format';
+import { fieldList } from '../../shared/fields';
 import { PRECALL_PREFIX } from '../../shared/intake';
 import { STAGE_LABEL, STAGES, type CrmStage } from '../../shared/crm';
 import { MODES } from '../../shared/modes';
@@ -183,6 +184,21 @@ export function JobWorkspace({
                       <div key={key}>
                         <dt>{key.slice(PRECALL_PREFIX.length)}</dt>
                         <dd>{value}</dd>
+                      </div>
+                    ))}
+                </dl>
+              </section>
+            )}
+            {fieldList(job.mode).some(([key]) => job.fields[key]?.trim()) && (
+              <section className="precall" data-testid="extracted-fields">
+                <h3>From the call</h3>
+                <dl className="fields">
+                  {fieldList(job.mode)
+                    .filter(([key]) => job.fields[key]?.trim())
+                    .map(([key, label]) => (
+                      <div key={key}>
+                        <dt>{label}</dt>
+                        <dd>{job.fields[key]}</dd>
                       </div>
                     ))}
                 </dl>

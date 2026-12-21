@@ -57,7 +57,6 @@ export const intake: IntakeConfig = {
       kind: 'choice',
       options: ['Asphalt shingles', 'Metal', 'Tile', 'Flat / low slope', 'Not sure'],
     },
-    { id: 'age', label: 'About how old is the roof', kind: 'text', placeholder: 'For example: about 15 years' },
     { id: 'stories', label: 'How many stories is the home', kind: 'choice', options: ['1 story', '2 stories', '3 or more', 'Not sure'] },
     {
       id: 'timing',

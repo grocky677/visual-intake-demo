@@ -9,12 +9,14 @@ export const HVAC_FIELDS = [
   ['errorCode', 'Error code'],
   ['symptoms', 'What they reported'],
   ['leakOrIce', 'Water or ice'],
+  ['age', 'Age'],
 ] as const;
 
 export const AUTO_FIELDS = [
   ['make', 'Make'],
   ['model', 'Model'],
   ['year', 'Year'],
+  ['age', 'Age'],
   ['color', 'Color'],
   ['vin', 'VIN'],
   ['affectedPanels', 'Panels'],
@@ -23,6 +25,9 @@ export const AUTO_FIELDS = [
 ] as const;
 
 const GENERIC_FIELDS = [
+  ['brand', 'Brand'],
+  ['model', 'Model'],
+  ['age', 'Age'],
   ['equipmentType', 'Equipment'],
   ['issueType', 'Issue'],
   ['symptoms', 'What they reported'],

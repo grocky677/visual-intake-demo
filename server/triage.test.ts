@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { DEFAULT_BUSINESS_NAME, cleanBusinessName } from '../shared/clean';
 import { practiceSteps } from '../shared/practice';
 import { liveSetupMessage } from '../shared/prompts';
-import { buildLocalBrief, safetyBanner, sanitizeAssessment } from '../shared/triage';
+import { buildLocalBrief, captureAge, safetyBanner, sanitizeAssessment } from '../shared/triage';
 import type { TranscriptLine } from '../shared/types';
 
 function line(role: TranscriptLine['role'], text: string): TranscriptLine {
@@ -73,6 +73,7 @@ test('a spoken cooling complaint with an error code becomes an urgent HVAC brief
   assert.equal(brief.fields.model, '24ACC636A003');
   assert.equal(brief.fields.serial, '3421E18920');
   assert.equal(brief.fields.issueType, 'Not cooling');
+  assert.equal(brief.fields.age, '');
   assert.match(brief.headline, /Not cooling/);
   assert.match(brief.headline, /E5/);
   assert.match(brief.summary, /Elena Ward/);
@@ -120,12 +121,53 @@ test('auto body notes stay standard and keep the VIN, panel, and color', () => {
   assert.equal(brief.fields.vin, '1HGCM82633A004352');
   assert.equal(brief.fields.make, 'Honda');
   assert.equal(brief.fields.year, '2019');
+  assert.equal(brief.fields.age, '2019');
   assert.equal(brief.fields.affectedPanels, 'Driver door');
   assert.equal(brief.fields.damageTypes, 'Dent');
   assert.equal(brief.fields.color, 'Silver');
   assert.match(brief.headline, /Driver door/);
   assert.match(brief.prepNotes, /not a binding quote/i);
   assert.doesNotMatch(brief.prepNotes, /\$\d/);
+});
+
+test('live-call brand, model, and age extract into brief fields, and unknown age stays empty', () => {
+  assert.equal(captureAge('Carrier, about 12 years.'), '12 years');
+  assert.equal(captureAge('I am not sure how old it is.'), '');
+  const hvac = buildLocalBrief({
+    mode: 'hvac',
+    customerName: 'Elena Ward',
+    transcript: [line('user', 'It is a Carrier. Model number 24ACC636A003. About 12 years old.')],
+    snapshotLabels: ['Data plate'],
+  });
+  assert.equal(hvac.fields.brand, 'Carrier');
+  assert.equal(hvac.fields.model, '24ACC636A003');
+  assert.equal(hvac.fields.age, '12 years');
+
+  const unknown = buildLocalBrief({
+    mode: 'hvac',
+    customerName: 'Elena Ward',
+    transcript: [line('user', 'I am not sure how old the furnace is.')],
+    snapshotLabels: [],
+  });
+  assert.equal(unknown.fields.age, '');
+
+  const appliance = buildLocalBrief({
+    mode: 'appliance-repair',
+    customerName: 'Nia',
+    transcript: [line('user', 'LG. Model number WM3500. About 8 years.')],
+    snapshotLabels: ['Model sticker'],
+  });
+  assert.equal(appliance.fields.brand, 'LG');
+  assert.equal(appliance.fields.model, 'WM3500');
+  assert.equal(appliance.fields.age, '8 years');
+
+  const roof = buildLocalBrief({
+    mode: 'roofing',
+    customerName: 'Pat',
+    transcript: [line('user', 'The roof is about 18 years old.')],
+    snapshotLabels: [],
+  });
+  assert.equal(roof.fields.age, '18 years');
 });
 
 test('price and DIY repair sentences are removed from the assessment', () => {
