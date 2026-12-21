@@ -1,3 +1,4 @@
+import { PRACTICE_CLOSE } from '../callFlow';
 import type { IntakeConfig } from '../intake';
 import { activeBurn, SMOKE_BANNER } from '../safetySignals';
 
@@ -65,7 +66,7 @@ export function practice(name: string) {
     {
       id: 'done',
       label: 'Closing',
-      caption: 'That gives the team a starting point. End the call when you are ready and the shop will review the frames.',
+      caption: PRACTICE_CLOSE,
     },
   ];
 }

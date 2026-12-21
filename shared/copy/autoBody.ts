@@ -1,3 +1,4 @@
+import { PRACTICE_CLOSE } from '../callFlow';
 import type { IntakeConfig } from '../intake';
 import { activeBurn, gasMention, SMOKE_BANNER } from '../safetySignals';
 
@@ -80,7 +81,7 @@ export function practice(name: string) {
     {
       id: 'close',
       label: 'Closing',
-      caption: 'That is the walkaround. The shop will review these frames before any number is written. End the call and I will save the brief.',
+      caption: PRACTICE_CLOSE,
     },
   ];
 }

@@ -53,6 +53,7 @@ Owner dashboard routes take the owner from the signed-in session.
 | GET | `/api/dashboard/calendar/slots` | server/ownerOffice.ts |
 | DELETE | `/api/dashboard/estimates` | server/dashboardEstimates.ts |
 | GET | `/api/dashboard/estimates` | server/dashboardEstimates.ts |
+| GET | `/api/dashboard/estimates/:id` | server/dashboardEstimates.ts |
 | POST | `/api/dashboard/estimates` | server/dashboardEstimates.ts |
 | DELETE | `/api/dashboard/estimates/:id` | server/dashboardEstimates.ts |
 | PATCH | `/api/dashboard/estimates/:id` | server/dashboardEstimates.ts |

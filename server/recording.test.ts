@@ -108,16 +108,23 @@ test('turn detection is patient and transcription can be turned off for compatib
 
 test('prompts cover niche questions, patience, vision, and a warm closing', () => {
   const hvac = systemInstruction('hvac', 'Northline Service Co.');
-  for (const phrase of [/heat pump/, /mini-split/, /boiler/, /brand, model/, /filter/, /short cycling/, /error code/, /breaker/, /how urgent/]) assert.match(hvac, phrase);
+  for (const phrase of [/heat pump/, /mini-split/, /boiler/, /brand, model/, /filter/, /short cycling/, /error code/, /breaker/, /how urgent/, /5 to 9 minutes/]) assert.match(hvac, phrase);
   const auto = systemInstruction('auto-body', 'Shine Works');
-  for (const phrase of [/year, make, model, trim/, /insurance/, /warning lights/, /doors, hood, and trunk/, /prior repairs/, /timeline/, /paint transfer/, /panel gaps/]) assert.match(auto, phrase);
+  for (const phrase of [/year, make, model, trim/, /insurance/, /warning lights/, /doors, hood, and trunk/, /prior repairs/, /timeline/, /paint transfer/, /panel gaps/, /5 to 9 minutes/]) assert.match(auto, phrase);
   for (const text of [hvac, auto]) {
     assert.match(text, /Take your time, I am right here/);
     assert.match(text, /Never repeat an instruction/);
     assert.match(text, /capture_clear_shot/);
     assert.match(text, /walkthrough video, the clear photos/);
     assert.match(text, /Have a great rest of your day/);
+    assert.match(text, /sent straight over to the owner/);
+    assert.match(text, /reviewed and approved the quote/);
+    assert.match(text, /call is complete/);
+    assert.match(text, /complete_call/);
     assert.match(text, /one question at a time/i);
+    assert.match(text, /NEVER rush the homeowner or cut them off/);
+    assert.match(text, /not a strict countdown or hard cutoff/);
+    assert.match(text, /NEVER say "this call will take 5 to 9 minutes"/);
     assert.doesNotMatch(text, /\$\d/);
   }
   assert.match(greetingInstructions('hvac', 'Northline Service Co.'), /thermostat/);
@@ -136,9 +143,10 @@ test('the assistant is never interrupted: interrupt_response is false everywhere
 });
 
 test('pre-call form is cleaned, validated per niche, fed to the model, and saved on the brief', () => {
-  const intake = cleanIntake('hvac', { problem: 'Furnace blows cold air', duration: 'A few days', extras: { systemType: 'Furnace', equipment: 'Carrier, 10 years', bogus: 'x' } });
+  const intake = cleanIntake('hvac', { problem: 'Furnace blows cold air', duration: 'A few days', extras: { systemType: 'Furnace', furnaceLocation: 'Basement', equipment: 'Carrier, 10 years', bogus: 'x' } });
   assert.ok(intake);
   assert.deepEqual(missingIntake('hvac', intake!), []);
+  assert.deepEqual(missingIntake('hvac', { problem: 'Furnace blows cold air', duration: 'A few days', extras: { systemType: 'Furnace' } }), ['where is your furnace located?']);
   assert.deepEqual(missingIntake('auto-body', { problem: '', duration: '', extras: {} }).length, 4);
   assert.equal(cleanIntake('hvac', { extras: { systemType: 'Spaceship' } }), null);
   const session = realtimeSession('hvac', 'N', 'm', { intake });
@@ -147,6 +155,7 @@ test('pre-call form is cleaned, validated per niche, fed to the model, and saved
   const fields = intakeFields('hvac', intake);
   assert.equal(fields['Pre-call: How long'], 'A few days');
   assert.equal(fields['Pre-call: System type'], 'Furnace');
+  assert.equal(fields['Pre-call: Where is your furnace located?'], 'Basement');
 });
 
 test('recordings are stored by their real container, and websocket audio round-trips as 24 kHz PCM16', () => {

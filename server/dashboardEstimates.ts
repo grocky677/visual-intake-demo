@@ -15,7 +15,7 @@ import { FORM_TOKEN_MIN_AGE_MS, issueFormToken, verifyFormToken } from './formTo
 import { rateLimit } from './limit';
 import { recordSecurityAudit } from './auditLog';
 import { dashboardEstimateBody, mediaJsonBody, parsePublic, publicError } from './publicSchema';
-import { UNASSIGNED_OWNER_ID } from './ownerRegistry';
+import { isPlatformOwnerId, ownerAssignedTrade, UNASSIGNED_OWNER_ID } from './ownerRegistry';
 import { isProduction } from './production';
 import {
   chaptersFor,
@@ -238,6 +238,19 @@ export function isInactiveEstimate(row: { deletedAt?: string | null; archivedAt?
 
 function ownerOf(row: { ownerId?: string }): string {
   return normalizeOwnerId(row.ownerId);
+}
+
+/** Regular owners stay on their one trade. The platform owner may inspect every trade on their slice. */
+export function ownerCanSeeTrade(ownerId: string, trade: string): boolean {
+  if (isPlatformOwnerId(ownerId)) return true;
+  const assigned = ownerAssignedTrade(ownerId);
+  if (!assigned) return true;
+  const mode = modeFromTradeLabel(trade);
+  return mode === assigned || trade.trim().toLowerCase() === assigned;
+}
+
+function ownerCanAccess(ownerId: string, row: StoredEstimate): boolean {
+  return ownerOf(row) === normalizeOwnerId(ownerId) && ownerCanSeeTrade(ownerId, row.trade);
 }
 
 function displayBusinessName(row: { ownerId?: string; businessName?: string; trade?: string }): string {
@@ -785,7 +798,7 @@ export function patchOwnerEstimate(
 ): { ok: true; estimate: DashboardEstimate } | { ok: false; status: number; error: string } {
   const owner = normalizeOwnerId(ownerId);
   const existing = findEstimate(id);
-  if (!existing || ownerOf(existing) !== owner) return { ok: false, status: 404, error: 'Estimate not found.' };
+  if (!existing || !ownerCanAccess(owner, existing)) return { ok: false, status: 404, error: 'Estimate not found.' };
   return patchDashboardEstimate(id, body);
 }
 
@@ -797,6 +810,7 @@ function listStored(ownerId = DEFAULT_OWNER_ID, view: 'active' | 'deleted' = 'ac
   const owner = normalizeOwnerId(ownerId);
   return load()
     .filter((item) => ownerOf(item) === owner)
+    .filter((item) => ownerCanSeeTrade(owner, item.trade))
     .filter((item) => (view === 'deleted' ? isInactiveEstimate(item) : !isInactiveEstimate(item)))
     .slice()
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
@@ -830,7 +844,7 @@ function findByLink(sessionId: string, intakeId: string): StoredEstimate | undef
   });
 }
 
-export function saveDashboardEstimate(body: unknown): { created: boolean; estimate: DashboardEstimate } {
+export function saveDashboardEstimate(body: unknown, options?: { silent?: boolean }): { created: boolean; estimate: DashboardEstimate } {
   const record = asRecord(body) ?? {};
   const sessionId = text(record.sessionId, 80);
   const intakeId = text(record.intakeId, 80);
@@ -847,7 +861,7 @@ export function saveDashboardEstimate(body: unknown): { created: boolean; estima
     memory = rows;
     persist();
     logInfo(`dashboard estimate created ${fresh.id}`);
-    queueOwnerLeadAlert(fresh.id);
+    if (!options?.silent) queueOwnerLeadAlert(fresh.id);
     return { created: true, estimate: publicEstimate(fresh) };
   }
   const reviewed = existing.status !== 'pending_approval';
@@ -1097,7 +1111,7 @@ export function archiveForRetention(now = Date.now()): number {
 export function recoverEstimate(id: string, ownerId: string): { ok: true; estimate: StoredEstimate } | { ok: false; status: number; error: string } {
   const owner = normalizeOwnerId(ownerId);
   const existing = findEstimate(id);
-  if (!existing || ownerOf(existing) !== owner) return { ok: false, status: 404, error: 'Estimate not found.' };
+  if (!existing || !ownerCanAccess(owner, existing)) return { ok: false, status: 404, error: 'Estimate not found.' };
   if (!isInactiveEstimate(existing)) return { ok: false, status: 409, error: 'This lead is not deleted.' };
   const restoredAt = new Date().toISOString();
   const next = updateEstimateRecord(id, { deletedAt: null, archivedAt: null, archiveReason: null, restoredAt });
@@ -1496,6 +1510,21 @@ export function mountDashboardApi(app: Express): void {
     res.json({ estimates: rows.map((row) => presentEstimate(row, req)) });
   });
 
+  app.get('/api/dashboard/estimates/:id', (req, res) => {
+    const session = ownerFromRequest(req);
+    if (!session) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const existing = findEstimate(req.params.id);
+    if (!existing || !ownerCanAccess(session.ownerId, existing) || isInactiveEstimate(existing)) {
+      res.status(404).json({ error: 'Estimate not found.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ estimate: presentEstimate(existing, req) });
+  });
+
   app.post('/api/dashboard/estimates', async (req, res) => {
     const origin = requestOrigin(req);
     if (!parsePublic(dashboardEstimateBody, req.body).ok) {
@@ -1631,7 +1660,7 @@ export function mountDashboardApi(app: Express): void {
       return;
     }
     const existing = load().find((item) => item.id === text(req.params.id, 80));
-    if (!existing || ownerOf(existing) !== session.ownerId) {
+    if (!existing || !ownerCanAccess(session.ownerId, existing)) {
       res.status(404).json({ error: 'Estimate not found.' });
       return;
     }
@@ -1702,7 +1731,7 @@ export function mountDashboardApi(app: Express): void {
       return;
     }
     const existing = load().find((item) => item.id === text(req.params.id, 80));
-    if (!existing || ownerOf(existing) !== session.ownerId) {
+    if (!existing || !ownerCanAccess(session.ownerId, existing)) {
       res.status(404).json({ error: 'Estimate not found.' });
       return;
     }
@@ -1767,7 +1796,7 @@ export function mountDashboardApi(app: Express): void {
       : ['leads', 'recordings'];
     const withDeleted = req.query.deleted === '1';
     const leads = load()
-      .filter((row) => ownerOf(row) === session.ownerId)
+      .filter((row) => ownerCanAccess(session.ownerId, row))
       .filter((row) => withDeleted || !isInactiveEstimate(row))
       .slice(0, 10_000);
     const wantLeads = include.includes('leads');

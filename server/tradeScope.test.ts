@@ -34,8 +34,25 @@ test('each live session prompt stays on its own trade and keeps the same voice',
     for (const pattern of FOREIGN[mode]) assert.doesNotMatch(text, pattern, mode + ' drifted via ' + pattern);
     assert.match(text, /Take your time, I am right here/);
     assert.match(text, /one question at a time/i);
+    assert.match(text, /5 to 9 minutes/);
+    assert.match(text, /not a strict countdown or hard cutoff/);
+    assert.match(text, /NEVER rush the homeowner or cut them off/);
+    assert.match(text, /patient, calm, and friendly/);
+    assert.match(text, /strictly internal behavior only/);
+    assert.match(text, /NEVER say "this call will take 5 to 9 minutes"/);
+    assert.match(text, /3 to 5 concise diagnostic questions|3 to 5 focused/);
     assert.match(text, /Have a great rest of your day/);
+    assert.match(text, /sent straight over to the owner/);
+    assert.match(text, /reviewed and approved the quote/);
+    assert.match(text, /call is complete/);
+    assert.match(text, /complete_call/);
     assert.match(text, /Never quote a price/);
+    if (mode === 'hvac') {
+      assert.match(text, /never ask them to climb into the attic/i);
+      assert.match(text, /Where is your furnace located|Furnace location/);
+    } else {
+      assert.doesNotMatch(text, /Where is your furnace located/);
+    }
     assert.doesNotMatch(text, /\$\d/);
     assert.match(greetingInstructions(mode, 'Northline'), new RegExp('only for ' + nicheName(mode)));
     assert.match(kickoffText(mode), new RegExp('Stay on ' + nicheName(mode)));

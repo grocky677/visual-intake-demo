@@ -5,6 +5,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { HomePage } from './pages/HomePage';
 import { JoinPage } from './pages/JoinPage';
 import { LoginPage } from './pages/LoginPage';
+import { MockCallsPage } from './pages/MockCallsPage';
 import { BookPage } from './pages/BookPage';
 import { QuotePage } from './pages/QuotePage';
 
@@ -20,6 +21,7 @@ export function DemoApp() {
         <Route path="/admin" element={<AdminPage />} />
         <Route path="/b/:slug" element={<CallPage />} />
         <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/dashboard/mock-calls" element={<MockCallsPage />} />
         <Route path="/quote/:token" element={<QuotePage />} />
         <Route path="/q/:token" element={<QuotePage />} />
         <Route path="/book/:token" element={<BookPage />} />

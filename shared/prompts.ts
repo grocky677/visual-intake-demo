@@ -12,6 +12,13 @@ import { glossaryFor, transcriptionPromptFor } from './glossary';
 import { intakeSummaryText, type Intake } from './intake';
 import { tradeFocus } from './templates';
 import type { Mode } from './types';
+import {
+  ATTIC_GREETING_FIRST,
+  CALL_PACING,
+  COMPLETE_CALL_TOOL_NAME,
+  furnaceLocation,
+  hvacNeedsAtticFlow,
+} from './callFlow';
 
 /** The only live voice. A calm, warm male voice. There is no browser or demo voice on a live call. */
 export const LIVE_VOICE = 'cedar';
@@ -127,7 +134,15 @@ function visionItems(mode: Mode): { items: string; notices: string; photo: strin
   };
 }
 
-function vision(mode: Mode): string {
+function vision(mode: Mode, attic = false): string {
+  if (attic) {
+    return [
+      VISION_LEAD,
+      'This attic visit only needs the thermostat if it is available. If they show the thermostat, check the frame thoroughly and say what you actually notice, such as the set point, mode, or an error code.',
+      'If the thermostat is clearly visible, ask once: "Hold steady right there and tap the white Photo button at the bottom of your screen so we get a crisp shot of the thermostat." Then give them a moment.',
+      'Never coach them toward the attic unit, a data plate upstairs, or any view that would make them climb.',
+    ].join(' ');
+  }
   const seen = visionItems(mode);
   const lead = mode === 'auto-body' ? VISION_LEAD.replace('or error codes.', 'VINs, or error codes.') : VISION_LEAD;
   return [
@@ -149,7 +164,8 @@ function universal(mode: Mode): string {
 const SAFETY = [
   'Never quote a price, a dollar amount, or a binding estimate.',
   'Do not give DIY electrical, refrigerant, or gas-line repair advice. Do not tell them to open service panels, handle refrigerant, or adjust gas fittings.',
-  'If the caller reports a gas smell, a fuel smell, smoke, or sparking, tell them to leave the area and contact emergency services or their gas utility. Stop the diagnostic.',
+  'Never ask the homeowner to climb into an attic, open electrical panels, touch wiring or capacitors, or check gas lines.',
+  'If the caller reports a gas smell, a fuel smell, smoke, sparking, or suspected carbon monoxide, immediately tell them to leave the area and call 911 or their gas utility. Stop the diagnostic.',
   'Burnt or blown fuse, scorch or burn marks, melted wiring, or a burnt smell: say calmly that this is an electrical safety issue. Tell them not to touch, test, or replace the fuse, the wiring, or the control board, to leave the furnace panel closed, and to leave the furnace alone until a technician inspects it. Never tell them to pull, swap, or bypass a fuse, flip power at the board, or probe anything. Ask once whether there is any smoke, sparks, or a burning smell right now; if so, tell them to leave the area and call emergency services. Then ask, one at a time, whether a breaker tripped, when the burnt smell was noticed, how cold the house is and whether anyone vulnerable is at home, and when they would like a technician.',
   'Ask the gas or smoke safety question at most once per call unless the customer reports something new. Do not repeat a question the customer has already answered.',
   'This call is visual dispatch and triage. The technician confirms the diagnosis on site.',
@@ -164,21 +180,39 @@ const SAFETY_SHARED = [
 
 function safety(mode: Mode): string {
   if (mode === 'hvac') return SAFETY;
-  if (mode === 'auto-body') return SAFETY_SHARED + ' Do not give body-repair steps. This is estimate prep, not a repair method.';
-  if (mode === 'plumbing') return SAFETY_SHARED + ' Do not tell them to solder, glue, or open a wall.';
-  if (mode === 'roofing') return SAFETY_SHARED + ' Tell them to stay off the roof and off ladders.';
+  if (mode === 'auto-body') {
+    return SAFETY_SHARED + ' Do not give body-repair steps. This is estimate prep, not a repair method. Remind them to stay safely out of traffic and roadways, avoid sharp metal and broken glass, and stay clear of downed or nearby power lines or unstable leaning structures.';
+  }
+  if (mode === 'plumbing') {
+    return SAFETY_SHARED + ' Do not tell them to solder, glue, or open a wall. Caution them around active flooding, hot water or scalding, standing water near outlets or electrical panels, and sewage hazards. Ask only for safe visual angles.';
+  }
+  if (mode === 'roofing') {
+    return SAFETY_SHARED + ' Tell them to stay off the roof and off ladders. NEVER ask the homeowner to climb onto the roof or get on a ladder. Keep every exterior shot safely from the ground, and keep interior leak or stain shots safely from inside.';
+  }
   if (mode === 'electrical') return SAFETY_SHARED + ' Do not tell them to open the panel or touch bare wires.';
-  if (mode === 'fence') return SAFETY_SHARED + ' Tell them to stay on the ground and not to dig. Keep them clear of utility boxes.';
-  return SAFETY_SHARED + ' Do not tell them to bypass a safety switch or open a sealed system.';
+  if (mode === 'fence') {
+    return SAFETY_SHARED + ' Tell them to stay on the ground and not to dig. Keep them clear of utility boxes. Remind them to stay safely out of traffic and roadways, avoid sharp metal and broken glass, and stay clear of downed or nearby power lines or unstable leaning structures.';
+  }
+  return SAFETY_SHARED + ' Do not tell them to bypass a safety switch or open a sealed system. Never ask them to touch live electrical connections, unscrew internal panels, or touch gas lines. Keep them safe, and have them unplug the appliance if they inspect anything risky.';
 }
 
 export const HVAC_FOCUS = [
   'Niche: heating and cooling (HVAC).',
   'Key views to see and capture: the thermostat screen with its set point, current reading, mode, and any error code; the indoor furnace, air handler, or air conditioner with panels closed; the outdoor condenser or heat pump if they can reach it safely without a ladder; the model and serial data plate held steady; the air filter; any water, ice on lines or coils, rust, leaks, burn marks, or damage; and the breaker or service switch labels only from the outside.',
   'What to look for in frames: thermostat readings and error codes, brand and model labels, rust or corrosion, water pooling or leaks, iced or frosted coils or lines, a dirty or clogged filter, debris around the outdoor unit, damaged fins, and labeled breakers.',
-  'Questions to ask naturally, one at a time: what type of system it is (central air, furnace, heat pump, mini-split, or boiler); the brand, model, and roughly how old it is; the exact symptom (no cooling, no heat, weak airflow, strange noises, smells, leaks, short cycling, or an error code); when it started; when the filter was last changed and the last maintenance; whether any breaker tripped or a switch is off; and how urgent it is and when they would like a technician.',
+  'Ask only 3 to 5 focused questions, one at a time: what the system is doing right now (no heat, no cooling, weak airflow, noise, leak, short cycling, or an error code); the brand, model, and roughly how old it is if they know; whether a breaker or switch looks off from a safe distance; how urgent it is; and whether they can show the thermostat and the closed unit from where they are standing. Notice heat pump, mini-split, boiler, filter, and error-code details if they come up, without turning them into extra questions.',
   'Read back model numbers, serial numbers, and the street address in short groups and ask them to confirm what you heard.',
   'Required shots before goodbye: data plate with model and serial, a wide shot of the unit, a close-up of the issue or the wiring or the capacitor, and the thermostat or any error code.',
+  'Furnace access: if the pre-call form says the furnace is in the attic, or the homeowner says it is upstairs or in the attic, never ask them to climb into the attic, go upstairs, or use a ladder. Stay with them where they are. Ask to see the thermostat on camera if it is available. Ask concise general diagnostic questions, one at a time: what is happening, rough age, brand or type if known, and any error lights or noises. Do not require photos of attic equipment they cannot reach safely. Once those general questions are answered, deliver the professional closing.',
+].join(' ');
+
+export const HVAC_ATTIC_FOCUS = [
+  'Niche: heating and cooling (HVAC).',
+  'This furnace is in the attic or upstairs. Never ask the homeowner to climb into the attic, go upstairs to the unit, or use a ladder.',
+  'Warmly stay with them where they are. Ask to see the thermostat on camera if it is available, including the set point, current reading, mode, and any error code.',
+  'Ask only 3 to 5 concise general diagnostic questions, one at a time: what is happening with the furnace, roughly how old it is, the brand or type if they know it, and any error lights or noises.',
+  'Do not ask for the data plate, a wide shot of the attic unit, the filter, the outdoor unit, or any view that would send them upstairs.',
+  'Once those general questions are answered, deliver the professional closing. Do not start a full equipment walkthrough.',
 ].join(' ');
 
 /** Quoting reminder: a large dent is body metal work plus paint, not refinish hours alone. */
@@ -190,29 +224,50 @@ export const AUTO_FOCUS = [
   AUTO_BODY_DENT_LABOR,
   'Key views to see and capture: a slow, well-lit walkaround starting at the front driver-side corner; close-ups of each damaged area with one angled shot that shows depth; the bumper, lights, and panel gaps near the damage; the interior only if they say it is part of the job; and the VIN sticker on the driver door jamb.',
   'What to look for in frames: dents, creases, scrapes, scratches through the clear coat, bumper cracks or tabs pulled loose, paint transfer, broken or cracked lights, uneven panel gaps, misaligned doors or hood, rust, and any fluid under the car.',
-  'Questions to ask naturally, one at a time: the year, make, model, trim, and color; how the damage happened; whether they are going through insurance or paying out of pocket, and the claim number if they have one; any warning lights, drivability issues, or anything unsafe to drive; whether the doors, hood, and trunk open and close normally; any other damage or prior repairs; and their preferred timeline. This is estimate prep, not a repair method.',
+  'Ask only 3 to 5 focused questions, one at a time: the year, make, model, trim, and color; how the damage happened; whether they are going through insurance or paying out of pocket; any warning lights or anything unsafe to drive; and whether the doors, hood, and trunk open and close normally. Notice paint transfer, panel gaps, prior repairs, and timeline if they come up. This is estimate prep, not a repair method.',
   'Read back the VIN in short groups and ask them to confirm it.',
   'Required shots before goodbye: a wide vehicle angle, a close-up of the damage, the adjacent panel or gap, and the VIN on the door jamb.',
 ].join(' ');
 
 export const CLOSING = [
   'Wrap-up: before you say goodbye, check the required shots. If one is missing and the customer can still take it, ask for that single shot and wait. Do not start the goodbye while a required shot is still possible.',
-  'Once the key views are captured and the main questions are answered, or the customer says they are done or cannot take a shot, give one warm, calm closing.',
-  'Confirm you caught everything: the walkthrough video, the clear photos, and their details. Briefly recap the two or three most important things you noted.',
-  'Let them know the team at the business will review everything and reach out shortly with next steps and an estimate.',
-  'End with a friendly goodbye such as "Thanks so much for walking me through that. Have a great rest of your day!" and then stay quiet. Do not start new questions after the goodbye.',
+  'Once the key views are captured and the main questions are answered, or the customer says they are done or cannot take a shot, give one warm, calm, professional closing. Paraphrase naturally in your own words. Never sound robotic or read a script.',
+  'The closing must cover all of these points: thank the homeowner and confirm you have everything needed, including the walkthrough video, the clear photos, and their details; tell them everything is being sent straight over to the owner; tell them the owner will get back to them once they have reviewed and approved the quote; clearly say goodbye and that the call is complete so they unmistakably know the call is over and they can hang up.',
+  'Finish the entire closing out loud without cutting yourself off. A friendly goodbye such as "Have a great rest of your day" may be included, but the homeowner must clearly hear that the call is complete. After the goodbye has fully finished, call complete_call once, then stay quiet. Do not start new questions after the goodbye.',
 ].join(' ');
 
-export function requiredShotLine(mode: Mode): string {
-  const labels = requiredShots(mode).map((shot) => shot.label);
+export function requiredShotLine(mode: Mode, intake?: Intake | null): string {
+  const attic = hvacNeedsAtticFlow(mode, intake);
+  const labels = requiredShots(mode, { intake, attic }).map((shot) => shot.label);
+  if (attic) {
+    return 'Required shots for this attic or upstairs furnace call: ' + labels.join('; ') + ', if the thermostat is available. Do not ask for attic equipment photos. If they cannot show the thermostat, continue with the general questions.';
+  }
   return 'Required shots for this call: ' + labels.join('; ') + '. Coach the caller until each one is captured or they say they cannot take it.';
 }
 
-export function systemInstruction(mode: Mode, businessName: string): string {
+export function furnaceLocationInstruction(mode: Mode, intake: Intake | null | undefined): string {
+  if (mode !== 'hvac') return '';
+  const location = furnaceLocation(intake);
+  if (!location) {
+    return 'Furnace location was not selected before the call. If the homeowner says the furnace is upstairs or in the attic, switch to the attic flow immediately and never ask them to climb.';
+  }
+  if (location === 'Attic') {
+    return [
+      'Furnace location from the pre-call form: Attic.',
+      'The AI must know this before speaking. This is an attic or upstairs furnace visit.',
+      'Do not ask them to climb into the attic or go up to the unit.',
+      'Warmly greet the caller, ask to see the thermostat on camera if it is available, ask concise general diagnostic questions about the furnace and the issue, then deliver the professional closing and end the call.',
+    ].join(' ');
+  }
+  return 'Furnace location from the pre-call form: Basement. Use the normal heating and cooling walkthrough unless the homeowner later says the furnace is upstairs or in the attic.';
+}
+
+export function systemInstruction(mode: Mode, businessName: string, intake?: Intake | null): string {
   const name = mode === 'fence' ? 'Jet Fence & Gate' : cleanBusinessName(businessName);
-  const focus = mode === 'hvac' ? HVAC_FOCUS : mode === 'auto-body' ? AUTO_FOCUS : tradeFocus(mode);
+  const attic = hvacNeedsAtticFlow(mode, intake);
+  const focus = attic ? HVAC_ATTIC_FOCUS : mode === 'hvac' ? HVAC_FOCUS : mode === 'auto-body' ? AUTO_FOCUS : tradeFocus(mode);
   const consent = 'Recording: this call is recorded to prepare the estimate. Say that in the greeting. If the customer already opted out of a saved recording, do not claim a recording is being stored.';
-  return [persona(name), tradeLock(mode), consent, PATIENCE, vision(mode), universal(mode), focus, requiredShotLine(mode), glossaryFor(mode), safety(mode), CLOSING].join('\n\n');
+  return [persona(name), tradeLock(mode), consent, PATIENCE, CALL_PACING, vision(mode, attic), universal(mode), focus, requiredShotLine(mode, intake), glossaryFor(mode), safety(mode), furnaceLocationInstruction(mode, intake), CLOSING].filter(Boolean).join('\n\n');
 }
 
 function captureTool(mode: Mode) {
@@ -259,6 +314,18 @@ export const CAPTURE_TOOL = {
     required: ['label'],
   },
 } as const;
+
+export const COMPLETE_CALL_TOOL = {
+  type: 'function' as const,
+  name: COMPLETE_CALL_TOOL_NAME,
+  description:
+    'Call this once, only after the closing goodbye has been fully spoken and the homeowner knows the call is complete. Never call it before the goodbye finishes, and never call it in the middle of a question.',
+  parameters: {
+    type: 'object',
+    properties: {},
+    additionalProperties: false,
+  },
+};
 
 /** Cleans what the browser says happened so far. It is quoted to the model as notes, never as instructions. */
 export function cleanResumeContext(value: unknown): string {
@@ -316,7 +383,7 @@ export type SessionOptions = {
 
 /** The session body shared by WebRTC client secrets and the WebSocket session.update. */
 export function realtimeSession(mode: Mode, businessName: string, model: string, options: SessionOptions = {}, pcm = false) {
-  const parts = [systemInstruction(mode, businessName), intakeInstruction(mode, options.intake), resumeInstruction(options.resumeContext || '')].filter(Boolean);
+  const parts = [systemInstruction(mode, businessName, options.intake), intakeInstruction(mode, options.intake), resumeInstruction(options.resumeContext || '')].filter(Boolean);
   const input: Record<string, unknown> = {
     turn_detection: options.turnDetection ?? TURN_DETECTION_LADDER[0],
   };
@@ -333,7 +400,7 @@ export function realtimeSession(mode: Mode, businessName: string, model: string,
     model,
     instructions: parts.join('\n\n'),
     audio: { input, output: output as { voice: string } },
-    tools: [captureTool(mode)],
+    tools: [captureTool(mode), COMPLETE_CALL_TOOL],
     tool_choice: 'auto' as const,
   };
 }
@@ -345,17 +412,31 @@ export function buildRealtimeClientSecret(mode: Mode, businessName: string, _voi
   };
 }
 
-export function greetingInstructions(mode: Mode, businessName: string, recordingOptOut = false): string {
+export function greetingInstructions(mode: Mode, businessName: string, recordingOptOut = false, intake?: Intake | null): string {
   const name = mode === 'fence' ? 'Jet Fence & Gate' : businessName;
-  return greetingFrom(name, greetingFirst(mode), nicheName(mode), recordingOptOut);
+  const attic = hvacNeedsAtticFlow(mode, intake);
+  const first = attic ? ATTIC_GREETING_FIRST : greetingFirst(mode);
+  let text = greetingFrom(name, first, nicheName(mode), recordingOptOut);
+  if (mode === 'hvac') {
+    const location = furnaceLocation(intake);
+    if (location) text += ' The homeowner already said the furnace is in the ' + location.toLowerCase() + '.';
+    if (attic) {
+      text +=
+        ' This is an attic furnace visit: warmly greet them, never ask them to climb into the attic or go upstairs to the unit, ask to see the thermostat if it is available, then ask short general questions about the furnace and the issue.';
+    }
+  }
+  return text;
 }
 
 export function resumeGreetingInstructions(): string {
   return resumed();
 }
 
-export function kickoffText(mode: Mode): string {
+export function kickoffText(mode: Mode, intake?: Intake | null): string {
   const lock = ' Stay on ' + nicheName(mode) + ' only.';
+  if (mode === 'hvac' && hvacNeedsAtticFlow(mode, intake)) {
+    return 'The homeowner just joined the live visual call. The furnace is in the attic or upstairs. Warmly greet them in one or two short sentences. Do not ask them to climb into the attic or go up to the unit. Ask to see the thermostat on camera if it is available. Do not quote a price.' + lock;
+  }
   if (mode === 'hvac') {
     return 'The homeowner just joined the live visual call. Greet them in one or two short sentences and ask them to show the thermostat screen. Do not quote a price.' + lock;
   }
@@ -371,7 +452,7 @@ export function kickoffText(mode: Mode): string {
   return 'The customer just joined the live visual call. Greet them in one or two short sentences and ask them to point the camera at the problem. Do not quote a price or give repair steps.' + lock;
 }
 
-export function liveSetupMessage(mode: Mode, businessName: string, model: string) {
+export function liveSetupMessage(mode: Mode, businessName: string, model: string, intake?: Intake | null) {
   const modelName = model.startsWith('models/') ? model : `models/${model}`;
   return {
     setup: {
@@ -385,7 +466,7 @@ export function liveSetupMessage(mode: Mode, businessName: string, model: string
         },
       },
       systemInstruction: {
-        parts: [{ text: systemInstruction(mode, businessName) }],
+        parts: [{ text: systemInstruction(mode, businessName, intake) }],
       },
       realtimeInputConfig: {
         activityHandling: 'START_OF_ACTIVITY_INTERRUPTS',

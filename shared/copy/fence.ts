@@ -1,3 +1,4 @@
+import { PRACTICE_CLOSE } from '../callFlow';
 import type { IntakeConfig } from '../intake';
 import { activeBurn, gasMention, SMOKE_BANNER } from '../safetySignals';
 
@@ -158,6 +159,11 @@ export function practice(name: string) {
       id: 'tie',
       label: 'Tie-in',
       caption: 'Point your camera at the house or garage tie-in, where the fence meets the building. That is the last step. The crew confirms feet and the property line on site.',
+    },
+    {
+      id: 'close',
+      label: 'Closing',
+      caption: PRACTICE_CLOSE,
     },
   ];
 }

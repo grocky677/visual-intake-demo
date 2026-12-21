@@ -42,3 +42,5 @@ export {
 export function callBanner(mode: Mode): string {
   return BANNERS[mode];
 }
+
+export { hvacNeedsAtticFlow, looksLikeCallComplete, atticNudge, furnaceLocation } from '../shared/callFlow';

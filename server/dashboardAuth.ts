@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { accountById, configuredAccounts, type OwnerAccount } from './ownerRegistry';
+import { accountById, configuredAccounts, isPlatformOwnerId, ownerAssignedTrade, type OwnerAccount } from './ownerRegistry';
 import { hashPassword, sha256, verifyPassword } from './auth';
 import { isOwnerCredentialOrigin } from './cors';
 import { openDatabase, type Sql } from './db';
@@ -459,12 +459,14 @@ export async function ownerSessionCsrfMiddleware(req: Request, res: Response, ne
   }
 }
 
-export function ownerProfile(session: OwnerSession): { ok: true; ownerId: string; ownerName: string; email: string; csrfToken?: string } {
-  const body: { ok: true; ownerId: string; ownerName: string; email: string; csrfToken?: string } = {
+export function ownerProfile(session: OwnerSession): { ok: true; ownerId: string; ownerName: string; email: string; csrfToken?: string; platformOwner: boolean; trade: string | null } {
+  const body: { ok: true; ownerId: string; ownerName: string; email: string; csrfToken?: string; platformOwner: boolean; trade: string | null } = {
     ok: true,
     ownerId: session.ownerId,
     ownerName: session.ownerName,
     email: session.email,
+    platformOwner: isPlatformOwnerId(session.ownerId),
+    trade: ownerAssignedTrade(session.ownerId),
   };
   if (session.csrfToken) body.csrfToken = session.csrfToken;
   return body;

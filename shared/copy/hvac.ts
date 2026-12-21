@@ -1,3 +1,4 @@
+import { PRACTICE_CLOSE } from '../callFlow';
 import type { IntakeConfig } from '../intake';
 import { activeBurn, coMention, electricalBurn, gasMention, SMOKE_BANNER } from '../safetySignals';
 
@@ -47,6 +48,7 @@ export const intake: IntakeConfig = {
   durationOptions: ['Just started today', 'A few days', '1–2 weeks', 'Over a month'],
   fields: [
     { id: 'systemType', label: 'System type', kind: 'choice', options: ['Furnace', 'Central AC', 'Heat pump', 'Mini-split', 'Not sure'], required: true },
+    { id: 'furnaceLocation', label: 'Where is your furnace located?', kind: 'choice', options: ['Basement', 'Attic'], required: true },
     { id: 'equipment', label: 'Brand and about how old', kind: 'text', placeholder: 'For example: Carrier, about 10 years' },
   ],
 };
@@ -93,7 +95,7 @@ export function practice(name: string) {
     {
       id: 'close',
       label: 'Closing',
-      caption: 'I have what dispatch needs. A technician will review these frames and follow up. I cannot give a binding price from the camera. End the call whenever you are ready.',
+      caption: PRACTICE_CLOSE,
     },
   ];
 }

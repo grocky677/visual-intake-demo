@@ -5,6 +5,8 @@ import { shots as fenceShots } from './copy/fence';
 import { shots as hvacShots } from './copy/hvac';
 import { shots as plumbingShots } from './copy/plumbing';
 import { shots as roofingShots } from './copy/roofing';
+import { hvacNeedsAtticFlow } from './callFlow';
+import type { Intake } from './intake';
 import type { Mode, Urgency } from './types';
 import type { PriceTotals, QuoteLineInput, QuoteMathAudit } from './pricing';
 import type { LineEvidence } from './evidence';
@@ -162,22 +164,32 @@ const TRADE_SHOTS: Partial<Record<Mode, MissedShot[]>> = {
   fence: fenceShots,
 };
 
-export function requiredShots(mode: Mode): MissedShot[] {
-  if (mode === 'hvac') return HVAC_SHOTS;
+export type ShotContext = {
+  intake?: Intake | null;
+  spoken?: string;
+  attic?: boolean;
+};
+
+export function requiredShots(mode: Mode, context?: ShotContext): MissedShot[] {
+  if (mode === 'hvac') {
+    const attic = Boolean(context?.attic) || hvacNeedsAtticFlow(mode, context?.intake, context?.spoken);
+    if (attic) return HVAC_SHOTS.filter((shot) => /thermostat/i.test(shot.label));
+    return HVAC_SHOTS;
+  }
   if (mode === 'auto-body') return AUTO_SHOTS;
   return TRADE_SHOTS[mode] ?? HVAC_SHOTS;
 }
 
-export function missedShotLabels(mode: Mode, labels: string[]): string[] {
+export function missedShotLabels(mode: Mode, labels: string[], context?: ShotContext): string[] {
   const blob = labels.join(' | ');
-  return requiredShots(mode)
+  return requiredShots(mode, context)
     .filter((shot) => !shot.pattern.test(blob))
     .map((shot) => shot.label);
 }
 
 /** 0–100 from how many required shots were captured. */
-export function captureQualityScore(mode: Mode, labels: string[]): number {
-  const shots = requiredShots(mode);
+export function captureQualityScore(mode: Mode, labels: string[], context?: ShotContext): number {
+  const shots = requiredShots(mode, context);
   if (!shots.length) return 0;
   const blob = labels.join(' | ');
   const hit = shots.filter((shot) => shot.pattern.test(blob)).length;
