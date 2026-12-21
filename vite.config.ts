@@ -28,21 +28,32 @@ function tradeRuntimeSource(slug: string): string {
 } from '../shared/copy/${file}';
 import { cleanBusinessName } from '../shared/clean';
 import { greetingFrom, resumeGreetingInstructions } from '../shared/greeting';
+${slug === 'hvac' ? "import { ATTIC_GREETING_FIRST, furnaceLocation, hvacNeedsAtticFlow } from '../shared/callFlow';" : ''}
 
+const TRADE = ${JSON.stringify(slug)};
 export const MODES = { ${JSON.stringify(slug)}: clientMode };
 export const INTAKE = { ${JSON.stringify(slug)}: intakeConfig };
 export function preCallHelper() { return helper; }
 export function tradeHeadline() { return standaloneHeadline; }
 export function businessModelLabel() { return standaloneHeadline; }
 export function callBanner() { return bannerText; }
-export function requiredShots() { return shots; }
-export function practiceSteps(_mode, businessName) { return practice(cleanBusinessName(businessName)); }
-export function missedShotLabels(_mode, labels) {
-  const blob = labels.join(' | ');
-  return shots.filter((shot) => !shot.pattern.test(blob)).map((shot) => shot.label);
+export function requiredShots(_mode, context) {
+  ${slug === 'hvac' ? "if (hvacNeedsAtticFlow(TRADE, context && context.intake, context && context.spoken)) return shots.filter((shot) => /thermostat/i.test(shot.label));" : ''}
+  return shots;
 }
-export function greetingInstructions(_mode, businessName, recordingOptOut = false) {
-  return greetingFrom(businessName, greetingFirst, niche, recordingOptOut);
+export function practiceSteps(_mode, businessName) { return practice(cleanBusinessName(businessName)); }
+export function missedShotLabels(_mode, labels, context) {
+  const blob = labels.join(' | ');
+  return requiredShots(_mode, context).filter((shot) => !shot.pattern.test(blob)).map((shot) => shot.label);
+}
+export function greetingInstructions(_mode, businessName, recordingOptOut = false, intake) {
+  ${slug === 'hvac' ? `const attic = hvacNeedsAtticFlow(TRADE, intake);
+  const first = attic ? ATTIC_GREETING_FIRST : greetingFirst;
+  let text = greetingFrom(businessName, first, niche, recordingOptOut);
+  const location = furnaceLocation(intake);
+  if (location) text += ' The homeowner already said the furnace is in the ' + location.toLowerCase() + '.';
+  if (attic) text += ' This is an attic furnace visit: warmly greet them, never ask them to climb into the attic or go upstairs to the unit, ask to see the thermostat if it is available, then ask short general questions about the furnace and the issue.';
+  return text;` : `return greetingFrom(businessName, greetingFirst, niche, recordingOptOut);`}
 }
 export { resumeGreetingInstructions };
 export function safetyBanner(_mode, userText) { return tradeSafety(userText); }

@@ -10,6 +10,7 @@ import { startWalkthrough, type RecorderHandle } from '../lib/recorder';
 import { CALL_AUDIO_CONSTRAINTS, measureLatency, shouldRollSession } from '../../shared/callMedia';
 import type { PracticeStep } from '../../shared/practice';
 import { missedShotLabels, practiceSteps, safetyBanner } from '../runtimeCopy';
+import { atticNudge, hangupDecision, hvacNeedsAtticFlow, looksLikeCallComplete } from '../../shared/callFlow';
 import { assessFrame, frameCoach, type FrameHint } from '../../shared/frameQuality';
 import type { RelayServerMessage } from '../../shared/live';
 import type { Intake } from '../../shared/intake';
@@ -196,6 +197,10 @@ export function useCallSession() {
   const torchRef = useRef(false);
   const hintTimer = useRef(0);
   const teardownRef = useRef<() => void>(() => undefined);
+  const atticFlowRef = useRef(false);
+  const autoEndTimer = useRef(0);
+  const autoEndStarted = useRef(false);
+  const endCallRef = useRef<() => Promise<void>>(async () => undefined);
 
   const [phase, setPhase] = useState<Phase>('idle');
   const [runningEngine, setRunningEngine] = useState<Engine>('practice');
@@ -254,6 +259,9 @@ export function useCallSession() {
     window.clearInterval(frameTimer.current);
     window.clearInterval(keyTimer.current);
     window.clearInterval(hintTimer.current);
+    window.clearTimeout(autoEndTimer.current);
+    autoEndTimer.current = 0;
+    autoEndStarted.current = false;
     clearPracticeTimer();
     window.clearTimeout(speakFallback.current);
     window.clearTimeout(speakUi.current);
@@ -535,7 +543,33 @@ export function useCallSession() {
       setIndicator('listening');
       captureStep(step.label);
       if (!last) scheduleAdvance(index);
+      else scheduleAutoEnd();
     });
+  }
+
+  function shotContext() {
+    const spoken = transcriptRef.current.filter((line) => line.role === 'user').map((line) => line.text).join('\n');
+    return { intake: intakeRef.current, spoken, attic: atticFlowRef.current };
+  }
+
+  function scheduleAutoEnd() {
+    if (autoEndStarted.current || phaseRef.current !== 'live') return;
+    autoEndStarted.current = true;
+    const started = Date.now();
+    const tick = () => {
+      if (phaseRef.current !== 'live') return;
+      const idle = engineRef.current !== 'openai' || !openaiRef.current || openaiRef.current.playbackIdle();
+      const speaking = engineRef.current === 'openai' && Boolean(openaiRef.current) && !idle;
+      const decision = hangupDecision({ completeRequested: true, speaking, playbackIdle: idle });
+      if (decision === 'end' || Date.now() - started > 60000) {
+        autoEndTimer.current = window.setTimeout(() => {
+          if (phaseRef.current === 'live') void endCallRef.current();
+        }, 450);
+        return;
+      }
+      autoEndTimer.current = window.setTimeout(tick, 160);
+    };
+    tick();
   }
 
   function startRecognition() {
@@ -622,6 +656,8 @@ export function useCallSession() {
     userEndedRef.current = null;
     realtimeStartedRef.current = 0;
     notesFallbackRef.current = false;
+    atticFlowRef.current = hvacNeedsAtticFlow(args.mode, args.intake);
+    autoEndStarted.current = false;
     torchRef.current = false;
     setTorchOn(false);
     setFrameHint('ok');
@@ -709,7 +745,9 @@ export function useCallSession() {
               if (finished) {
                 if (text.trim()) assistantBuf.current = text.trim();
                 setAssistantCaption(assistantBuf.current);
+                const spokenClose = assistantBuf.current;
                 commitAssistant();
+                if (looksLikeCallComplete(spokenClose)) scheduleAutoEnd();
               } else {
                 assistantBuf.current += text;
                 setAssistantCaption(assistantBuf.current);
@@ -718,12 +756,17 @@ export function useCallSession() {
               userEndedRef.current = Date.now();
               userBuf.current = mergeChunk(userBuf.current, text);
               commitUser();
+              if (modeRef.current === 'hvac' && !atticFlowRef.current && hvacNeedsAtticFlow('hvac', intakeRef.current, text)) {
+                atticFlowRef.current = true;
+                openaiRef.current?.nudge(atticNudge());
+              }
             } else {
               userBuf.current = mergeChunk(userBuf.current, text);
               setUserCaption(userBuf.current);
             }
           },
           onTool: (label) => captureStep(label),
+          onCallComplete: () => scheduleAutoEnd(),
           onState: (state) => {
             if (state === 'speaking') {
               speakStartedAt.current = Date.now();
@@ -980,6 +1023,8 @@ export function useCallSession() {
     void submitPending();
   }
 
+  endCallRef.current = endCall;
+
   async function toggleTorch() {
     const track = streamRef.current?.getVideoTracks()[0];
     if (!track) return;
@@ -995,7 +1040,7 @@ export function useCallSession() {
   }
 
   function nudgeMissing() {
-    const missing = missedShotLabels(modeRef.current, snapshotsRef.current.map((shot) => shot.label));
+    const missing = missedShotLabels(modeRef.current, snapshotsRef.current.map((shot) => shot.label), shotContext());
     if (!missing.length) return;
     openaiRef.current?.nudge('The caller is about to hang up and these required shots are still missing: ' + missing.join(', ') + '. Ask for one of them in a single calm sentence.');
   }
@@ -1060,7 +1105,11 @@ export function useCallSession() {
     frameHint,
     torchOn,
     degraded,
-    missingShots: missedShotLabels(callMode, snapshots.map((shot) => shot.label)),
+    missingShots: missedShotLabels(callMode, snapshots.map((shot) => shot.label), {
+      intake: intakeRef.current,
+      spoken: transcript.filter((line) => line.role === 'user').map((line) => line.text).join('\n'),
+      attic: atticFlowRef.current,
+    }),
     safety: safetyBanner(callMode, spoken),
     start,
     flipCamera,

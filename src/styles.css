@@ -606,6 +606,26 @@ h1 em, h2 em { font-style: italic; font-weight: 400; color: var(--gold); }
   border: 1px solid var(--line);
 }
 .intake-title { letter-spacing: 0.24em; color: var(--gold); }
+.furnace-location-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 8px;
+}
+.furnace-location-choice {
+  min-height: 52px;
+  border-radius: 16px;
+  border: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--champagne);
+  font-size: 17px;
+  font-weight: 600;
+}
+.furnace-location-choice[aria-pressed="true"] {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: #111110;
+}
 .chip, .segment button, .status-row button {
   border: 1px solid var(--hairline);
   background: transparent;

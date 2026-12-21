@@ -614,7 +614,7 @@ app.post('/api/briefs', async (req, res) => {
       safetyAlerts: [],
       consentAt: decision.consentAt,
       recordingOptOut: decision.recordingOptOut,
-      qualityScore: typeof req.body.qualityScore === 'number' ? req.body.qualityScore : captureQualityScore(req.body.mode, preparedShots.map((shot) => shot.label)),
+      qualityScore: typeof req.body.qualityScore === 'number' ? req.body.qualityScore : captureQualityScore(req.body.mode, preparedShots.map((shot) => shot.label), { intake, spoken: transcript.map((line) => line.text).join('\n') }),
       latencyMs: typeof req.body.latencyMs === 'number' && Number.isFinite(req.body.latencyMs) ? Math.round(req.body.latencyMs) : null,
     }, tenant.id);
     await recordSpendNanos(0, new Date(), tenant.id, 1, 0);

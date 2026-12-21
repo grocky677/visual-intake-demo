@@ -237,7 +237,7 @@ export function CallPage() {
         )}
         <p className="sr-only" aria-live="polite">{session.assistantCaption}</p>
         <ol className="shot-check" data-testid="required-shots">
-          {requiredShots(activeMode).map((shot) => {
+          {requiredShots(activeMode, { intake: { problem, duration, extras }, spoken: session.transcript.filter((line) => line.role === 'user').map((line) => line.text).join('\n') }).map((shot) => {
             const done = !session.missingShots.includes(shot.label);
             return (
               <li key={shot.label} className={done ? 'done' : ''}>
@@ -444,7 +444,29 @@ export function CallPage() {
                 </div>
               </div>
               {INTAKE[activeMode].fields.map((field) =>
-                field.kind === 'choice' ? (
+                field.id === 'furnaceLocation' ? (
+                  <div
+                    key={field.id}
+                    className={`field furnace-location${formTried && field.required && !extras[field.id] ? ' invalid' : ''}`}
+                    data-testid="furnace-location"
+                  >
+                    <span>{field.label}</span>
+                    <div className="furnace-location-choices" role="group" aria-label={field.label}>
+                      {field.options?.map((option) => (
+                        <button
+                          key={option}
+                          type="button"
+                          className="furnace-location-choice"
+                          data-testid={`furnace-location-${option.toLowerCase()}`}
+                          aria-pressed={extras[field.id] === option}
+                          onClick={() => setExtras((prev) => ({ ...prev, [field.id]: option }))}
+                        >
+                          {option}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : field.kind === 'choice' ? (
                   <div key={field.id} className={`field${formTried && field.required && !extras[field.id] ? ' invalid' : ''}`}>
                     <span>
                       {field.label} {!field.required && <em>optional</em>}
@@ -537,7 +559,7 @@ export function CallPage() {
             </div>
             {callBanner(activeMode) ? <p className="safety-banner" data-testid="electrical-safety">{callBanner(activeMode)}</p> : null}
             {shownDisclaimer && <p className="note" data-testid="disclaimer">{shownDisclaimer}</p>}
-            <p className="fine">Live voice assistant (calm male voice). The server key stays off the page.</p>
+            <p className="fine">Live voice assistant (calm male voice).</p>
             {(entryError || session.error) && (
               <p className="error-banner" data-testid="entry-error">
                 {entryError || session.error}

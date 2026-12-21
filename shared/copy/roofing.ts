@@ -1,3 +1,4 @@
+import { PRACTICE_CLOSE } from '../callFlow';
 import type { IntakeConfig } from '../intake';
 import { activeBurn, SMOKE_BANNER } from '../safetySignals';
 
@@ -95,6 +96,11 @@ export function practice(name: string) {
       id: 'stain',
       label: 'Interior stain',
       caption: 'If water came inside, point your camera at the ceiling stain. If there is no stain, say so. That gives the crew a starting point.',
+    },
+    {
+      id: 'close',
+      label: 'Closing',
+      caption: PRACTICE_CLOSE,
     },
   ];
 }

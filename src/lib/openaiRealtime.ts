@@ -1,4 +1,5 @@
 import { greetingInstructions, resumeGreetingInstructions } from '../runtimeCopy';
+import { COMPLETE_CALL_TOOL_NAME } from '../../shared/callFlow';
 import type { Intake } from '../../shared/intake';
 import { apiUrl, apiWsUrl } from './endpoint';
 import { floatToPcm16Base64, pcm16Base64ToFloat } from '../../shared/pcm';
@@ -35,6 +36,7 @@ export type RealtimeCall = {
   setMuted: (muted: boolean) => void;
   enableSound: () => void;
   sendFrameNow: () => void;
+  playbackIdle: () => boolean;
 };
 
 export type RealtimeOptions = {
@@ -63,6 +65,8 @@ export type RealtimeOptions = {
   /** Skip WebRTC and use the WebSocket transport from the start. */
   forceWebSocket?: boolean;
   recordingOptOut?: boolean;
+  /** Fired after the assistant asks to complete the call. The session still waits for playback. */
+  onCallComplete?: () => void;
 };
 
 /** Mic level that counts as the caller speaking while the assistant is audible. */
@@ -139,6 +143,10 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
   let offlineTimer = 0;
   let lastFrameAt = 0;
   let assistantSpeaking = false;
+  let lastAudibleAt = 0;
+  let remoteAnalyser: AnalyserNode | null = null;
+  let remoteMonitor: number | null = null;
+  let completeRequested = false;
   const aborts = new Set<AbortController>();
   const seenCalls = new Set<string>();
   const isClosed = () => closed;
@@ -221,15 +229,74 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
     failures = 0;
     setStatus('live');
     sendFrame(true);
-    const instructions = greeted ? resumeGreetingInstructions() : greetingInstructions(options.mode, options.businessName, Boolean(options.recordingOptOut));
+    const instructions = greeted ? resumeGreetingInstructions() : greetingInstructions(options.mode, options.businessName, Boolean(options.recordingOptOut), options.intake);
     greeted = true;
     send(current, { type: 'response.create', response: { instructions } });
     window.clearInterval(frameTimer);
     frameTimer = window.setInterval(() => sendFrame(false), FRAME_EVERY_MS);
   }
 
+  function remoteQuiet(): boolean {
+    if (!remoteAnalyser) return lastAudibleAt > 0 && Date.now() - lastAudibleAt > 900;
+    const data = new Uint8Array(remoteAnalyser.fftSize);
+    remoteAnalyser.getByteTimeDomainData(data);
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 1) {
+      const centered = (data[i] - 128) / 128;
+      sum += centered * centered;
+    }
+    const rms = Math.sqrt(sum / data.length);
+    if (rms > 0.02) lastAudibleAt = Date.now();
+    return rms <= 0.02 && Date.now() - lastAudibleAt > 500;
+  }
+
+  function watchRemote(stream: MediaStream) {
+    const context = options.audioContext;
+    if (!context) return;
+    try {
+      const source = context.createMediaStreamSource(stream);
+      remoteAnalyser = context.createAnalyser();
+      remoteAnalyser.fftSize = 512;
+      source.connect(remoteAnalyser);
+    } catch {
+      remoteAnalyser = null;
+    }
+  }
+
+  function playbackIdle(): boolean {
+    if (assistantSpeaking) return false;
+    if (transport === 'websocket') {
+      if (playing.length) return false;
+      if (ctx && playEnd > ctx.currentTime + 0.05) return false;
+      return Date.now() - lastAudibleAt > 350;
+    }
+    return remoteQuiet();
+  }
+
+  function maybeFinishCall() {
+    if (!completeRequested || closed) return;
+    if (!playbackIdle()) return;
+    completeRequested = false;
+    options.onCallComplete?.();
+  }
+
+  function requestComplete() {
+    completeRequested = true;
+    maybeFinishCall();
+  }
+
   function finishTool(current: Link, name: string, callId: string, raw: string) {
-    if (!callId || seenCalls.has(callId) || name !== 'capture_clear_shot') return;
+    if (!callId || seenCalls.has(callId)) return;
+    if (name === COMPLETE_CALL_TOOL_NAME) {
+      seenCalls.add(callId);
+      send(current, {
+        type: 'conversation.item.create',
+        item: { type: 'function_call_output', call_id: callId, output: JSON.stringify({ completed: true }) },
+      });
+      requestComplete();
+      return;
+    }
+    if (name !== 'capture_clear_shot') return;
     seenCalls.add(callId);
     let label = 'Clear shot';
     let note = '';
@@ -274,10 +341,14 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
     const startAt = Math.max(ctx.currentTime + 0.03, playEnd);
     source.start(startAt);
     playEnd = startAt + buffer.duration;
+    lastAudibleAt = Date.now() + Math.round(buffer.duration * 1000);
     playing.push(source);
     source.onended = () => {
       playing = playing.filter((item) => item !== source);
-      if (!playing.length && !assistantSpeaking) options.onState('listening');
+      if (!playing.length && !assistantSpeaking) {
+        options.onState('listening');
+        maybeFinishCall();
+      }
     };
   }
 
@@ -416,6 +487,7 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
     }
     if (type === 'response.created') {
       assistantSpeaking = true;
+      lastAudibleAt = Date.now();
       options.onState('speaking');
       return;
     }
@@ -425,7 +497,9 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
     }
     if (type === 'response.done' || type === 'output_audio_buffer.stopped') {
       assistantSpeaking = false;
+      if (type === 'output_audio_buffer.stopped') lastAudibleAt = Date.now();
       if (current.kind === 'webrtc' || !playing.length) options.onState('listening');
+      maybeFinishCall();
     }
     if (type === 'response.output_audio_transcript.delta' || type === 'response.audio_transcript.delta') {
       options.onCaption('assistant', String(payload.delta || ''), false);
@@ -594,6 +668,7 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
       if (current !== link) return;
       const remote = event.streams[0] ?? new MediaStream([event.track]);
       audio.srcObject = remote;
+      watchRemote(remote);
       tryPlay();
       options.onRemoteStream?.(remote);
       window.setTimeout(() => {
@@ -719,6 +794,12 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
   window.addEventListener('offline', onOffline);
   document.addEventListener('visibilitychange', onVisible);
 
+  remoteMonitor = window.setInterval(() => {
+    if (closed) return;
+    if (transport === 'webrtc') remoteQuiet();
+    maybeFinishCall();
+  }, 160);
+
   void connect();
 
   return {
@@ -739,6 +820,7 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
       tryPlay();
     },
     sendFrameNow: () => sendFrame(false),
+    playbackIdle,
     setMuted: (next) => {
       muted = next;
       link?.pc?.getSenders().forEach((sender) => {
@@ -750,6 +832,9 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
       closed = true;
       window.clearTimeout(retryTimer);
       window.clearTimeout(offlineTimer);
+      if (remoteMonitor) window.clearInterval(remoteMonitor);
+      remoteMonitor = null;
+      remoteAnalyser = null;
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       document.removeEventListener('visibilitychange', onVisible);

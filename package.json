@@ -13,7 +13,8 @@
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "tsx --test --test-concurrency=1 server/*.test.ts",
-    "owner:create": "tsx scripts/owner-create.ts"
+    "owner:create": "tsx scripts/owner-create.ts",
+    "seed:mock-calls": "tsx scripts/seed-mock-calls.ts"
   },
   "dependencies": {
     "express": "^4.21.2",

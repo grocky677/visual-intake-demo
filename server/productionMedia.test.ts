@@ -130,7 +130,7 @@ test('video and photos upload fast, stream with range requests, and stay owner-s
     const created = await call(`${base}/api/dashboard/estimates`, {
       method: 'POST',
       body: JSON.stringify({
-        trade: 'Auto Body',
+        trade: 'HVAC',
         customerName: 'Dabo',
         equipment: '2004 BMW 330Ci',
         transcript: `Homeowner: ${LEAK}`,
@@ -177,7 +177,7 @@ test('video and photos upload fast, stream with range requests, and stay owner-s
     assert.match(estimate.videoUrl, new RegExp(`^http://127\\.0\\.0\\.1:${port}/api/dashboard/media/${estimate.id}/video\\?t=`));
     assert.equal(estimate.media.videoUrl, estimate.videoUrl);
     assert.deepEqual(estimate.media.chapters.map((chapter) => chapter.timestampSec), [0, 12, 28, 41]);
-    assert.deepEqual(estimate.photos.map((photo) => photo.label), ['Wide vehicle angle', 'Damage close-up', 'Adjacent panel or gap']);
+    assert.deepEqual(estimate.photos.map((photo) => photo.label), ['Furnace / unit overview', 'Model / serial sticker', 'Close-up of the issue']);
     assert.equal(estimate.photos.every((photo) => photo.url.startsWith(`http://127.0.0.1:${port}/api/dashboard/media/`)), true);
     assert.equal(estimate.media.hasAudio, true);
 
@@ -220,7 +220,7 @@ test('video and photos upload fast, stream with range requests, and stay owner-s
       method: 'POST',
       body: JSON.stringify({
         sessionId: 'fast-brief-1',
-        trade: 'Auto Body',
+        trade: 'HVAC',
         customerName: 'Dabo',
         equipment: '2004 BMW 330Ci',
         transcript: 'Homeowner: The hood has a dent.',

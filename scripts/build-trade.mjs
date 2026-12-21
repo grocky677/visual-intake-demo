@@ -112,6 +112,18 @@ for (const text of bookingRequired) {
     process.exit(1);
   }
 }
+if (bundle.includes('The server key stays off the page.')) {
+  console.error('Built JavaScript still contains the server-key footer copy');
+  process.exit(1);
+}
+if (slug === 'hvac' && !bundle.includes('Where is your furnace located?')) {
+  console.error('Built HVAC JavaScript is missing the furnace location question');
+  process.exit(1);
+}
+if (slug !== 'hvac' && bundle.includes('Where is your furnace located?')) {
+  console.error('Built ' + slug + ' JavaScript still contains the HVAC furnace location question');
+  process.exit(1);
+}
 const bookingBanned = [/Arrival window/, /noblezu-landing\.onrender\.com/i, /716-402-6088/];
 for (const pattern of bookingBanned) {
   if (pattern.test(bundle)) {
