@@ -224,6 +224,47 @@ function hvacIssue(text: string): string {
   return 'General visual triage';
 }
 
+const APPLIANCE_BRANDS = [
+  'KitchenAid',
+  'Speed Queen',
+  'Frigidaire',
+  'Electrolux',
+  'Whirlpool',
+  'Maytag',
+  'Samsung',
+  'Kenmore',
+  'Bosch',
+  'Amana',
+  'LG',
+  'GE',
+];
+
+const PLUMBING_BRANDS = [
+  'American Standard',
+  'Bradford White',
+  'A. O. Smith',
+  'AO Smith',
+  'Rheem',
+  'Kohler',
+  'Moen',
+  'Delta',
+  'Rinnai',
+  'Navien',
+];
+
+/** Spoken age from the live call. Unknown or unsure answers stay empty. */
+export function captureAge(text: string): string {
+  if (!text.trim()) return '';
+  if (/\b(?:don'?t know|do not know|not sure|no idea|unsure|couldn'?t say)\b/i.test(text) && /\b(?:old|age|year|years)\b/i.test(text)) {
+    const known = text.match(/\b(?:about|around|roughly|maybe|approximately)?\s*(\d{1,2})\s*(?:years?(?:\s+old)?|yrs?(?:\s+old)?)\b/i);
+    if (!known) return '';
+  }
+  const years = text.match(/\b(?:about|around|roughly|maybe|approximately)?\s*(\d{1,2})\s*(?:years?(?:\s+old)?|yrs?(?:\s+old)?)\b/i);
+  if (years) return years[1] + ' years';
+  const installed = text.match(/\b(?:installed|built|replaced|put in|from)\s+(?:in\s+)?(19[6-9]\d|20[0-2]\d)\b/i);
+  return installed?.[1] ?? '';
+}
+
 function leakOrIce(text: string): string {
   const ice = ICE_RE.test(text);
   const water = LEAK_RE.test(text);
@@ -299,6 +340,18 @@ export function sanitizeAssessment(text: string, fallback: string): string {
   return out;
 }
 
+function genericFields(mode: Mode, userText: string): Record<string, string> {
+  const brands = mode === 'appliance-repair' ? APPLIANCE_BRANDS : mode === 'plumbing' ? PLUMBING_BRANDS : [];
+  return {
+    brand: brands.length ? findListed(userText, brands) : '',
+    model: capturePlateId(userText, 'model'),
+    age: captureAge(userText),
+    equipmentType: '',
+    issueType: clip(userText, 160) || 'Service request',
+    symptoms: userText ? clip(userText, 180) : '',
+  };
+}
+
 function hvacFields(userText: string): Record<string, string> {
   const brand = findListed(userText, HVAC_BRANDS);
   return {
@@ -310,6 +363,7 @@ function hvacFields(userText: string): Record<string, string> {
     errorCode: captureError(userText),
     symptoms: userText ? clip(userText, 180) : '',
     leakOrIce: leakOrIce(userText),
+    age: captureAge(userText),
   };
 }
 
@@ -330,6 +384,7 @@ function autoFields(userText: string): Record<string, string> {
     make,
     model,
     year,
+    age: year ? year : captureAge(userText),
     color,
     vin: vinMatch?.[0] ?? '',
     affectedPanels: uniqueMatches(userText, PANELS),
@@ -400,7 +455,7 @@ export function buildLocalBrief(input: {
       ? hvacFields(userText)
       : input.mode === 'auto-body'
         ? autoFields(userText)
-        : { issueType: clip(userText, 160) || 'Service request' };
+        : genericFields(input.mode, userText);
   const urgency = urgencyFromUserText(input.mode, userText);
   const who = input.customerName.trim() || (input.mode === 'hvac' ? 'The homeowner' : 'The customer');
   const said = userText

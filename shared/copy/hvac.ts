@@ -49,7 +49,6 @@ export const intake: IntakeConfig = {
   fields: [
     { id: 'systemType', label: 'System type', kind: 'choice', options: ['Furnace', 'Central AC', 'Heat pump', 'Mini-split', 'Not sure'], required: true },
     { id: 'furnaceLocation', label: 'Where is your furnace located?', kind: 'choice', options: ['Basement', 'Attic'], required: true },
-    { id: 'equipment', label: 'Brand and about how old', kind: 'text', placeholder: 'For example: Carrier, about 10 years' },
   ],
 };
 

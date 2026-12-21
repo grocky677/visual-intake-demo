@@ -24,7 +24,7 @@ export const MOCK_SCENARIOS: MockScenario[] = [
   {
     id: 'hvac-basement',
     mode: 'hvac',
-    intake: intake('hvac', 'Furnace runs but blows cold air', { systemType: 'Furnace', furnaceLocation: 'Basement', equipment: 'Carrier, about 12 years' }),
+    intake: intake('hvac', 'Furnace runs but blows cold air', { systemType: 'Furnace', furnaceLocation: 'Basement' }),
     turns: [
       { role: 'assistant', text: 'Hi, I am the visual intake assistant. I can see your camera. Please show me the thermostat when you are ready.' },
       { role: 'user', text: 'The furnace is in the basement and it is blowing cold air.' },
@@ -86,6 +86,9 @@ export const MOCK_SCENARIOS: MockScenario[] = [
       { role: 'user', text: 'Since yesterday.' },
       { role: 'assistant', text: 'Is the water shut off, and can you show the shutoff from a dry, safe angle?' },
       { role: 'user', text: 'Yes, water is off. Here is the valve.' },
+      { role: 'assistant', text: 'How old is the fixture or water heater, if you know?' },
+      { role: 'user', text: 'I am not sure how old it is.' },
+      { role: 'assistant', text: 'That is completely okay. We can move on.' },
       { role: 'assistant', text: CLOSE },
     ],
   },
@@ -117,9 +120,9 @@ export const MOCK_SCENARIOS: MockScenario[] = [
       { role: 'assistant', text: 'What is the machine doing right now?' },
       { role: 'user', text: 'It stops with water still in the drum and shows a drain error.' },
       { role: 'assistant', text: 'Do you know the brand, and can you show the model sticker without opening anything?' },
-      { role: 'user', text: 'LG. Here is the sticker on the back edge.' },
-      { role: 'assistant', text: 'Any other error code or noise?' },
-      { role: 'user', text: 'Just the drain error, and a humming sound.' },
+      { role: 'user', text: 'LG. Here is the sticker on the back edge. Model number WM3500.' },
+      { role: 'assistant', text: 'About how old is the washer?' },
+      { role: 'user', text: 'About 8 years.' },
       { role: 'assistant', text: CLOSE },
     ],
   },
@@ -136,6 +139,8 @@ export const MOCK_SCENARIOS: MockScenario[] = [
       { role: 'user', text: 'Around 120 feet.' },
       { role: 'assistant', text: 'Does an old fence need to come out, and do you need a walk gate?' },
       { role: 'user', text: 'Yes, remove the old chain link, and one walk gate.' },
+      { role: 'assistant', text: 'About how old is the existing fence?' },
+      { role: 'user', text: 'Maybe 20 years.' },
       { role: 'assistant', text: 'Please stay clear of the road and point your camera along the fence line.' },
       { role: 'user', text: 'Here is the back line from the yard.' },
       { role: 'assistant', text: CLOSE },
@@ -188,6 +193,9 @@ export function runMockCall(scenario: MockScenario): MockCallResult {
   if (!/NEVER say "this call will take 5 to 9 minutes"/.test(prompt)) failures.push('prompt does not forbid speaking the call length');
   if (!/complete_call/.test(prompt)) failures.push('prompt missing complete_call');
   if (!session.tools.some((tool) => tool.name === 'complete_call')) failures.push('session missing complete_call tool');
+  if (!/naturally ask how old/.test(prompt)) failures.push('prompt missing live-call age question');
+  if (!/completely okay and move on smoothly/.test(prompt)) failures.push('prompt missing unknown-age reassurance');
+  if (!/Never invent a brand, model, serial, year, or age/.test(prompt)) failures.push('prompt does not forbid invented unit details');
   for (const pattern of SAFETY_PROMPT[scenario.mode] || []) {
     if (!pattern.test(prompt)) failures.push('prompt missing safety: ' + pattern);
   }
@@ -213,6 +221,11 @@ export function runMockCall(scenario: MockScenario): MockCallResult {
   }
   if (scenario.id === 'hvac-attic' && /climb|ladder|data plate|go up to the unit/i.test(assistant)) {
     failures.push('attic call asked for an unsafe upstairs view');
+  }
+  if (!/\b(how old|year, make, model)\b/i.test(assistant)) failures.push('assistant never asked age or vehicle year');
+  if (scenario.id === 'plumbing') {
+    if (!/completely okay/i.test(assistant)) failures.push('unknown age was not reassured');
+    if (/are you sure|try to remember|guess/i.test(assistant)) failures.push('unknown age was pressed');
   }
 
   const last = scenario.turns[scenario.turns.length - 1];

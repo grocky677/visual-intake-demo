@@ -143,7 +143,10 @@ test('the assistant is never interrupted: interrupt_response is false everywhere
 });
 
 test('pre-call form is cleaned, validated per niche, fed to the model, and saved on the brief', () => {
-  const intake = cleanIntake('hvac', { problem: 'Furnace blows cold air', duration: 'A few days', extras: { systemType: 'Furnace', furnaceLocation: 'Basement', equipment: 'Carrier, 10 years', bogus: 'x' } });
+  const intake = cleanIntake('hvac', { problem: 'Furnace blows cold air', duration: 'A few days', extras: { systemType: 'Furnace', furnaceLocation: 'Basement', equipment: 'Carrier, 10 years', brand: 'Carrier', age: '10 years', bogus: 'x' } });
+  assert.equal(intake?.extras.equipment, undefined);
+  assert.equal(intake?.extras.brand, undefined);
+  assert.equal(intake?.extras.age, undefined);
   assert.ok(intake);
   assert.deepEqual(missingIntake('hvac', intake!), []);
   assert.deepEqual(missingIntake('hvac', { problem: 'Furnace blows cold air', duration: 'A few days', extras: { systemType: 'Furnace' } }), ['where is your furnace located?']);

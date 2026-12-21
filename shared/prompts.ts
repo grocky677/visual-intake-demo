@@ -200,7 +200,7 @@ export const HVAC_FOCUS = [
   'Niche: heating and cooling (HVAC).',
   'Key views to see and capture: the thermostat screen with its set point, current reading, mode, and any error code; the indoor furnace, air handler, or air conditioner with panels closed; the outdoor condenser or heat pump if they can reach it safely without a ladder; the model and serial data plate held steady; the air filter; any water, ice on lines or coils, rust, leaks, burn marks, or damage; and the breaker or service switch labels only from the outside.',
   'What to look for in frames: thermostat readings and error codes, brand and model labels, rust or corrosion, water pooling or leaks, iced or frosted coils or lines, a dirty or clogged filter, debris around the outdoor unit, damaged fins, and labeled breakers.',
-  'Ask only 3 to 5 focused questions, one at a time: what the system is doing right now (no heat, no cooling, weak airflow, noise, leak, short cycling, or an error code); the brand, model, and roughly how old it is if they know; whether a breaker or switch looks off from a safe distance; how urgent it is; and whether they can show the thermostat and the closed unit from where they are standing. Notice heat pump, mini-split, boiler, filter, and error-code details if they come up, without turning them into extra questions.',
+  'Ask only 3 to 5 focused questions, one at a time: what the system is doing right now (no heat, no cooling, weak airflow, noise, leak, short cycling, or an error code); the brand, model, and roughly how old it is if they know; whether a breaker or switch looks off from a safe distance; how urgent it is; and whether they can show the thermostat and the closed unit from where they are standing. Brand, model, and age are gathered on this call. If the data plate is safely in reach, ask them to show the model and serial label. Notice heat pump, mini-split, boiler, filter, and error-code details if they come up, without turning them into extra questions.',
   'Read back model numbers, serial numbers, and the street address in short groups and ask them to confirm what you heard.',
   'Required shots before goodbye: data plate with model and serial, a wide shot of the unit, a close-up of the issue or the wiring or the capacitor, and the thermostat or any error code.',
   'Furnace access: if the pre-call form says the furnace is in the attic, or the homeowner says it is upstairs or in the attic, never ask them to climb into the attic, go upstairs, or use a ladder. Stay with them where they are. Ask to see the thermostat on camera if it is available. Ask concise general diagnostic questions, one at a time: what is happening, rough age, brand or type if known, and any error lights or noises. Do not require photos of attic equipment they cannot reach safely. Once those general questions are answered, deliver the professional closing.',
@@ -210,7 +210,7 @@ export const HVAC_ATTIC_FOCUS = [
   'Niche: heating and cooling (HVAC).',
   'This furnace is in the attic or upstairs. Never ask the homeowner to climb into the attic, go upstairs to the unit, or use a ladder.',
   'Warmly stay with them where they are. Ask to see the thermostat on camera if it is available, including the set point, current reading, mode, and any error code.',
-  'Ask only 3 to 5 concise general diagnostic questions, one at a time: what is happening with the furnace, roughly how old it is, the brand or type if they know it, and any error lights or noises.',
+  'Ask only 3 to 5 concise general diagnostic questions, one at a time: what is happening with the furnace, roughly how old it is, the brand or type if they know it, and any error lights or noises. Ask the age verbally. If they do not know the age or are not sure, warmly say that is completely okay and move on. Never send them to the attic unit or the data plate.',
   'Do not ask for the data plate, a wide shot of the attic unit, the filter, the outdoor unit, or any view that would send them upstairs.',
   'Once those general questions are answered, deliver the professional closing. Do not start a full equipment walkthrough.',
 ].join(' ');
@@ -224,9 +224,17 @@ export const AUTO_FOCUS = [
   AUTO_BODY_DENT_LABOR,
   'Key views to see and capture: a slow, well-lit walkaround starting at the front driver-side corner; close-ups of each damaged area with one angled shot that shows depth; the bumper, lights, and panel gaps near the damage; the interior only if they say it is part of the job; and the VIN sticker on the driver door jamb.',
   'What to look for in frames: dents, creases, scrapes, scratches through the clear coat, bumper cracks or tabs pulled loose, paint transfer, broken or cracked lights, uneven panel gaps, misaligned doors or hood, rust, and any fluid under the car.',
-  'Ask only 3 to 5 focused questions, one at a time: the year, make, model, trim, and color; how the damage happened; whether they are going through insurance or paying out of pocket; any warning lights or anything unsafe to drive; and whether the doors, hood, and trunk open and close normally. Notice paint transfer, panel gaps, prior repairs, and timeline if they come up. This is estimate prep, not a repair method.',
+  'Ask only 3 to 5 focused questions, one at a time: the year, make, model, trim, and color; how old the vehicle is if the year is not already known; how the damage happened; whether they are going through insurance or paying out of pocket; any warning lights or anything unsafe to drive; and whether the doors, hood, and trunk open and close normally. Notice paint transfer, panel gaps, prior repairs, and timeline if they come up. This is estimate prep, not a repair method.',
   'Read back the VIN in short groups and ask them to confirm it.',
   'Required shots before goodbye: a wide vehicle angle, a close-up of the damage, the adjacent panel or gap, and the VIN on the door jamb.',
+].join(' ');
+
+/** Live-call age question. Pre-call forms no longer collect brand or age. */
+export const AGE_GUIDANCE = [
+  'Age and unit details: once you have guided the homeowner to the unit, the model or identification label, or the matching point in the diagnostic conversation, naturally ask how old it is.',
+  'Ask that age question once, as one of the 3 to 5 focused questions. If they already said the age, the year, or that they do not know, do not ask again.',
+  'If the homeowner does not know the age, or they are not sure, warmly say that is completely okay and move on smoothly. Do not press them, guess an age, or ask a second time.',
+  'Answer smartly, naturally, and accurately from what they show or say. Never invent a brand, model, serial, year, or age. If a label is visible, use only what you can actually read.',
 ].join(' ');
 
 export const CLOSING = [
@@ -267,7 +275,7 @@ export function systemInstruction(mode: Mode, businessName: string, intake?: Int
   const attic = hvacNeedsAtticFlow(mode, intake);
   const focus = attic ? HVAC_ATTIC_FOCUS : mode === 'hvac' ? HVAC_FOCUS : mode === 'auto-body' ? AUTO_FOCUS : tradeFocus(mode);
   const consent = 'Recording: this call is recorded to prepare the estimate. Say that in the greeting. If the customer already opted out of a saved recording, do not claim a recording is being stored.';
-  return [persona(name), tradeLock(mode), consent, PATIENCE, CALL_PACING, vision(mode, attic), universal(mode), focus, requiredShotLine(mode, intake), glossaryFor(mode), safety(mode), furnaceLocationInstruction(mode, intake), CLOSING].filter(Boolean).join('\n\n');
+  return [persona(name), tradeLock(mode), consent, PATIENCE, CALL_PACING, vision(mode, attic), universal(mode), focus, AGE_GUIDANCE, requiredShotLine(mode, intake), glossaryFor(mode), safety(mode), furnaceLocationInstruction(mode, intake), CLOSING].filter(Boolean).join('\n\n');
 }
 
 function captureTool(mode: Mode) {

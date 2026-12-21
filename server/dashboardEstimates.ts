@@ -1129,6 +1129,7 @@ function equipmentFrom(brief: VisualBrief): string {
   const parts = [
     fields['Pre-call: System type'],
     fields['Pre-call: Brand and about how old'],
+    fields['Pre-call: About how old is the roof'],
     fields['Pre-call: Vehicle (year, make, model)'],
     fields['Pre-call: What fixture'],
     fields['Pre-call: Appliance'],
@@ -1137,8 +1138,12 @@ function equipmentFrom(brief: VisualBrief): string {
     fields['Pre-call: Fence material'],
     fields['Pre-call: Height'],
     fields['Pre-call: How big is the run'],
+    fields.brand,
+    fields.make,
     fields.equipmentType,
     fields.model,
+    fields.year,
+    fields.age,
   ].map((item) => (item || '').trim()).filter(Boolean);
   return [...new Set(parts)].join(' · ').slice(0, 200);
 }

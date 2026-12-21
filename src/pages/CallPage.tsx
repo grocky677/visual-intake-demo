@@ -401,15 +401,15 @@ export function CallPage() {
             }}
           >
             <label className="field">
-              <span>Your name <em>optional</em></span>
+              <span>Your name</span>
               <input data-testid="customer-name" value={customerName} autoComplete="name" onChange={(event) => setCustomerName(event.target.value)} />
             </label>
             <label className="field">
-              <span>Phone number <em>optional</em></span>
+              <span>Phone number</span>
               <input data-testid="customer-phone" value={customerPhone} inputMode="tel" autoComplete="tel" onChange={(event) => setCustomerPhone(event.target.value)} />
             </label>
             <label className="field">
-              <span>Email (Gmail) <em>optional</em></span>
+              <span>Email (Gmail)</span>
               <input
                 data-testid="customer-email"
                 type="email"
