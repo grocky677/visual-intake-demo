@@ -38,8 +38,15 @@ test('platform owner sees every trade mock call, and a regular owner stays on on
   ]);
   const { resetDashboardEstimates, saveDashboardEstimate } = await import('./dashboardEstimates');
   resetDashboardEstimates();
-  const seeded = seedMockCalls(platformEmail);
+  const seeded = await seedMockCalls(platformEmail);
   assert.equal(seeded.calls.length, 7);
+  const again = await seedMockCalls(platformEmail);
+  assert.equal(again.calls.length, 7);
+  assert.deepEqual(again.calls.map((call) => call.id).sort(), seeded.calls.map((call) => call.id).sort());
+  for (const call of seeded.calls) {
+    assert.ok((call.quoteLow ?? 0) > 0, call.issueTitle + ' missing quoteLow');
+    assert.ok((call.quoteHigh ?? 0) >= (call.quoteLow ?? 0), call.issueTitle + ' missing quoteHigh');
+  }
   saveDashboardEstimate({
     sessionId: 'hvac-shop-1',
     intakeId: 'hvac-shop-1',

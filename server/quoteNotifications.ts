@@ -63,7 +63,7 @@ function usd(amount: number): string {
 export function approvalAmountLabel(input: Pick<ApprovalNoticeInput, 'total' | 'quoteLow' | 'quoteHigh'>): string {
   const low = input.quoteLow;
   const high = input.quoteHigh;
-  if (typeof low === 'number' && typeof high === 'number' && low > 0 && high > low) return `${usd(low)}–${usd(high)}`;
+  if (typeof low === 'number' && typeof high === 'number' && low > 0 && high > low) return `${usd(low)} – ${usd(high)}`;
   if (typeof high === 'number' && typeof low === 'number' && low > 0 && high === low) return usd(low);
   if (input.total > 0) return usd(input.total);
   return '';
@@ -349,7 +349,7 @@ function legacyResult(status: NoticeChannelStatus): 'sent' | 'skipped' | 'error'
 }
 
 function entryFor(
-  event: 'quote_approved' | 'booking_confirmed',
+  event: 'quote_approved' | 'booking_confirmed' | 'inspection_invite',
   businessName: string,
   subject: string,
   message: string,
@@ -539,6 +539,84 @@ function shell(body: string): string {
     <p style="margin:28px 0 0;color:#6e675c;font-family:Arial,sans-serif;font-size:12px;">Sent with Jet</p>
   </div>
 </body></html>`;
+}
+
+/** Drop banned shop names and the old public phone from customer-facing mail. */
+export function customerFacingBusinessName(businessName: string, fallback = 'Your service company'): string {
+  const cleaned = businessName
+    .replace(/\bNoblezu\b/gi, '')
+    .replace(/\bEmber\b/gi, '')
+    .replace(/716-402-6088/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || fallback;
+}
+
+export type InspectionMailInput = {
+  to: string;
+  businessName: string;
+  customerName: string;
+  bookingUrl: string;
+};
+
+export function buildInspectionMail(input: InspectionMailInput, fromAddress = envelopeAddress()): BuiltMail {
+  const business = customerFacingBusinessName(input.businessName);
+  const fromName = emailFromName(business);
+  const subject = `Book an on-site inspection - ${business}`;
+  const hello = greeting(input.customerName);
+  const lines = [
+    hello,
+    '',
+    `Thank you for the live video walkthrough with ${business}.`,
+    '',
+    `We reviewed the walkthrough and need a quick in-person look to gather a few more details before we can finalize an accurate quote.`,
+    '',
+    'Please book an on-site inspection appointment:',
+    input.bookingUrl,
+    '',
+    'Sent with Jet',
+  ];
+  const html = shell(`
+    <p style="margin:0 0 8px;letter-spacing:0.16em;text-transform:uppercase;font-family:Arial,sans-serif;font-size:11px;color:#8a7340;">Jet</p>
+    <p style="margin:0 0 12px;font-size:16px;">${escapeHtml(hello)}</p>
+    <p style="margin:0 0 16px;font-size:16px;line-height:1.45;">Thank you for the live video walkthrough with ${escapeHtml(business)}.</p>
+    <p style="margin:0 0 16px;font-size:16px;line-height:1.45;">We reviewed the walkthrough and need a quick in-person look to gather a few more details before we can finalize an accurate quote.</p>
+    <p style="margin:20px 0;">${button(input.bookingUrl, 'Book inspection appointment')}</p>
+  `);
+  return finalize({ fromName, fromAddress, to: input.to, subject, text: lines.join('\n'), html });
+}
+
+export type InspectionNoticeInput = {
+  businessName: string;
+  customerName: string;
+  customerEmail: string;
+  bookingUrl: string;
+  ownerId?: string;
+};
+
+/** Inspection booking invite sent when an owner marks a lead Needs More Info / Hold. Email only. */
+export async function sendInspectionInviteNotice(input: InspectionNoticeInput): Promise<QuoteNotification> {
+  const business = customerFacingBusinessName(input.businessName);
+  const built = buildInspectionMail({
+    to: input.customerEmail,
+    businessName: business,
+    customerName: input.customerName.trim().split(/\s+/)[0] || '',
+    bookingUrl: input.bookingUrl,
+  });
+  const replyTo = ownerReplyAddress(input.ownerId);
+  const outgoing: OutgoingMail = {
+    subject: built.subject,
+    text: built.text,
+    html: built.html,
+    fromName: built.fromName,
+    businessName: business,
+    ownerId: input.ownerId,
+    ...(replyTo ? { replyTo } : {}),
+  };
+  const email = await emailChannel(input.customerEmail, outgoing);
+  const sms: NoticeChannel = { to: '', status: 'skipped' };
+  logInfo(`inspection invite notice email=${email.status}`);
+  return entryFor('inspection_invite', business, built.subject, built.text, email, sms, input.bookingUrl);
 }
 
 export function buildApprovalMail(input: ApprovalMailInput, fromAddress = envelopeAddress()): BuiltMail {

@@ -43,7 +43,7 @@ export function quoteSystemPrompt(mode: Mode, catalog: string): string {
     ].join('\n');
   }
   return [
-    'You are a service-trade quoting analyst for HVAC and auto body.',
+    `You are a service-trade quoting analyst for ${mode}. Stay on that trade only.`,
     GLOSSARY_TEXT,
     'Select the diagnosis, scope, and line items. Never output prices, dollar amounts, totals, tax, or hourly rates.',
     'The server prices every line from a rate card. If you include a price it will be ignored.',
@@ -413,7 +413,8 @@ function hvacGeneral(brief: VisualBrief, business: string): Analysis {
     },
     lines: [
       line({ id: 'diag', code: 'DIAG', description: 'On-site diagnostic', kind: 'diagnostic', qtyHundredths: 100, taxable: false }),
-      line({ id: 'labor', code: 'LABOR', description: 'Diagnostic labor and safety inspection', kind: 'labor', qtyHundredths: 100 }),
+      line({ id: 'labor', code: 'LABOR', description: 'Diagnostic labor and safety inspection', kind: 'labor', qtyHundredths: 150 }),
+      line({ id: 'part-high', code: 'IGNITER', description: 'Igniter or similar part if testing confirms it', kind: 'part', qtyHundredths: 100, scenario: 'contingent' }),
     ],
   };
 }
@@ -614,6 +615,118 @@ function fenceAnalysis(brief: VisualBrief, business: string): Analysis {
   };
 }
 
+function plumbingAnalysis(brief: VisualBrief, business: string): Analysis {
+  const first = customerFirst(brief.customerName);
+  const card = rateCardFor('plumbing');
+  const blob = textOf(brief);
+  const leak = /leak|drip|supply/.test(blob);
+  const scope = scopeShell({
+    jobSummary: [
+      `${brief.customerName || 'The customer'} reported a plumbing issue: ${brief.headline || brief.summary || 'a fixture problem'}.`,
+      'The technician confirms the failed part on site before any replacement.',
+    ],
+    urgencyNote: urgencySentence(brief.urgency),
+    diagnoses: [
+      {
+        cause: leak ? 'Supply line or fitting leak' : 'Fixture fault still to be confirmed on site',
+        confidence: 64,
+        evidence: brief.summary || 'The call described the fixture and whether the water was shut off.',
+        primary: true,
+      },
+    ],
+    remarks: 'This is a plumbing visit. Water stays off until the technician arrives if it is already shut off.',
+    safetyNotes: ['Stay clear of standing water near outlets.', 'Do not open walls or solder on the call.'],
+    truckLoad: ['Supply lines', 'Wax ring', 'Common cartridges', 'Shutoff tools'],
+    procedure: ['Confirm the fixture and whether water is off.', 'Inspect the leak or drain from a safe angle.', 'Replace the failed supply, seal, or cartridge if testing supports it.'],
+    exclusions: [],
+    permitNotes: ['A like-for-like fixture repair usually does not need a permit.'],
+    confirmQuestions: ['Is the water still shut off?', 'Approve the plumbing range after the on-site look?'],
+  });
+  scope.exclusions = exclusionsFor(brief, ['Hidden pipe inside a wall is excluded until it is seen.']);
+  return {
+    source: 'deterministic',
+    model: 'trade-analyzer',
+    creditDiagnosticFee: card.creditDiagnosticFee,
+    taxRateBps: card.taxRateBps,
+    scope,
+    customer: {
+      greeting: `Hi ${first}, thank you for showing us the plumbing issue.`,
+      whatWeSaw: `${business} reviewed the walkthrough. We can see the fixture complaint, and a technician will confirm the failed part on site. Nothing on the call was a binding price.`,
+      whatsWrong: [brief.headline || 'The fixture needs a plumbing visit.', 'The failed part is confirmed on site.', 'Water should stay off if it is already shut off.'],
+      included: ['On-site plumbing diagnostic', 'Repair of the confirmed leak or fixture fault'],
+      notIncluded: ['Opening walls', 'Unrelated fixture replacements'],
+      priceChangers: ['A hidden leak or a seized shutoff changes the range.'],
+      arrivalWindow: 'The next plumbing window after you approve.',
+      safetyTips: ['Keep standing water away from outlets.', 'Do not reach into a disposal.'],
+      smsSummary: `Hi ${first}, this is ${business}. We reviewed the plumbing walkthrough and prepared a repair range. Reply YES to approve or call us with questions.`,
+      approveCta: 'Reply YES to approve this estimate, or call us if you want to talk it through first.',
+    },
+    lines: [
+      line({ id: 'diag', code: 'DIAG', description: 'Plumbing diagnostic', kind: 'diagnostic', qtyHundredths: 100, taxable: false }),
+      line({ id: 'labor', code: 'LABOR', description: 'Plumbing repair labor', kind: 'labor', qtyHundredths: 150 }),
+      ...(leak
+        ? [line({ id: 'supply', code: 'SUPPLY-LINE', description: 'Supply line', kind: 'part', qtyHundredths: 100 })]
+        : [line({ id: 'cart', code: 'FAUCET-CART', description: 'Faucet cartridge', kind: 'part', qtyHundredths: 100 })]),
+    ],
+  };
+}
+
+function applianceAnalysis(brief: VisualBrief, business: string): Analysis {
+  const first = customerFirst(brief.customerName);
+  const card = rateCardFor('appliance-repair');
+  const blob = textOf(brief);
+  const drain = /drain|pump|will not drain|won't drain/.test(blob);
+  const scope = scopeShell({
+    jobSummary: [
+      `${brief.customerName || 'The customer'} reported an appliance issue: ${brief.headline || brief.summary || 'the machine is not finishing a cycle'}.`,
+      'Panels stay closed on the call. The technician confirms the failed part on site.',
+    ],
+    urgencyNote: urgencySentence(brief.urgency),
+    diagnoses: [
+      {
+        cause: drain ? 'Drain pump or drain path fault' : 'Appliance fault still to be confirmed on site',
+        confidence: 66,
+        evidence: brief.summary || 'The call described the cycle and any error shown.',
+        primary: true,
+      },
+    ],
+    remarks: 'This is an appliance visit. Do not open internal panels for the camera.',
+    safetyNotes: ['Unplug only if it is safe to reach the cord.', 'Do not touch gas lines or live connections.'],
+    truckLoad: ['Drain pump', 'Door gasket', 'Common igniter', 'Meter and hand tools'],
+    procedure: ['Confirm the appliance and the failed cycle.', 'Leave panels closed until the technician arrives.', 'Replace the confirmed pump, gasket, or igniter if testing supports it.'],
+    exclusions: [],
+    permitNotes: ['A part replacement usually does not need a permit.'],
+    confirmQuestions: ['Is the model sticker readable?', 'Approve the appliance range after the on-site look?'],
+  });
+  scope.exclusions = exclusionsFor(brief, ['Internal parts stay excluded until the technician opens the machine.']);
+  return {
+    source: 'deterministic',
+    model: 'trade-analyzer',
+    creditDiagnosticFee: card.creditDiagnosticFee,
+    taxRateBps: card.taxRateBps,
+    scope,
+    customer: {
+      greeting: `Hi ${first}, thank you for showing us the appliance.`,
+      whatWeSaw: `${business} reviewed the walkthrough. We can see the cycle complaint, and a technician will confirm the failed part on site. Nothing on the call was a binding price.`,
+      whatsWrong: [brief.headline || 'The appliance needs a repair visit.', 'The failed part is confirmed on site.', 'Panels stay closed until then.'],
+      included: ['On-site appliance diagnostic', 'Repair of the confirmed failed part'],
+      notIncluded: ['A new appliance', 'Cabinet or flooring repair'],
+      priceChangers: ['A sealed-system or control-board fault changes the range.'],
+      arrivalWindow: 'The next appliance window after you approve.',
+      safetyTips: ['Leave panels closed.', 'Keep the area dry around the machine.'],
+      smsSummary: `Hi ${first}, this is ${business}. We reviewed the appliance walkthrough and prepared a repair range. Reply YES to approve or call us with questions.`,
+      approveCta: 'Reply YES to approve this estimate, or call us if you want to talk it through first.',
+    },
+    lines: [
+      line({ id: 'diag', code: 'DIAG', description: 'Appliance diagnostic', kind: 'diagnostic', qtyHundredths: 100, taxable: false }),
+      line({ id: 'labor', code: 'LABOR', description: 'Appliance repair labor', kind: 'labor', qtyHundredths: 150 }),
+      ...(drain
+        ? [line({ id: 'pump', code: 'DRAIN-PUMP', description: 'Drain pump', kind: 'part', qtyHundredths: 100 })]
+        : [line({ id: 'seal', code: 'DOOR-SEAL', description: 'Door gasket', kind: 'part', qtyHundredths: 100 })]),
+    ],
+  };
+}
+
 function roofingAnalysis(brief: VisualBrief, business: string): Analysis {
   const first = customerFirst(brief.customerName);
   const card = rateCardFor('roofing');
@@ -677,6 +790,8 @@ export function analyzeDeterministic(brief: VisualBrief, businessName: string): 
   if (brief.mode === 'auto-body') return autoAnalysis(brief, businessName);
   if (brief.mode === 'fence') return fenceAnalysis(brief, businessName);
   if (brief.mode === 'roofing') return roofingAnalysis(brief, businessName);
+  if (brief.mode === 'plumbing') return plumbingAnalysis(brief, businessName);
+  if (brief.mode === 'appliance-repair') return applianceAnalysis(brief, businessName);
   if (brief.mode !== 'hvac') return hvacGeneral(brief, businessName);
   const kind = classifyHvac(blob);
   if (kind === 'fuse') return fuseAnalysis(brief, businessName);

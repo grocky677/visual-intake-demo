@@ -238,6 +238,8 @@ test('dashboard estimates API is empty, cors-open, and persists real quotes', as
     assert.equal(extracted?.equipment, 'Central AC · Carrier · 24ACC636A003 · 12 years');
     assert.equal(published?.email, 'dana.ruiz@example.com');
     assert.equal(published?.total, 186 + 326);
+    assert.equal(published?.quoteLow, 186 + 326);
+    assert.equal(published?.quoteHigh, 220 + 326);
     assert.equal(published?.media[0]?.timestamp, '0:12');
     assert.deepEqual(published?.scopeOfWork, ['Inspect the igniter and flame sensor.']);
     const duplicate = dash.publishBriefEstimate({

@@ -634,12 +634,20 @@ app.post('/api/briefs', async (req, res) => {
     if (syncQuote) {
       if (estimate) await settleOverview(estimate.id, true);
       const quoted = await ensureQuote(brief.id, false, tenant.id, ownerId);
+      if (estimate && !quoted?.quote) {
+        const { ensureDashboardQuote } = await import('./dashboardQuote');
+        await ensureDashboardQuote(estimate.id);
+      }
       console.log(`brief created ${brief.id} ${brief.mode} ${brief.urgency} ${brief.source}`);
       res.status(201).json({ ...(quoted ?? brief), customerEmail, intakeToken: brief.intakeToken, estimateId: estimate?.id || '' });
       return;
     }
     if (estimate) void settleOverview(estimate.id, false);
-    void ensureQuote(brief.id, false, tenant.id, ownerId).catch((error) => {
+    void ensureQuote(brief.id, false, tenant.id, ownerId).then(async (quoted) => {
+      if (quoted?.quote || !estimate) return;
+      const { ensureDashboardQuote } = await import('./dashboardQuote');
+      await ensureDashboardQuote(estimate.id);
+    }).catch((error) => {
       console.error(redact(error instanceof Error ? error.message : 'quote after save failed', secret));
     });
     console.log(`brief created ${brief.id} ${brief.mode} ${brief.urgency} ${brief.source}`);
