@@ -1,18 +1,15 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { FrostedQuoteCard } from '../components/FrostedQuoteCard';
-import { SettingsModal } from '../components/SettingsModal';
 import { Shell } from '../components/Shell';
 import { formatElapsed } from '../format';
 import { unlockAudio } from '../lib/audio';
 import { createCallAudio } from '../lib/openaiRealtime';
 import { createCallMixer } from '../lib/callMix';
-import { readLiveKey } from '../lib/key';
 import { useCallSession } from '../session/useCallSession';
 import { DEFAULT_BUSINESS_NAME } from '../../shared/clean';
 import type { Intake } from '../../shared/intake';
 import { apiUrl, configuredTrade, lockedBusinessName } from '../lib/endpoint';
-import { resolveCedarProvider } from '../../shared/provider';
 import {
   INTAKE,
   MODES,
@@ -59,10 +56,7 @@ export function CallPage() {
   const info = mode ? MODES[mode] : null;
   const lockedName = lockedBusinessName();
   const [businessName, setBusinessName] = useState(lockedName || DEFAULT_BUSINESS_NAME);
-  const [openaiConfigured, setOpenaiConfigured] = useState(false);
-  const geminiConfigured = false;
-  const liveModel = 'gemini-4-live';
-  const realtimeModel = 'gpt-realtime-2.1';
+  const [voiceReady, setVoiceReady] = useState(true);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
@@ -71,7 +65,6 @@ export function CallPage() {
   const [duration, setDuration] = useState('');
   const [extras, setExtras] = useState<Record<string, string>>({});
   const [formTried, setFormTried] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [entryError, setEntryError] = useState('');
   const [captions, setCaptions] = useState(false);
   const [recordingChoice, setRecordingChoice] = useState<RecordingChoice | null>(null);
@@ -88,13 +81,13 @@ export function CallPage() {
     let cancel = false;
     void fetch(apiUrl(`/api/public/tenants/${encodeURIComponent(slug)}/widget-config`))
       .then(async (response) => (response.ok ? response.json() : null))
-      .then((config: { name?: string; openaiConfigured?: boolean; accentColor?: string; logoUrl?: string; consentText?: string; disclaimer?: string; trade?: string; status?: string; capReached?: boolean; phone?: string } | null) => {
+      .then((config: { name?: string; voiceReady?: boolean; accentColor?: string; logoUrl?: string; consentText?: string; disclaimer?: string; trade?: string; status?: string; capReached?: boolean; phone?: string } | null) => {
         if (cancel || !config) {
           if (!cancel) setGate('open');
           return;
         }
         if (!lockedName) setBusinessName(config.name || DEFAULT_BUSINESS_NAME);
-        setOpenaiConfigured(Boolean(config.openaiConfigured));
+        if (typeof config.voiceReady === 'boolean') setVoiceReady(config.voiceReady);
         setAccent(config.accentColor || '');
         setLogoUrl(config.logoUrl || '');
         setConsentText(config.consentText || '');
@@ -171,19 +164,16 @@ export function CallPage() {
     const audioEl = createCallAudio();
     const mixer = createCallMixer(ctx);
     mixer.resume();
-    const resolved = resolveCedarProvider({ pastedKey: readLiveKey(), openaiConfigured, configLoaded });
-    if (!resolved.provider) {
+    if (configLoaded && !voiceReady) {
       audioEl.remove();
       mixer.close();
-      setEntryError('Live voice is not set up yet. Add OPENAI_API_KEY on the server or an sk- key in Settings.');
-      setSettingsOpen(true);
+      setEntryError('Live voice is temporarily unavailable. Please try again in a moment.');
       return;
     }
     setEntryError('');
     void session.start({
       mode: activeMode,
       engine: 'openai',
-      apiKey: resolved.key,
       businessName,
       customerName,
       customerPhone,
@@ -372,15 +362,7 @@ export function CallPage() {
   }
 
   return (
-    <Shell
-      action={
-        embed ? undefined : (
-          <button type="button" className="text-btn" onClick={() => setSettingsOpen(true)}>
-            Settings
-          </button>
-        )
-      }
-    >
+    <Shell>
       <main className={embed ? 'page embed' : 'page'} style={accent ? ({ ['--accent']: accent, ['--gold']: accent, ['--pine']: accent, ['--pine-2']: accent } as CSSProperties) : undefined}>
         <section className="entry-card">
           {STANDALONE ? null : <Link className="back" to="/">All modes</Link>}
@@ -578,14 +560,6 @@ export function CallPage() {
           <p className="note">{info.safety}</p>
         </section>
       </main>
-      <SettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        openaiConfigured={openaiConfigured}
-        geminiConfigured={geminiConfigured}
-        liveModel={liveModel}
-        realtimeModel={realtimeModel}
-      />
     </Shell>
   );
 }

@@ -42,7 +42,6 @@ type RecEvent = {
 export type StartArgs = {
   mode: Mode;
   engine: Engine;
-  apiKey: string;
   businessName: string;
   customerName: string;
   customerPhone: string;
@@ -157,7 +156,6 @@ export function useCallSession() {
   const readyRef = useRef(false);
   const intentionalClose = useRef(false);
   const mounted = useRef(true);
-  const keyRef = useRef('');
   const nameRef = useRef('');
   const phoneRef = useRef('');
   const emailRef = useRef('');
@@ -405,7 +403,6 @@ export function useCallSession() {
       socket.send(JSON.stringify({
         type: 'start',
         mode: args.mode,
-        apiKey: args.apiKey || undefined,
         businessName: args.businessName,
       }));
     };
@@ -670,7 +667,6 @@ export function useCallSession() {
     setCallMode(args.mode);
     engineRef.current = args.engine;
     setRunningEngine(args.engine);
-    keyRef.current = args.apiKey;
     nameRef.current = args.customerName;
     phoneRef.current = args.customerPhone;
     emailRef.current = args.customerEmail;
@@ -727,7 +723,6 @@ export function useCallSession() {
         openaiRef.current = startRealtimeCall({
           mode: args.mode,
           businessName: args.businessName,
-          apiKey: args.apiKey,
           intake: args.intake ?? null,
           stream,
           audio: args.audioEl ?? createCallAudio(),
@@ -1010,7 +1005,6 @@ export function useCallSession() {
       transcript: transcriptRef.current,
       snapshots: snapshotsRef.current.map((shot) => ({ label: shot.label, dataUrl: shot.dataUrl, capturedAt: shot.at, quality: shot.quality })),
       practice: engineRef.current === 'practice',
-      apiKey: engineRef.current === 'gemini' ? keyRef.current : undefined,
       intake: intakeRef.current ?? undefined,
       consentAt: consentAtRef.current,
       recordingOptOut: optOutRef.current,

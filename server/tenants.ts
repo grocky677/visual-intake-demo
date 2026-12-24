@@ -220,7 +220,7 @@ export async function publicTenantConfig(slug: string) {
     consentText: tenant.consentText,
     disclaimer: tenant.disclaimerText,
     voice: 'cedar' as const,
-    openaiConfigured: Boolean(process.env.OPENAI_API_KEY?.trim()),
+    voiceReady: Boolean(process.env.OPENAI_API_KEY?.trim()),
     capReached: reached,
     withinHours: open,
     position: tenant.widget.position,

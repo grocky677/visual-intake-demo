@@ -366,3 +366,61 @@ test('visible copy does not introduce Noblezu or Ember', () => {
     assert.equal(/\bNoblezu\b|\bEmber\b/.test(text), false, relative);
   }
 });
+
+test('public widget-config never exposes openai key status and realtime rejects disallowed origins', async () => {
+  const { publicTenantConfig } = await import('./tenants');
+  const { originAllowed } = await import('./relay');
+  const { createApp } = await import('./app');
+  const { resetRateLimits } = await import('./limit');
+  const http = await import('node:http');
+
+  const cfg = await publicTenantConfig('noblezu-demo');
+  assert.ok(cfg);
+  assert.equal('openaiConfigured' in cfg, false);
+  assert.equal(typeof cfg.voiceReady, 'boolean');
+  assert.equal(JSON.stringify(cfg).toLowerCase().includes('openai'), false);
+
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevOpenai = process.env.OPENAI_API_KEY;
+  resetRateLimits();
+  const app = createApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const port = (server.address() as { port: number }).port;
+  try {
+    // Disallowed origin is rejected even outside production
+    const evilRes = await fetch(`http://127.0.0.1:${port}/api/realtime/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://evil-attacker.example' },
+      body: JSON.stringify({ mode: 'hvac' }),
+    });
+    assert.equal(evilRes.status, 403);
+
+    // Missing Origin is rejected in production on both HTTP realtime session and WS originAllowed
+    process.env.NODE_ENV = 'production';
+    assert.equal(originAllowed({ headers: {} } as import('node:http').IncomingMessage), false);
+    const noOriginRes = await fetch(`http://127.0.0.1:${port}/api/realtime/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'hvac' }),
+    });
+    assert.equal(noOriginRes.status, 403);
+
+    // Missing server key returns generic error without mentioning OpenAI or OPENAI_API_KEY
+    delete process.env.OPENAI_API_KEY;
+    const noKeyRes = await fetch(`http://127.0.0.1:${port}/api/realtime/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://hvac.calljetai.com' },
+      body: JSON.stringify({ mode: 'hvac' }),
+    });
+    assert.equal(noKeyRes.status, 503);
+    const noKeyText = await noKeyRes.text();
+    assert.equal(/openai|api_key/i.test(noKeyText), false);
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+    if (prevOpenai === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = prevOpenai;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

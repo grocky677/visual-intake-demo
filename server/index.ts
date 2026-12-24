@@ -2,6 +2,7 @@ import { loadLocalEnv } from './loadEnv';
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { tradeLockedByOrigin } from './cors';
+import { reserveVisitorAi } from './limit';
 import { originAllowed, attachRelay } from './relay';
 import { attachRealtimeRelay } from './realtimeRelay';
 import { inflightRequests, waitForDrain } from './lifecycle';
@@ -33,9 +34,23 @@ server.on('upgrade', (request, socket, head) => {
   target.handleUpgrade(request, socket, head, (ws) => target.emit('connection', ws, request));
 });
 
+function wsClientIp(request: http.IncomingMessage): string {
+  const forwarded = request.headers['x-forwarded-for'];
+  if (process.env.TRUST_PROXY_HOPS && typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return request.socket.remoteAddress || 'local';
+}
+
 realtimeSockets.on('connection', (socket, request) => {
   if (!originAllowed(request)) {
     socket.close(1008, 'origin');
+    return;
+  }
+  const origin = typeof request.headers.origin === 'string' ? request.headers.origin : '';
+  const ai = reserveVisitorAi(wsClientIp(request), origin);
+  if (!ai.ok) {
+    socket.close(1008, 'rate_limited');
     return;
   }
   if (realtimeSessions >= 20) {
@@ -58,6 +73,12 @@ let liveSessions = 0;
 sockets.on('connection', (socket, request) => {
   if (!originAllowed(request)) {
     socket.close(1008, 'origin');
+    return;
+  }
+  const origin = typeof request.headers.origin === 'string' ? request.headers.origin : '';
+  const ai = reserveVisitorAi(wsClientIp(request), origin);
+  if (!ai.ok) {
+    socket.close(1008, 'rate_limited');
     return;
   }
   if (liveSessions >= 20) {
