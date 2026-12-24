@@ -14,7 +14,7 @@ export function AdminPage() {
   const [slug, setSlug] = useState('');
   const [slugNote, setSlugNote] = useState('');
   const [trade, setTrade] = useState<Mode>('hvac');
-  const [accent, setAccent] = useState('#c9ad72');
+  const [accent, setAccent] = useState('#f8fafc');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [ownerEmail, setOwnerEmail] = useState('');

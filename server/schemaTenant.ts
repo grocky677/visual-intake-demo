@@ -106,7 +106,7 @@ export async function applyTenantSchema(db: Sql): Promise<void> {
       name TEXT NOT NULL,
       trade_template TEXT NOT NULL,
       status TEXT NOT NULL CHECK (status IN ('draft', 'active', 'paused')),
-      accent_color TEXT NOT NULL DEFAULT '#c9ad72',
+      accent_color TEXT NOT NULL DEFAULT '#f8fafc',
       logo_url TEXT NOT NULL DEFAULT '',
       phone TEXT NOT NULL DEFAULT '',
       email TEXT NOT NULL DEFAULT '',
@@ -248,7 +248,7 @@ export async function applyTenantSchema(db: Sql): Promise<void> {
       consent_text, consent_version, disclaimer_text, allowed_origins, daily_cap_cents, max_calls_per_day,
       max_minutes_per_call, retention_days, widget_config, webhook_url, webhook_secret, api_key_hash,
       last_widget_ping_at, last_widget_origin, checklist_json, created_at, updated_at
-    ) VALUES (?, ?, ?, 'hvac', 'active', '#c9ad72', '', '', '', 'America/New_York', ?, 1, ?, '[]', 500, 50, 15, 60, ?, '', '', '', NULL, '', ?, ?, ?)
+    ) VALUES (?, ?, ?, 'hvac', 'active', '#f8fafc', '', '', '', 'America/New_York', ?, 1, ?, '[]', 500, 50, 15, 60, ?, '', '', '', NULL, '', ?, ?, ?)
     ON CONFLICT(slug) DO NOTHING`,
     [DEMO, DEMO_SLUG, 'Northline Service Co.', consent, MODES.hvac.safety, widget, checklist, now, now],
   );
@@ -258,7 +258,7 @@ export async function applyTenantSchema(db: Sql): Promise<void> {
       consent_text, consent_version, disclaimer_text, allowed_origins, daily_cap_cents, max_calls_per_day,
       max_minutes_per_call, retention_days, widget_config, webhook_url, webhook_secret, api_key_hash,
       last_widget_ping_at, last_widget_origin, checklist_json, created_at, updated_at
-    ) VALUES (?, ?, ?, 'auto-body', 'active', '#c9ad72', '', '', '', 'America/New_York', ?, 1, ?, '[]', 500, 50, 15, 60, ?, '', '', '', NULL, '', ?, ?, ?)
+    ) VALUES (?, ?, ?, 'auto-body', 'active', '#f8fafc', '', '', '', 'America/New_York', ?, 1, ?, '[]', 500, 50, 15, 60, ?, '', '', '', NULL, '', ?, ?, ?)
     ON CONFLICT(slug) DO NOTHING`,
     [AUTO_DEMO_TENANT_ID, AUTO_DEMO_SLUG, 'Northline Auto Body', consent, MODES['auto-body'].safety, widget, checklist, now, now],
   );
@@ -271,6 +271,15 @@ export async function applyTenantSchema(db: Sql): Promise<void> {
   const adminPassword = process.env.SUPER_ADMIN_PASSWORD || '';
   if (adminEmail && adminPassword) await seedUser(db, adminEmail, adminPassword, 'super_admin', '', now);
   await disableLegacyDemoUsers(db);
+  await moveGoldAccentsToPlatinum(db);
+}
+
+/** One-time theme change: businesses still on the old gold accent move to platinum white. */
+export async function moveGoldAccentsToPlatinum(db: Sql): Promise<void> {
+  await db.run(
+    "UPDATE tenants SET accent_color = '#f8fafc', updated_at = ? WHERE LOWER(accent_color) IN ('#c9ad72', '#d4af37')",
+    [Date.now()],
+  );
 }
 
 /** Turns off leftover demo logins. The suffix is built so the source does not contain the address. */

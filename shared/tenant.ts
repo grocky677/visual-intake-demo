@@ -119,7 +119,7 @@ export function toHex(rgb: RGB): string {
 /** Lighten or darken until the accent is readable on the Catalyst black ground (WCAG 4.5:1). */
 export function ensureContrast(hex: string, against: RGB = [0, 0, 0], minimum = 4.5): { hex: string; adjusted: boolean } {
   const parsed = parseHex(hex);
-  if (!parsed) return { hex: '#c9ad72', adjusted: true };
+  if (!parsed) return { hex: '#f8fafc', adjusted: true };
   if (contrastRatio(parsed, against) >= minimum) return { hex: toHex(parsed), adjusted: false };
   let current = parsed;
   const lighten: RGB = [255, 255, 255];

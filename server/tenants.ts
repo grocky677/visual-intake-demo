@@ -96,7 +96,7 @@ function rowToTenant(row: TenantRow): TenantRecord {
     name: row.name,
     tradeTemplate: trade,
     status: asStatus(row.status),
-    accentColor: row.accent_color || '#c9ad72',
+    accentColor: row.accent_color || '#f8fafc',
     logoUrl: row.logo_url || '',
     phone: row.phone || '',
     email: row.email || '',
@@ -250,7 +250,7 @@ export async function createTenant(input: NewTenantInput): Promise<{ tenant: Ten
   if (problem) throw new Error(problem);
   if (!input.name.trim()) throw new Error('Enter a business name.');
   if (!isMode(input.trade)) throw new Error('Choose a trade template.');
-  const accent = ensureContrast(input.accentColor || '#c9ad72');
+  const accent = ensureContrast(input.accentColor || '#f8fafc');
   const db = await openDatabase();
   const taken = await db.get<{ id: string }>('SELECT id FROM tenants WHERE slug = ?', [slug]);
   if (taken) throw new Error('That address is already in use.');
