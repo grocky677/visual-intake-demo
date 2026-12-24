@@ -27,7 +27,8 @@ import { buildLocalBrief } from '../shared/triage';
 import { prepareFrames } from '../shared/frameSet';
 import { stripPromptLeak } from '../shared/promptLeak';
 import { ingestEstimateMedia, publishBriefEstimate, settleOverview } from './dashboardEstimates';
-import { applyPublicCors, assignLeadOwner, modeFitsOrigin } from './cors';
+import { applyPublicCors, assignLeadOwner, isAllowedPublicOrigin, modeFitsOrigin } from './cors';
+import { isProduction } from './production';
 import { mountBookingRoutes } from './bookingRoutes';
 import { applyDashboardCors, dashboardCorsMiddleware, mountDashboardApi } from './dashboardEstimates';
 import { mountOwnerAiAgent } from './ownerAiAgent';
@@ -300,19 +301,33 @@ app.post('/api/realtime/session', async (req, res) => {
     res.status(400).json(publicError());
     return;
   }
-  const ai = reserveVisitorAi(req.ip || 'local', req.get('origin') || '');
+  const origin = req.get('origin') || '';
+  const reqHost = (req.get('host') || '').split(':')[0];
+  let sameHost = false;
+  if (origin && reqHost) {
+    try {
+      sameHost = new URL(origin).hostname === reqHost;
+    } catch {
+      sameHost = false;
+    }
+  }
+  if ((origin && !isAllowedPublicOrigin(origin) && !sameHost) || (!origin && isProduction())) {
+    res.status(403).json({ error: 'Origin not allowed.' });
+    return;
+  }
+  const ai = reserveVisitorAi(req.ip || 'local', origin);
   if (!ai.ok) {
     res.setHeader('Retry-After', String(ai.retryAfter));
     res.status(429).json({ error: 'Too many requests. Try again shortly.' });
     return;
   }
-  if (!modeFitsOrigin(req.get('origin'), req.body.mode)) {
+  if (!modeFitsOrigin(origin || undefined, req.body.mode)) {
     res.status(400).json({ error: 'This site only handles its own trade.' });
     return;
   }
   const key = process.env.OPENAI_API_KEY?.trim() || '';
   if (!key) {
-    res.status(400).json({ error: 'No OpenAI API key is set. Add OPENAI_API_KEY on the server.' });
+    res.status(503).json({ error: 'Live voice is temporarily unavailable. Please try again shortly.' });
     return;
   }
   const slug = typeof req.body?.tenantSlug === 'string' && req.body.tenantSlug ? req.body.tenantSlug : demoSlugForMode(req.body.mode);
@@ -361,12 +376,12 @@ app.post('/api/realtime/session', async (req, res) => {
           continue;
         }
         console.error(`OpenAI realtime session failed (${response.status}): ${lastError}`);
-        res.status(502).json({ error: 'OpenAI did not open a live session. Check the key and model name.' });
+        res.status(502).json({ error: 'Live voice is temporarily unavailable. Please try again shortly.' });
         return;
       }
       const data = JSON.parse(text) as { value?: string; expires_at?: number };
       if (!data.value) {
-        res.status(502).json({ error: 'OpenAI returned no ephemeral session token.' });
+        res.status(502).json({ error: 'Live voice is temporarily unavailable. Please try again shortly.' });
         return;
       }
       acceptedAttempt = index;
@@ -386,10 +401,10 @@ app.post('/api/realtime/session', async (req, res) => {
       return;
     }
     console.error(`OpenAI realtime session rejected every shape: ${lastError}`);
-    res.status(502).json({ error: 'OpenAI did not open a live session. Check the key and model name.' });
+    res.status(502).json({ error: 'Live voice is temporarily unavailable. Please try again shortly.' });
   } catch (error) {
     console.error(redact(error instanceof Error ? error.message : 'realtime session failed', key));
-    res.status(502).json({ error: 'Could not reach OpenAI.' });
+    res.status(502).json({ error: 'Live voice is temporarily unavailable. Please try again shortly.' });
   }
 });
 

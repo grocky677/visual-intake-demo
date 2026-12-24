@@ -83,7 +83,7 @@ export function attachRealtimeRelay(browser: WebSocket, options: Options): void 
   function start(message: Record<string, unknown>) {
     if (upstream) return;
     if (!key) {
-      fail('No OpenAI API key is set on the server.');
+      fail('Live voice is temporarily unavailable.');
       return;
     }
     if (!isMode(message.mode)) {

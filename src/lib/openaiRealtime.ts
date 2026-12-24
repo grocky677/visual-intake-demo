@@ -42,7 +42,6 @@ export type RealtimeCall = {
 export type RealtimeOptions = {
   mode: Mode;
   businessName: string;
-  apiKey: string;
   intake?: Intake | null;
   stream: MediaStream;
   audio: HTMLAudioElement;
@@ -636,7 +635,6 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
       body: JSON.stringify({
         mode: options.mode,
         businessName: options.businessName,
-        apiKey: options.apiKey || undefined,
         intake: options.intake ?? undefined,
         resumeContext: greeted ? options.getResumeContext() : undefined,
       }),
@@ -650,7 +648,7 @@ export function startRealtimeCall(options: RealtimeOptions): RealtimeCall {
     }
     if (tokenResponse.status === 400) {
       connecting = false;
-      options.onFatal(tokenBody.error || 'Live voice is not set up on the server.');
+      options.onFatal(tokenBody.error || 'Live voice is temporarily unavailable. Please try again in a moment.');
       return;
     }
     if (!tokenResponse.ok || !tokenBody.value) throw new Error('session ' + tokenResponse.status);

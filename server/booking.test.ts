@@ -113,6 +113,7 @@ test('approval creates a booking token, customers can book, and delete stays per
     host: process.env.SMTP_HOST,
     port: process.env.SMTP_PORT,
     user: process.env.GMAIL_USER,
+    gmailPass: process.env.GMAIL_APP_PASSWORD,
     from: process.env.SMTP_FROM,
     smtpUser: process.env.SMTP_USER,
     name: process.env.EMAIL_FROM_NAME,
@@ -182,6 +183,7 @@ test('approval creates a booking token, customers can book, and delete stays per
   process.env.SMTP_HOST = '127.0.0.1';
   process.env.SMTP_PORT = String(smtpPort);
   process.env.GMAIL_USER = 'owner@example.com';
+  delete process.env.GMAIL_APP_PASSWORD;
   delete process.env.SMTP_FROM;
   delete process.env.SMTP_USER;
   delete process.env.EMAIL_FROM_NAME;
@@ -524,6 +526,7 @@ test('approval creates a booking token, customers can book, and delete stays per
     restore('SMTP_HOST', previous.host);
     restore('SMTP_PORT', previous.port);
     restore('GMAIL_USER', previous.user);
+    restore('GMAIL_APP_PASSWORD', previous.gmailPass);
     restore('SMTP_FROM', previous.from);
     restore('SMTP_USER', previous.smtpUser);
     restore('EMAIL_FROM_NAME', previous.name);

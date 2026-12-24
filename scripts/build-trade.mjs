@@ -106,6 +106,19 @@ const bookingRequired = [
   'https://calljetai.com/privacy-policy.html',
   'https://calljetai.com/terms.html',
 ];
+const bannedInBundle = [
+  /Server OpenAI key/i,
+  /Live calls use OpenAI/i,
+  /OPENAI_API_KEY/,
+  /vi\.liveKey/,
+  /Save in this tab/,
+];
+for (const pattern of bannedInBundle) {
+  if (pattern.test(bundle)) {
+    console.error('Built JavaScript contains banned text: ' + pattern);
+    process.exit(1);
+  }
+}
 for (const text of bookingRequired) {
   if (!bundle.includes(text)) {
     console.error('Built JavaScript is missing the booking page text: ' + text);
