@@ -186,7 +186,7 @@ async function configPayload(tenantId: string) {
     openaiConfigured: Boolean(process.env.OPENAI_API_KEY?.trim()),
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
     businessName: runtimeBusinessName(business?.name || (await getBusinessName())),
-    accentColor: business?.accentColor || '#c9ad72',
+    accentColor: business?.accentColor || '#f8fafc',
     logoUrl: business?.logoUrl || '',
     liveModel: process.env.GEMINI_LIVE_MODEL || 'gemini-4-live',
     realtimeModel: process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1',

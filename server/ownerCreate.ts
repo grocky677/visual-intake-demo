@@ -74,7 +74,7 @@ export async function createOwnerRecord(input: OwnerCreateInput): Promise<string
     name: input.name,
     slug: input.id,
     trade,
-    accentColor: '#c9ad72',
+    accentColor: '#f8fafc',
     phone: '',
     email: input.email,
     timezone: 'America/New_York',
